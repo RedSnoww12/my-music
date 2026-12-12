@@ -384,7 +384,7 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         ui.label(RichText::new(format!("Données : {}", app.data_dir.display())).color(theme::MUTED));
         ui.label(
             RichText::new(
-                "Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl+←/> = titre précédent/suivant",
+                "Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl+F = recherche, Ctrl+←/> = titre précédent/suivant",
             )
             .color(theme::MUTED),
         );
