@@ -1,0 +1,33 @@
+# Vérifie le titre des PR (Conventional Commits, 72 caractères max).
+# Avec un « squash merge », ce titre devient le message du commit sur main et
+# alimente le CHANGELOG. Workflow séparé de la CI pour se relancer dès que le
+# titre est modifié, en quelques secondes, sans relancer les tests.
+# « Titre de la PR » est à déclarer comme vérification obligatoire, avec « CI OK ».
+name: Titre de PR
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: Titre de la PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .githooks
+
+      - name: Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s\n' "$TITLE" > /tmp/title
+          sh .githooks/commit-msg /tmp/title
