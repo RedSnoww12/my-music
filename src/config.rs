@@ -20,6 +20,8 @@ pub struct Config {
     pub use_ytdlp: bool,
     /// Envoyer les écoutes dans l'historique YouTube Music.
     pub send_history: bool,
+    /// Vérifier au démarrage si une nouvelle version est publiée sur GitHub.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -32,6 +34,7 @@ impl Default for Config {
             po_token: String::new(),
             use_ytdlp: true,
             send_history: true,
+            check_updates: true,
         }
     }
 }

@@ -455,6 +455,10 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         );
         ui.checkbox(&mut draft.send_history, "Ajouter mes écoutes à l'historique YouTube Music");
         ui.checkbox(
+            &mut draft.check_updates,
+            "Vérifier au démarrage si une nouvelle version de My Music est disponible (GitHub)",
+        );
+        ui.checkbox(
             &mut draft.use_ytdlp,
             "Moteur audio yt-dlp (recommandé : l'extracteur Rust seul est souvent bloqué par YouTube)",
         );
