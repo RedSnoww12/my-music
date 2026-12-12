@@ -198,59 +198,18 @@ et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les ré
 
 ## 🤝 Contribuer
 
-Les issues et pull requests sont les bienvenues. Pour un bug, une idée ou une question, utilise
-les [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) ; les failles de
-sécurité se signalent [en privé](https://github.com/RedSnoww12/my-music/security/advisories/new).
-Les PR sont étiquetées automatiquement (type d'après le titre, domaine d'après les fichiers modifiés),
-sauf celles venant d'un fork, étiquetées à la main.
+Les contributions sont les bienvenues ! Tout est expliqué dans le **[guide de contribution](CONTRIBUTING.md)** :
+signaler un bug, labels et cycle de vie des issues, environnement de développement, pull requests,
+CI et releases.
 
-La branche `main` est protégée : tout passe par une PR.
+En bref :
 
-1. **Forke** le dépôt, puis crée une branche : `git switch -c feat/ma-fonctionnalite`.
-2. Code, commite (les hooks vérifient tout), pousse sur ton fork.
-3. Ouvre une **pull request vers `main`** avec un titre Conventional Commits.
-4. La CI doit passer et la PR être relue ; elle est ensuite fusionnée en **squash**
-   (le titre de la PR devient le commit sur `main`).
-
-Après le clone, active les hooks git une fois :
-
-```sh
-make setup        # ou : git config core.hooksPath .githooks
-```
-
-| Hook | Quand | Vérifie |
-|---|---|---|
-| `pre-commit` | avant chaque commit | fichiers interdits (`cookie.txt`, clés, `data/`), secrets, fichiers > 5 Mo, `cargo fmt --check`, `cargo clippy -D warnings` |
-| `commit-msg` | à l'écriture du message | format Conventional Commits, première ligne ≤ 72 caractères |
-| `pre-push` | avant chaque push | `cargo test`, seulement si du code est poussé |
-
-La CI refait les mêmes vérifications sur chaque push et pull request ; si seule la doc (ou un fichier hors code) change, le lint et les tests sont sautés. Les commandes utiles sont dans le
-[Makefile](Makefile) (`make` pour la liste) : `make fmt`, `make lint`, `make test`, `make check`.
-
-Le **titre de la PR** doit suivre [**Conventional Commits**](https://www.conventionalcommits.org/fr/v1.0.0/)
-(72 caractères max) : c'est lui qui devient le commit sur `main` et la ligne du CHANGELOG.
-La CI ne vérifie que lui ; les messages des commits de ta branche sont libres (le hook local
-`commit-msg` t'aide quand même à garder de bonnes habitudes).
-
-```
-<type>(<portée optionnelle>): <description>
-```
-
-| Type | Usage |
-|---|---|
-| `feat` | nouvelle fonctionnalité |
-| `fix` | correction de bug |
-| `perf` | amélioration des performances |
-| `refactor` | réorganisation du code sans changement de comportement |
-| `docs` | documentation uniquement |
-| `test` | ajout ou correction de tests |
-| `build` | dépendances, `Cargo.toml`, packaging |
-| `ci` | GitHub Actions |
-| `style` | mise en forme, sans changement de code |
-| `chore` | maintenance diverse |
-
-Exemples : `feat(player): ajouter le fondu enchaîné`, `fix(api): corriger la pagination des playlists`.
-Un changement incompatible se signale par `!` (`feat!: …`) ou un pied `BREAKING CHANGE:`.
+- 🐛 Bugs, idées, questions : [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) ;
+  failles de sécurité [en privé](https://github.com/RedSnoww12/my-music/security/advisories/new).
+- 🛠️ Après le clone : `make setup` (hooks git), puis `make check` avant chaque PR.
+- 🔀 Fork → branche `<type>/<sujet>` → PR vers `main` avec un titre [Conventional Commits](https://www.conventionalcommits.org/fr/v1.0.0/)
+  (≤ 72 caractères), fusionnée en squash.
+- 🌱 Pour commencer : les issues [`good first issue`](https://github.com/RedSnoww12/my-music/labels/good%20first%20issue).
 
 ## 📄 Licence
 
