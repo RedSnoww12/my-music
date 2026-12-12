@@ -1,0 +1,55 @@
+name: ✨ Proposer une fonctionnalité
+description: Une idée pour améliorer My Music
+title: "[Idée] "
+labels: ["type: fonctionnalité", "statut: à trier"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci pour ton idée ! My Music veut rester **léger** (peu de RAM, démarrage instantané) :
+        explique en quoi la fonctionnalité vaut le coût.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Le besoin
+      description: Quel problème cette fonctionnalité résoudrait-elle ?
+      placeholder: "J'aimerais pouvoir … parce que …"
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solution proposée
+      description: Comment l'imagines-tu dans l'app ?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives envisagées
+      description: Autres façons de faire, ou ce que fait YouTube Music dans le navigateur.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Partie concernée
+      options:
+        - Lecture / file d'attente / radio
+        - Bibliothèque / playlists
+        - Recherche
+        - Interface
+        - Intégration système (touches média, icône, notifications)
+        - Installation / mises à jour
+        - Autre
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: Je veux bien m'en occuper (PR).

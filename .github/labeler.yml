@@ -1,0 +1,36 @@
+# Labels ajoutés automatiquement aux PR selon les fichiers modifiés (actions/labeler).
+"domaine: interface":
+  - changed-files:
+      - any-glob-to-any-file: ["src/ui/**", "src/app.rs"]
+
+"domaine: lecteur":
+  - changed-files:
+      - any-glob-to-any-file: ["src/player/**"]
+
+"domaine: audio":
+  - changed-files:
+      - any-glob-to-any-file: ["src/stream.rs"]
+
+"domaine: api":
+  - changed-files:
+      - any-glob-to-any-file: ["src/api/**", "src/auth.rs", "vendor/ytmapi-rs/**"]
+
+"domaine: système":
+  - changed-files:
+      - any-glob-to-any-file: ["src/platform/**"]
+
+"domaine: ci":
+  - changed-files:
+      - any-glob-to-any-file: [".github/workflows/**", ".githooks/**", ".github/actionlint.yaml"]
+
+"domaine: packaging":
+  - changed-files:
+      - any-glob-to-any-file: ["assets/**", "release-please-config.json", ".release-please-manifest.json"]
+
+"domaine: dépendances":
+  - changed-files:
+      - any-glob-to-any-file: ["Cargo.toml", "Cargo.lock"]
+
+"type: documentation":
+  - changed-files:
+      - all-globs-to-all-files: ["**/*.md"]
