@@ -27,7 +27,10 @@ fi
 
 # 72 caractères max : au-delà, GitHub coupe le titre de la PR et renvoie la fin
 # dans la description. On compte des caractères, pas des octets (accents).
-length=$(printf '%s' "$subject" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
+# Le suffixe « (#12) » ajouté par GitHub au squash merge n'est pas compté : le
+# titre de la PR, lui, a déjà été vérifié sans.
+counted=$(printf '%s' "$subject" | sed -E 's/ \(#[0-9]+\)$//')
+length=$(printf '%s' "$counted" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
 if [ "$length" -gt 72 ]; then
     printf '\033[31m✗ Première ligne trop longue (%s caractères, 72 max)\033[0m\n' "$length" >&2
     printf '  Raccourcis-la et mets les détails dans le corps du message (après une ligne vide).\n' >&2
