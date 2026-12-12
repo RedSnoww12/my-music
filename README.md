@@ -226,8 +226,10 @@ make setup        # ou : git config core.hooksPath .githooks
 La CI refait les mêmes vérifications sur chaque push et pull request ; si seule la doc (ou un fichier hors code) change, le lint et les tests sont sautés. Les commandes utiles sont dans le
 [Makefile](Makefile) (`make` pour la liste) : `make fmt`, `make lint`, `make test`, `make check`.
 
-Les messages de commit (et les titres de PR) suivent
-[**Conventional Commits**](https://www.conventionalcommits.org/fr/v1.0.0/) :
+Le **titre de la PR** doit suivre [**Conventional Commits**](https://www.conventionalcommits.org/fr/v1.0.0/)
+(72 caractères max) : c'est lui qui devient le commit sur `main` et la ligne du CHANGELOG.
+La CI ne vérifie que lui ; les messages des commits de ta branche sont libres (le hook local
+`commit-msg` t'aide quand même à garder de bonnes habitudes).
 
 ```
 <type>(<portée optionnelle>): <description>
