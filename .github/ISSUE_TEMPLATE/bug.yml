@@ -1,0 +1,124 @@
+name: 🐛 Signaler un bug
+description: Quelque chose ne fonctionne pas comme prévu
+title: "[Bug] "
+labels: ["type: bug", "statut: à trier"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler un problème !
+        Avant d'envoyer, vérifie qu'il n'existe pas déjà une [issue similaire](https://github.com/RedSnoww12/my-music/issues?q=is%3Aissue).
+
+        > ⚠️ **Ne colle jamais tes cookies** ni le contenu de `cookie.txt`, `cookie.enc` ou `key.bin` dans une issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description du problème
+      description: Qu'est-ce qui ne va pas ?
+      placeholder: "Quand je clique sur un titre de ma playlist, rien ne se lance…"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      placeholder: |
+        1. Ouvrir « Titres aimés »
+        2. Double-cliquer sur un titre
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportement attendu
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Partie concernée
+      options:
+        - Lecture audio (titre qui ne se lance pas, coupures)
+        - Connexion / cookies
+        - Bibliothèque, playlists, titres aimés
+        - Recherche
+        - File d'attente / radio
+        - Interface
+        - Touches média / icône système
+        - Installation / mise à jour
+        - Autre
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Système
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu / Debian
+        - Autre Linux
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version de My Music
+      description: Visible dans Réglages → À propos.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: Type d'installation
+      options:
+        - Installeur (.exe / .deb / .dmg)
+        - Version portable (.exe / AppImage)
+        - Compilé depuis les sources
+    validations:
+      required: true
+
+  - type: input
+    id: ytdlp
+    attributes:
+      label: Version de yt-dlp (si problème de lecture)
+      description: Résultat de `yt-dlp --version`.
+      placeholder: "2026.12.06"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Lance l'app depuis un terminal avec `RUST_LOG=debug` pour obtenir des détails.
+        Relis-les avant de les coller : retire toute information personnelle.
+      render: text
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Captures d'écran
+      description: Glisse les images ici si elles aident à comprendre.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Vérifications
+      options:
+        - label: J'ai cherché dans les issues existantes.
+          required: true
+        - label: J'utilise la dernière version de My Music (et `yt-dlp -U` est à jour pour les problèmes de lecture).
+          required: false
+        - label: Je n'ai collé aucun cookie ni donnée personnelle.
+          required: true

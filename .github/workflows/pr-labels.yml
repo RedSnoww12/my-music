@@ -1,0 +1,48 @@
+# Étiquette les pull requests automatiquement :
+# - domaine, selon les fichiers modifiés (.github/labeler.yml) ;
+# - type, selon le titre Conventional Commits (feat → fonctionnalité, fix → bug…).
+#
+# `pull_request_target` donne le droit d'écrire les labels, y compris pour les PR
+# venant de forks. Le code de la PR n'est jamais récupéré ni exécuté ici.
+name: Labels des PR
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    name: Étiquetage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Domaine (fichiers modifiés)
+        uses: actions/labeler@v7
+        with:
+          sync-labels: false
+
+      - name: Type (titre de la PR)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          type=$(printf '%s' "$TITLE" | sed -nE 's/^([a-z]+)(\([^)]*\))?(!)?:.*/\1/p')
+          case "$type" in
+            feat) label="type: fonctionnalité" ;;
+            fix) label="type: bug" ;;
+            perf) label="type: performance" ;;
+            docs) label="type: documentation" ;;
+            refactor|style|test|build|chore|ci) label="type: maintenance" ;;
+            *) label="" ;;
+          esac
+          if [ -n "$label" ]; then
+            gh pr edit "$PR" --repo "$REPO" --add-label "$label"
+          fi
+          if printf '%s' "$TITLE" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
+            gh pr edit "$PR" --repo "$REPO" --add-label "breaking change"
+          fi

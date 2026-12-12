@@ -198,7 +198,12 @@ et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les ré
 
 ## 🤝 Contribuer
 
-Les issues et pull requests sont les bienvenues. La branche `main` est protégée : tout passe par une PR.
+Les issues et pull requests sont les bienvenues. Pour un bug, une idée ou une question, utilise
+les [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) ; les failles de
+sécurité se signalent [en privé](https://github.com/RedSnoww12/my-music/security/advisories/new).
+Les PR sont étiquetées automatiquement (type d'après le titre, domaine d'après les fichiers modifiés).
+
+La branche `main` est protégée : tout passe par une PR.
 
 1. **Forke** le dépôt, puis crée une branche : `git switch -c feat/ma-fonctionnalite`.
 2. Code, commite (les hooks vérifient tout), pousse sur ton fork.

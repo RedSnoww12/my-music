@@ -1,0 +1,26 @@
+# Synchronise les labels du dépôt avec .github/labels.yml.
+name: Labels
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/labels.yml
+      - .github/workflows/labels.yml
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  sync:
+    name: Synchronisation des labels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: crazy-max/ghaction-github-labeler@v7
+        with:
+          files: .github/labels.yml
+          # Supprime les labels absents du fichier (labels par défaut de GitHub inclus).
+          skip-delete: false

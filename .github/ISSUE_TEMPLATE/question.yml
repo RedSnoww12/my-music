@@ -1,0 +1,25 @@
+name: ❓ Poser une question
+description: Besoin d'aide pour installer, se connecter ou utiliser l'app
+title: "[Question] "
+labels: ["type: question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pense à regarder la [FAQ du README](https://github.com/RedSnoww12/my-music#-faq) avant de poser ta question.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Ta question
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Système
+      options:
+        - Windows
+        - Linux
+        - macOS

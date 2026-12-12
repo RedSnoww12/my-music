@@ -1,0 +1,9 @@
+# Oblige à passer par un formulaire (bug, idée, question).
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Signaler une faille de sécurité
+    url: https://github.com/RedSnoww12/my-music/security/advisories/new
+    about: En privé, jamais dans une issue publique (cookies, chiffrement…).
+  - name: 📖 Lire la FAQ
+    url: https://github.com/RedSnoww12/my-music#-faq
+    about: Les réponses aux questions les plus fréquentes.
