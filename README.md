@@ -216,9 +216,9 @@ make setup        # ou : git config core.hooksPath .githooks
 |---|---|---|
 | `pre-commit` | avant chaque commit | fichiers interdits (`cookie.txt`, clés, `data/`), secrets, fichiers > 5 Mo, `cargo fmt --check`, `cargo clippy -D warnings` |
 | `commit-msg` | à l'écriture du message | format Conventional Commits, première ligne ≤ 72 caractères |
-| `pre-push` | avant chaque push | `cargo test` |
+| `pre-push` | avant chaque push | `cargo test`, seulement si du code est poussé |
 
-La CI refait les mêmes vérifications sur chaque push et pull request. Les commandes utiles sont dans le
+La CI refait les mêmes vérifications sur chaque push et pull request ; si seule la doc (ou un fichier hors code) change, le lint et les tests sont sautés. Les commandes utiles sont dans le
 [Makefile](Makefile) (`make` pour la liste) : `make fmt`, `make lint`, `make test`, `make check`.
 
 Les messages de commit (et les titres de PR) suivent

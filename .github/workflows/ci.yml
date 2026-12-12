@@ -1,6 +1,9 @@
 # Vérifications à chaque push sur main et sur chaque pull request.
-# Les noms des jobs servent de « status checks » obligatoires dans la
-# protection de la branche main : ne pas les renommer sans mettre à jour la règle.
+#
+# Seul le job « CI OK » doit être déclaré comme vérification obligatoire dans la
+# protection de main : il résume tous les autres. Les jobs lourds (lint, tests)
+# sont sautés quand aucun fichier de code n'a changé (doc, modèles d'issue…),
+# et un job sauté compte comme réussi.
 name: CI
 
 on:
@@ -21,10 +24,12 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  # Mêmes vérifications que les hooks git locaux (.githooks/).
-  quality:
-    name: Qualité
-    runs-on: ubuntu-22.04
+  # Contrôles rapides, toujours exécutés (mêmes règles que les hooks git locaux).
+  checks:
+    name: Vérifications
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +44,8 @@ jobs:
           printf '%s\n' "$TITLE" > /tmp/title
           sh .githooks/commit-msg /tmp/title
 
-      - name: Messages de commit (Conventional Commits)
+      - name: Calcul des commits et fichiers modifiés
+        id: range
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -47,15 +53,23 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
-            range="$BASE..$HEAD_SHA"
-          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
-               || ! git cat-file -e "$BEFORE" 2>/dev/null; then
-            range="HEAD"
+            echo "commits=$BASE..$HEAD_SHA" >> "$GITHUB_OUTPUT"
+            echo "diff=$BASE...$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            echo "commits=$BEFORE..HEAD" >> "$GITHUB_OUTPUT"
+            echo "diff=$BEFORE..HEAD" >> "$GITHUB_OUTPUT"
           else
-            range="$BEFORE..HEAD"
+            # Premier push, force push ou lancement manuel : on vérifie tout.
+            echo "commits=HEAD" >> "$GITHUB_OUTPUT"
+            echo "diff=" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Messages de commit (Conventional Commits)
+        env:
+          RANGE: ${{ steps.range.outputs.commits }}
+        run: |
           status=0
-          for sha in $(git rev-list --no-merges "$range"); do
+          for sha in $(git rev-list --no-merges "$RANGE"); do
             git log -1 --format=%B "$sha" > /tmp/msg
             if ! sh .githooks/commit-msg /tmp/msg; then
               echo "::error::Le commit $sha ne respecte pas Conventional Commits"
@@ -68,6 +82,34 @@ jobs:
         run: |
           bad=$(git ls-files | grep -E '(^|/)(cookie\.txt|cookies\.txt|cookie\.enc|key\.bin|\.env)$|^data/' || true)
           if [ -n "$bad" ]; then echo "::error::Fichiers interdits : $bad"; exit 1; fi
+
+      # Le code compte : sources, dépendances, config Rust et ce workflow lui-même.
+      - name: Du code a-t-il changé ?
+        id: changes
+        env:
+          DIFF: ${{ steps.range.outputs.diff }}
+        run: |
+          if [ -z "$DIFF" ]; then
+            echo "Pas de base de comparaison : tout est vérifié."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$DIFF")
+          printf 'Fichiers modifiés :\n%s\n' "$files"
+          if printf '%s\n' "$files" | grep -qE '^(src/|vendor/|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|\.github/workflows/ci\.yml$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Aucun fichier de code modifié : lint et tests sautés."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    name: Format et lint
+    needs: checks
+    if: needs.checks.outputs.code == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Dépendances système
         run: |
@@ -88,7 +130,7 @@ jobs:
 
   test:
     name: Tests (${{ matrix.os }})
-    needs: quality
+    needs: lint
     strategy:
       fail-fast: false
       matrix:
@@ -115,3 +157,23 @@ jobs:
       # Pas de compilation release ici (~6 min avec LTO) : le workflow Release s'en charge.
       - name: Tests
         run: cargo test --locked
+
+  # Résumé : la seule vérification à rendre obligatoire dans la protection de main.
+  ci-ok:
+    name: CI OK
+    needs: [checks, lint, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Résultat
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Résultats : $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::Au moins un job a échoué ou a été annulé ($r)"; exit 1 ;;
+            esac
+          done
+          echo "Tout est bon."
