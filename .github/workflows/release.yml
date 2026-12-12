@@ -108,7 +108,19 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -o pipefail
-          if ! cargo packager --release --formats "$FORMATS" 2>&1 | tee packager.log; then
+          package() { cargo packager --release --formats "$FORMATS" 2>&1 | tee packager.log; }
+
+          if ! package; then
+            # Linux : cargo-packager met en cache le lanceur AppRun en mode 0744, que
+            # les versions récentes d'appimagetool refusent (il faut 0755). On corrige
+            # les droits du fichier mis en cache et on recommence une fois.
+            apprun_cache="$HOME/.cache/.cargo-packager/AppImage"
+            if [ "$RUNNER_OS" = "Linux" ] && ls "$apprun_cache"/AppRun-* >/dev/null 2>&1; then
+              echo "::warning::AppRun sans droits d'exécution pour tous : correction et nouvel essai"
+              chmod 755 "$apprun_cache"/AppRun-*
+              rm -rf dist/.cargo-packager/appimage
+              package && exit 0
+            fi
             tail -n 40 packager.log | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > packager.tail
             echo "::error title=cargo-packager ($FORMATS)::$(cat packager.tail)"
             exit 1
