@@ -6,7 +6,7 @@ description = "Client YouTube Music léger et natif (Windows, Linux, macOS)"
 license = "MIT"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "links", "wayland", "x11"] }
 egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 egui_extras = { version = "0.38", features = ["http", "image", "webp"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

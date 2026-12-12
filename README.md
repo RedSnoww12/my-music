@@ -112,6 +112,11 @@ est dans le [CHANGELOG](CHANGELOG.md).
 Les numéros suivent [SemVer](https://semver.org/lang/fr/) et sont calculés à partir des commits :
 `fix` → `0.1.1`, `feat` → `0.2.0`, changement incompatible (`feat!`) → version majeure.
 
+**Mettre à jour** : au démarrage, l'app vérifie sur GitHub si une version plus récente existe et
+l'annonce dans le menu de gauche (désactivable dans Réglages). Il suffit alors de lancer le nouvel
+installeur : il remplace l'ancienne version en gardant tes réglages et ta connexion. Pour la version
+portable, remplace simplement le `.exe`.
+
 ## 🔑 Connexion
 
 1. Ouvre une **fenêtre de navigation privée** et connecte-toi sur music.youtube.com.

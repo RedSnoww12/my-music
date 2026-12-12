@@ -19,6 +19,7 @@ mod platform;
 mod player;
 mod stream;
 mod ui;
+mod update;
 
 use std::sync::Arc;
 

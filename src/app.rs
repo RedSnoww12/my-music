@@ -24,6 +24,7 @@ pub enum UiMsg {
     Search { query: String, result: Result<SearchResults, String> },
     Toast(String),
     LikeChanged { video_id: String, liked: bool },
+    UpdateAvailable(crate::update::Update),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +68,7 @@ pub enum Action {
     ImportCookieFile,
     Logout,
     SaveConfig(Config),
+    DismissUpdate,
     Hide,
 }
 
@@ -123,6 +125,8 @@ pub struct App {
     pub settings_draft: Option<Config>,
     pub toasts: Vec<(String, Instant)>,
     pub queue_cache: (u64, Vec<Track>),
+    /// Nouvelle version disponible (bandeau dans le menu de gauche).
+    pub update: Option<crate::update::Update>,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -181,12 +185,17 @@ impl App {
             settings_draft: None,
             toasts: Vec::new(),
             queue_cache: (u64::MAX, Vec::new()),
+            update: None,
             media,
             _tray: tray,
             hidden: false,
         };
         if let Some(cookie) = auth::load_cookie(&app.data_dir) {
             app.connect(cookie, false);
+        }
+        let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
+        if check_updates {
+            app.check_update();
         }
         app
     }
@@ -212,6 +221,22 @@ impl App {
         self.spawn(async move {
             let result = Api::connect(&cookie).await.map_err(|e| format!("{e:#}"));
             UiMsg::Connected { result, cookie, save }
+        });
+    }
+
+    /// Demande à GitHub la dernière version publiée. Silencieux en cas d'erreur
+    /// (hors ligne, limite de l'API) : ce n'est qu'une information.
+    fn check_update(&self) {
+        let (tx, ctx) = (self.ui_tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            match crate::update::check().await {
+                Ok(Some(update)) => {
+                    let _ = tx.send(UiMsg::UpdateAvailable(update));
+                    ctx.request_repaint();
+                }
+                Ok(None) => log::debug!("My Music est à jour"),
+                Err(e) => log::debug!("Vérification des mises à jour impossible : {e:#}"),
+            }
         });
     }
 
@@ -384,6 +409,10 @@ impl App {
                 }
             }
             UiMsg::Toast(msg) => self.toast(msg),
+            UiMsg::UpdateAvailable(update) => {
+                log::info!("Nouvelle version disponible : {}", update.version);
+                self.update = Some(update);
+            }
             UiMsg::LikeChanged { video_id, liked } => {
                 if liked {
                     self.liked_ids.insert(video_id);
@@ -500,6 +529,7 @@ impl App {
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
             }
+            Action::DismissUpdate => self.update = None,
             Action::SaveConfig(cfg) => {
                 self.player.send(Command::SetConfig(cfg));
                 self.settings_draft = None;

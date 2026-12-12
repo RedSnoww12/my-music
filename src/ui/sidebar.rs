@@ -23,6 +23,11 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
         }
     }
 
+    if let Some(update) = &app.update {
+        ui.add_space(10.0);
+        update_banner(ui, update, actions);
+    }
+
     ui.add_space(10.0);
     ui.separator();
     ui.horizontal(|ui| {
@@ -44,4 +49,27 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
             }
         }
     });
+}
+
+/// Bandeau « nouvelle version » : lien vers la page de la release, ou masquer.
+fn update_banner(ui: &mut Ui, update: &crate::update::Update, actions: &mut Vec<Action>) {
+    egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::ACCENT))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("⬆ Version {} disponible", update.version)).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("×").on_hover_text("Masquer jusqu'au prochain lancement").clicked() {
+                        actions.push(Action::DismissUpdate);
+                    }
+                });
+            });
+            if ui.button("Voir la nouvelle version").on_hover_text(&update.url).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));
+            }
+        });
 }
