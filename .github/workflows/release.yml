@@ -18,10 +18,6 @@ on:
         description: "Tag existant à (re)compiler, ex. v0.1.0"
         required: true
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 permissions:
   contents: write
   pull-requests: write
@@ -29,6 +25,11 @@ permissions:
 jobs:
   release-please:
     name: Version et changelog
+    # Un seul release-please à la fois (il met à jour la même PR de release).
+    # Les paquets, longs, ne bloquent pas cette file.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
@@ -46,6 +47,9 @@ jobs:
 
   package:
     name: Paquets (${{ matrix.name }})
+    concurrency:
+      group: paquets-${{ needs.release-please.outputs.tag || inputs.tag }}-${{ matrix.os }}
+      cancel-in-progress: false
     needs: release-please
     # Un tag créé par le GITHUB_TOKEN ne déclenche pas d'autre workflow :
     # on compile donc ici, dans la foulée de la création de la release.
