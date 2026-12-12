@@ -34,10 +34,16 @@ impl Api {
         // YouTube indique la chaîne active dans la page (DATASYNC_ID = "page||user").
         // Chaque requête doit agir « au nom de » cette chaîne, sinon on voit la
         // bibliothèque du compte principal (souvent vide).
-        let page_id = detect_brand_page_id(cookie).await.unwrap_or_else(|e| {
-            log::warn!("Détection de la chaîne active impossible : {e:#}");
-            None
+        let session = detect_session(cookie).await.unwrap_or_else(|e| {
+            log::warn!("Lecture de la session impossible : {e:#}");
+            Session::default()
         });
+        // Cookies refusés : la recherche et l'audio marcheraient encore (sans compte),
+        // mais pas la bibliothèque. Mieux vaut renvoyer tout de suite vers la connexion.
+        if session.logged_in == Some(false) {
+            anyhow::bail!("{SESSION_EXPIRED} (unauthenticated) : YouTube ne reconnaît plus ces cookies");
+        }
+        let page_id = session.page_id;
         if page_id.is_some() {
             log::info!("Compte de marque détecté");
         }
@@ -263,8 +269,20 @@ impl Api {
 
 pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
-/// Lit l'identifiant de la chaîne active dans la page d'accueil de YouTube Music.
-pub(crate) async fn detect_brand_page_id(cookie: &str) -> Result<Option<String>> {
+/// Début du message d'erreur quand YouTube ne reconnaît plus les cookies.
+pub const SESSION_EXPIRED: &str = "Session expirée";
+
+/// État de la session lu dans la page d'accueil de YouTube Music.
+#[derive(Debug, Default)]
+pub(crate) struct Session {
+    /// `Some(false)` : YouTube voit un visiteur anonyme, les cookies sont refusés.
+    pub logged_in: Option<bool>,
+    /// Chaîne active (compte de marque), si ce n'est pas le compte principal.
+    pub page_id: Option<String>,
+}
+
+/// Lit la session (connecté ou non, chaîne active) dans la page d'accueil de YouTube Music.
+pub(crate) async fn detect_session(cookie: &str) -> Result<Session> {
     let html = reqwest::Client::builder()
         .http2_max_header_list_size(64 * 1024)
         .build()?
@@ -275,7 +293,19 @@ pub(crate) async fn detect_brand_page_id(cookie: &str) -> Result<Option<String>>
         .await?
         .text()
         .await?;
-    Ok(parse_datasync_page_id(&html))
+    Ok(Session { logged_in: parse_logged_in(&html), page_id: parse_datasync_page_id(&html) })
+}
+
+/// `"LOGGED_IN":true` / `"LOGGED_IN":false` → `Some(bool)` ; absent → `None`.
+fn parse_logged_in(html: &str) -> Option<bool> {
+    let rest = html.split_once("\"LOGGED_IN\":")?.1;
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// `"DATASYNC_ID":"123456||987654"` → `Some("123456")` ; vide avant `||` → compte principal.
@@ -288,7 +318,9 @@ fn parse_datasync_page_id(html: &str) -> Option<String> {
 /// Heuristique : l'erreur vient-elle de cookies expirés / invalides ?
 pub fn is_auth_error(e: &anyhow::Error) -> bool {
     let msg = format!("{e:#}").to_lowercase();
-    ["401", "unauthenticated", "sign in", "sapisid", "login required"].iter().any(|k| msg.contains(k))
+    ["401", "unauthenticated", "sign in", "sapisid", "login required", "session expirée"]
+        .iter()
+        .any(|k| msg.contains(k))
 }
 
 #[cfg(test)]
@@ -300,5 +332,19 @@ mod brand_tests {
         assert_eq!(p(r#""DATASYNC_ID":"||5678""#), None);
         assert_eq!(p(r#""DATASYNC_ID":"5678""#), None);
         assert_eq!(p("rien"), None);
+    }
+
+    #[test]
+    fn logged_in_parsing() {
+        use super::parse_logged_in as p;
+        assert_eq!(p(r#"x "LOGGED_IN":true, y"#), Some(true));
+        assert_eq!(p(r#"x "LOGGED_IN":false, y"#), Some(false));
+        assert_eq!(p("rien"), None);
+    }
+
+    #[test]
+    fn expired_session_is_auth_error() {
+        let e = anyhow::anyhow!("{} : test", super::SESSION_EXPIRED);
+        assert!(super::is_auth_error(&e));
     }
 }
