@@ -221,7 +221,8 @@ pub struct TableListSong {
 enum ArtistTopReleaseCategory {
     #[serde(alias = "albums")]
     Albums,
-    #[serde(alias = "singles")]
+    // [my-youtube] YouTube affiche désormais « Singles & EPs ».
+    #[serde(alias = "singles", alias = "Singles & EPs", alias = "singles & eps")]
     Singles,
     #[serde(alias = "videos")]
     Videos,
@@ -311,8 +312,8 @@ fn parse_artist_top_releases_from_section_list_contents(
         match category {
             ArtistTopReleaseCategory::Related => (),
             ArtistTopReleaseCategory::Videos => (),
-            ArtistTopReleaseCategory::Singles => (),
-            ArtistTopReleaseCategory::Albums => {
+            // [my-youtube] Les singles se lisent comme les albums.
+            ArtistTopReleaseCategory::Albums | ArtistTopReleaseCategory::Singles => {
                 let mut results = Vec::new();
                 for i in r.navigate_pointer("/contents")?.try_iter_mut()? {
                     results.push(parse_album_from_mtrir(i.navigate_pointer(MTRIR)?)?);
@@ -322,7 +323,11 @@ fn parse_artist_top_releases_from_section_list_contents(
                     params,
                     results,
                 };
-                top_releases.albums = Some(albums);
+                if category == ArtistTopReleaseCategory::Singles {
+                    top_releases.singles = Some(albums);
+                } else {
+                    top_releases.albums = Some(albums);
+                }
             }
             ArtistTopReleaseCategory::Playlists => (),
             ArtistTopReleaseCategory::None => (),

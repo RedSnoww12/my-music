@@ -8,6 +8,8 @@ Modifications pour my-youtube (marquées `[my-youtube]` dans le code) :
 - `src/auth.rs` : le contexte des requêtes contient `context.user.onBehalfOfUser`
   quand une chaîne de marque est active (même méthode que la librairie Python
   ytmusicapi). Le champ `user` vide était aussi mal placé (dans `client`).
+- `src/parse/artist.rs` : la section « Singles » (aujourd'hui « Singles & EPs »)
+  de la page d'un artiste est lue comme les albums ; elle était ignorée.
 
 À proposer en amont, puis supprimer cette copie quand une version officielle
 le gère.

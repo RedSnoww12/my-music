@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use futures::StreamExt;
 use std::sync::Arc;
 use ytmapi_rs::auth::BrowserToken;
-use ytmapi_rs::common::{AlbumID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
-use ytmapi_rs::parse::{PlaylistItem, SearchResultVideo};
+use ytmapi_rs::common::{AlbumID, ArtistChannelID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
+use ytmapi_rs::parse::{AlbumResult, PlaylistItem, SearchResultVideo};
 use ytmapi_rs::query::{GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
 use ytmapi_rs::{YtMusic, YtMusicBuilder};
 
@@ -115,6 +115,45 @@ impl Api {
         self.playlist_tracks(LIKED_PLAYLIST_ID).await
     }
 
+    /// Artistes auxquels le compte est abonné.
+    pub async fn library_artists(&self) -> Result<Vec<ArtistInfo>> {
+        let artists = self.yt.get_library_artist_subscriptions().await?;
+        Ok(artists
+            .into_iter()
+            .map(|a| ArtistInfo {
+                id: a.channel_id.get_raw().to_string(),
+                name: a.name,
+                subtitle: a.subscribers,
+                thumbnail: thumb(&a.thumbnails),
+            })
+            .collect())
+    }
+
+    /// Page d'un artiste. La liste complète de ses titres est une playlist : on la
+    /// charge pour avoir durées et pochettes, absentes des « titres populaires ».
+    pub async fn artist(&self, artist_id: &str) -> Result<(ArtistInfo, ArtistPage)> {
+        let artist = self.yt.get_artist(ArtistChannelID::from_raw(artist_id.to_string())).await?;
+        let info = ArtistInfo {
+            id: artist_id.to_string(),
+            name: artist.name.clone(),
+            subtitle: artist.subscribers.clone().unwrap_or_default(),
+            thumbnail: thumb(&artist.thumbnails),
+        };
+        let releases = artist.top_releases;
+        let tracks = match releases.songs {
+            Some(songs) => {
+                self.playlist_tracks(songs.browse_id.get_raw()).await.context("titres de l'artiste")?
+            }
+            None => Vec::new(),
+        };
+        let albums = |list: Option<ytmapi_rs::parse::GetArtistAlbums>| -> Vec<AlbumInfo> {
+            list.map(|l| l.results.into_iter().map(|a| album_result(a, &artist.name)).collect())
+                .unwrap_or_default()
+        };
+        let page = ArtistPage { tracks, albums: albums(releases.albums), singles: albums(releases.singles) };
+        Ok((info, page))
+    }
+
     pub async fn album_tracks(&self, album_id: &str) -> Result<(AlbumInfo, Vec<Track>)> {
         let album = self.yt.get_album(AlbumID::from_raw(album_id.to_string())).await?;
         let artist = album.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
@@ -145,7 +184,8 @@ impl Api {
     /// réponse actuelle de YouTube ; les recherches filtrées, si. Une catégorie
     /// en erreur n'empêche pas d'afficher les autres.
     pub async fn search(&self, text: &str) -> Result<SearchResults> {
-        let (songs, albums, featured, community, videos) = futures::join!(
+        let (artists, songs, albums, featured, community, videos) = futures::join!(
+            self.yt.search_artists(text),
             self.yt.search_songs(text),
             self.yt.search_albums(text),
             self.yt.search_featured_playlists(text),
@@ -160,6 +200,15 @@ impl Api {
                 Vec::new()
             })
         }
+        let artists: Vec<ArtistInfo> = keep(artists, "artistes", &mut errors)
+            .into_iter()
+            .map(|a: ytmapi_rs::parse::SearchResultArtist| ArtistInfo {
+                id: a.browse_id.get_raw().to_string(),
+                name: a.artist,
+                subtitle: a.subscribers.unwrap_or_default(),
+                thumbnail: thumb(&a.thumbnails),
+            })
+            .collect();
         let songs: Vec<Track> = keep(songs, "titres", &mut errors)
             .into_iter()
             .map(|s: ytmapi_rs::parse::SearchResultSong| Track {
@@ -220,10 +269,10 @@ impl Api {
                 _ => None,
             })
             .collect();
-        if errors.len() == 5 {
+        if errors.len() == 6 {
             anyhow::bail!("{}", errors.join(" ; "));
         }
-        Ok(SearchResults { songs, videos, albums, playlists })
+        Ok(SearchResults { artists, songs, videos, albums, playlists })
     }
 
     /// Titres similaires (« radio ») à partir d'un titre.
@@ -264,6 +313,31 @@ impl Api {
         let url = self.yt.get_song_tracking_url(VideoID::from_raw(video_id.to_string())).await?;
         self.yt.add_history_item(url).await?;
         Ok(())
+    }
+}
+
+/// Album ou single de la page d'un artiste.
+fn album_result(a: AlbumResult, artist: &str) -> AlbumInfo {
+    AlbumInfo {
+        id: a.album_id.get_raw().to_string(),
+        subtitle: join_non_empty([artist, &a.year]),
+        title: a.title,
+        thumbnail: thumb(&a.thumbnails),
+    }
+}
+
+/// Assemble les morceaux non vides avec « • ».
+fn join_non_empty<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ")
+}
+
+#[cfg(test)]
+mod join_tests {
+    #[test]
+    fn join_skips_empty_parts() {
+        assert_eq!(super::join_non_empty(["PNL", "2019"]), "PNL • 2019");
+        assert_eq!(super::join_non_empty(["PNL", ""]), "PNL");
+        assert_eq!(super::join_non_empty(["", ""]), "");
     }
 }
 

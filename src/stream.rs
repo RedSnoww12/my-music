@@ -258,8 +258,27 @@ mod tests {
                 Ok(t) => println!("TITRES AIMÉS : {}", t.len()),
                 Err(e) => println!("TITRES AIMÉS : échec ({e:#})"),
             }
+            match api.library_artists().await {
+                Ok(a) => println!("ARTISTES SUIVIS : {}", a.len()),
+                Err(e) => println!("ARTISTES SUIVIS : échec ({e:#})"),
+            }
             match api.search("daft punk").await {
-                Ok(r) => println!("RECHERCHE : {} titres", r.songs.len()),
+                Ok(r) => {
+                    println!("RECHERCHE : {} titres, {} artistes", r.songs.len(), r.artists.len());
+                    if let Some(a) = r.artists.first() {
+                        match api.artist(&a.id).await {
+                            Ok((info, page)) => println!(
+                                "ARTISTE « {} » ({}) : {} titres, {} albums, {} singles",
+                                info.name,
+                                info.subtitle,
+                                page.tracks.len(),
+                                page.albums.len(),
+                                page.singles.len()
+                            ),
+                            Err(e) => println!("ARTISTE : échec ({e:#})"),
+                        }
+                    }
+                }
                 Err(e) => println!("RECHERCHE : échec ({e:#})"),
             }
         }

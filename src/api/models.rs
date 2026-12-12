@@ -30,8 +30,27 @@ pub struct AlbumInfo {
     pub thumbnail: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistInfo {
+    /// Identifiant de chaîne de l'artiste (`UC…`).
+    pub id: String,
+    pub name: String,
+    /// Ex. « 1,2 M abonnés ».
+    pub subtitle: String,
+    pub thumbnail: Option<String>,
+}
+
+/// Page d'un artiste : ses titres, ses albums et ses singles.
+#[derive(Debug, Clone, Default)]
+pub struct ArtistPage {
+    pub tracks: Vec<Track>,
+    pub albums: Vec<AlbumInfo>,
+    pub singles: Vec<AlbumInfo>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SearchResults {
+    pub artists: Vec<ArtistInfo>,
     pub songs: Vec<Track>,
     pub videos: Vec<Track>,
     pub albums: Vec<AlbumInfo>,

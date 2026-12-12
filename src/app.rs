@@ -2,7 +2,7 @@
 //! résultats des tâches réseau. L'interface ne fait que lire l'état du
 //! lecteur et lui envoyer des commandes.
 
-use crate::api::{self, AlbumInfo, Api, PlaylistInfo, SearchResults, Track};
+use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::config::Config;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
@@ -18,6 +18,8 @@ pub enum UiMsg {
     Connected { result: Result<Api, String>, cookie: String, save: bool },
     Library(Result<Vec<PlaylistInfo>, String>),
     Liked(Result<Vec<Track>, String>),
+    LibraryArtists(Result<Vec<ArtistInfo>, String>),
+    Artist { id: String, result: Result<(ArtistInfo, ArtistPage), String> },
     List { view: View, result: Result<TrackList, String> },
     Search { query: String, result: Result<SearchResults, String> },
     Toast(String),
@@ -32,6 +34,7 @@ pub enum View {
     Liked,
     Playlist(String),
     Album(String),
+    Artist(String),
     Queue,
     Settings,
 }
@@ -51,6 +54,7 @@ pub enum Action {
     Navigate(View),
     OpenPlaylist(PlaylistInfo),
     OpenAlbum(AlbumInfo),
+    OpenArtist(ArtistInfo),
     PlayList(Vec<Track>, usize),
     PlayShuffled(Vec<Track>),
     PlayNext(Track),
@@ -87,6 +91,16 @@ pub struct ListState {
     pub list: TrackList,
 }
 
+/// Page d'artiste affichée.
+pub struct ArtistState {
+    pub info: ArtistInfo,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub page: ArtistPage,
+    /// Afficher tous les titres plutôt que les plus populaires.
+    pub show_all: bool,
+}
+
 pub struct App {
     pub rt: tokio::runtime::Handle,
     pub data_dir: PathBuf,
@@ -99,6 +113,8 @@ pub struct App {
     pub login: LoginState,
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
+    pub library_artists: Vec<ArtistInfo>,
+    pub artist: Option<ArtistState>,
     pub liked: Vec<Track>,
     pub liked_loading: bool,
     pub liked_ids: HashSet<String>,
@@ -149,6 +165,8 @@ impl App {
             login: LoginState { input: String::new(), busy: false, error: None },
             library: Vec::new(),
             library_loading: false,
+            library_artists: Vec::new(),
+            artist: None,
             liked: Vec::new(),
             liked_loading: false,
             liked_ids: HashSet::new(),
@@ -203,6 +221,27 @@ impl App {
         self.spawn(
             async move { UiMsg::Library(api.library_playlists().await.map_err(|e| format!("{e:#}"))) },
         );
+        let Some(api) = self.api.clone() else { return };
+        self.spawn(async move {
+            UiMsg::LibraryArtists(api.library_artists().await.map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    fn open_artist(&mut self, info: ArtistInfo) {
+        let Some(api) = self.api.clone() else { return };
+        let id = info.id.clone();
+        self.artist = Some(ArtistState {
+            info,
+            loading: true,
+            error: None,
+            page: ArtistPage::default(),
+            show_all: false,
+        });
+        self.navigate(View::Artist(id.clone()));
+        self.spawn(async move {
+            let result = api.artist(&id).await.map_err(|e| format!("{e:#}"));
+            UiMsg::Artist { id, result }
+        });
     }
 
     pub fn reload_liked(&mut self) {
@@ -303,6 +342,24 @@ impl App {
                     Err(e) => self.report_error("Titres aimés", e),
                 }
             }
+            UiMsg::LibraryArtists(result) => match result {
+                Ok(list) => self.library_artists = list,
+                // Les playlists signalent déjà les erreurs de bibliothèque : pas de second toast.
+                Err(e) => log::warn!("Artistes suivis : {e}"),
+            },
+            UiMsg::Artist { id, result } => {
+                let Some(state) = self.artist.as_mut().filter(|s| s.info.id == id) else { return };
+                state.loading = false;
+                match result {
+                    Ok((info, page)) => {
+                        // Garde la miniature déjà affichée si la page n'en fournit pas.
+                        let thumbnail = info.thumbnail.or(state.info.thumbnail.take());
+                        state.info = ArtistInfo { thumbnail, ..info };
+                        state.page = page;
+                    }
+                    Err(e) => state.error = Some(e),
+                }
+            }
             UiMsg::List { view, result } => {
                 if self.list.view != view {
                     return;
@@ -365,6 +422,7 @@ impl App {
             Action::OpenAlbum(a) => {
                 self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail)
             }
+            Action::OpenArtist(a) => self.open_artist(a),
             Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));
@@ -434,6 +492,8 @@ impl App {
                 auth::delete_cookie(&self.data_dir);
                 self.api = None;
                 self.library.clear();
+                self.library_artists.clear();
+                self.artist = None;
                 self.liked.clear();
                 self.liked_ids.clear();
                 self.player.send(Command::SetApi(None));

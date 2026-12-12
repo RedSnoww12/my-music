@@ -121,16 +121,21 @@ fn draw_toasts(app: &App, ui: &Ui) {
 
 /// Pochette (ou carré gris si absente).
 pub fn cover(ui: &mut Ui, url: Option<&str>, size: f32) -> egui::Response {
+    rounded_cover(ui, url, size, 4.0)
+}
+
+/// Pochette aux coins arrondis (`radius = size / 2` : ronde, pour les artistes).
+pub fn rounded_cover(ui: &mut Ui, url: Option<&str>, size: f32, radius: f32) -> egui::Response {
     match url {
         Some(url) => ui.add(
             egui::Image::new(url.to_string())
                 .fit_to_exact_size(Vec2::splat(size))
-                .corner_radius(4)
+                .corner_radius(radius)
                 .show_loading_spinner(false),
         ),
         None => {
             let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-            ui.painter().rect_filled(rect, 4.0, theme::PLACEHOLDER);
+            ui.painter().rect_filled(rect, radius, theme::PLACEHOLDER);
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
