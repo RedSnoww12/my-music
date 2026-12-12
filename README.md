@@ -215,7 +215,7 @@ make setup        # ou : git config core.hooksPath .githooks
 | Hook | Quand | Vérifie |
 |---|---|---|
 | `pre-commit` | avant chaque commit | fichiers interdits (`cookie.txt`, clés, `data/`), secrets, fichiers > 5 Mo, `cargo fmt --check`, `cargo clippy -D warnings` |
-| `commit-msg` | à l'écriture du message | format Conventional Commits, longueur ≤ 100 caractères |
+| `commit-msg` | à l'écriture du message | format Conventional Commits, première ligne ≤ 72 caractères |
 | `pre-push` | avant chaque push | `cargo test` |
 
 La CI refait les mêmes vérifications sur chaque push et pull request. Les commandes utiles sont dans le

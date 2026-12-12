@@ -16,6 +16,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Compilations plus rapides et cache plus petit : pas d'infos de débogage en CI.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   # Mêmes vérifications que les hooks git locaux (.githooks/).
   quality:
@@ -108,8 +112,6 @@ jobs:
         if: runner.os != 'Linux'
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Pas de compilation release ici (~6 min avec LTO) : le workflow Release s'en charge.
       - name: Tests
         run: cargo test --locked
-
-      - name: Compilation release
-        run: cargo build --release --locked
