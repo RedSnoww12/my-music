@@ -155,7 +155,7 @@ Il devient le **message du commit sur `main`** et la **ligne du CHANGELOG**. Il 
 | `fix` | correction de bug | correctif (`0.1.0` → `0.1.1`) |
 | `perf` | amélioration des performances | correctif |
 | `refactor` | réorganisation sans changement de comportement | correctif |
-| `docs` | documentation uniquement | correctif |
+| `docs` | documentation uniquement | aucun |
 | `build` | dépendances, `Cargo.toml`, packaging | correctif |
 | `test` | ajout ou correction de tests | aucun |
 | `ci` | GitHub Actions, hooks | aucun |
