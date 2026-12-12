@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/RedSnoww12/my-music/compare/v0.2.0...v0.3.0) (2026-12-12)
+
+
+### ✨ Nouveautés
+
+* prévenir quand une nouvelle version est disponible ([#34](https://github.com/RedSnoww12/my-music/issues/34)) ([b800358](https://github.com/RedSnoww12/my-music/commit/b80035818431e3409b0c38fad70b06de089f9c4cfdaa0a44b17e3b52433baecf)), closes [#31](https://github.com/RedSnoww12/my-music/issues/31)
+
 ## [0.2.0](https://github.com/RedSnoww12/my-music/compare/v0.1.0...v0.2.0) (2026-12-12)
 
 
