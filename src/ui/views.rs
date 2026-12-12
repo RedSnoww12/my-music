@@ -1,7 +1,7 @@
 //! Vues centrales : recherche, bibliothèque, listes de titres, file, réglages.
 
-use super::{PlayerView, ROW_HEIGHT, RowCtx, cover, section_title, theme, track_row};
-use crate::api::{AlbumInfo, PlaylistInfo, Track, resize_google_thumb};
+use super::{PlayerView, ROW_HEIGHT, RowCtx, rounded_cover, section_title, theme, track_row};
+use crate::api::{AlbumInfo, ArtistInfo, PlaylistInfo, Track, resize_google_thumb};
 use crate::app::{Action, App, View};
 use crate::player::Command;
 use egui::{RichText, Sense, Ui, vec2};
@@ -17,6 +17,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 thumbnail: None,
                 loading: app.liked_loading,
                 error: None,
+                round: false,
             };
             let refresh = list_view(app, ui, pv, header, &app.liked, actions);
             if refresh || ui.input(|i| i.key_pressed(egui::Key::F5)) {
@@ -31,6 +32,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 thumbnail: list.list.thumbnail.as_deref(),
                 loading: list.loading,
                 error: list.error.as_deref(),
+                round: false,
             };
             if list_view(app, ui, pv, header, &list.list.tracks, actions) {
                 let (title, subtitle, thumbnail) =
@@ -46,6 +48,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 });
             }
         }
+        View::Artist(_) => artist(app, ui, pv, actions),
         View::Queue => queue(app, ui, pv, actions),
         View::Settings => settings(app, ui, pv, actions),
         View::Login => {}
@@ -96,6 +99,12 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
     };
     let ctx = row_ctx(app, pv);
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if !results.artists.is_empty() {
+            section_title(ui, "Artistes");
+            // Les premiers résultats suffisent : la suite est surtout des chaînes « Topic ».
+            let shown = &results.artists[..results.artists.len().min(SEARCH_ARTISTS)];
+            artist_cards(ui, shown, actions);
+        }
         if !results.songs.is_empty() {
             section_title(ui, "Titres");
             for t in &results.songs {
@@ -122,6 +131,7 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
             }
         }
         if results.songs.is_empty()
+            && results.artists.is_empty()
             && results.albums.is_empty()
             && results.playlists.is_empty()
             && results.videos.is_empty()
@@ -143,7 +153,89 @@ fn library(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
             ui.label(RichText::new("Aucune playlist dans ta bibliothèque.").color(theme::MUTED));
         }
         playlist_cards(ui, &app.library, actions);
+        if !app.library_artists.is_empty() {
+            ui.add_space(12.0);
+            section_title(ui, "Artistes");
+            artist_cards(ui, &app.library_artists, actions);
+        }
     });
+}
+
+/// Nombre d'artistes affichés dans la recherche.
+const SEARCH_ARTISTS: usize = 6;
+
+/// Nombre de titres affichés avant « Afficher tout » sur la page d'un artiste.
+const TOP_TRACKS: usize = 10;
+
+fn artist(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let Some(state) = &app.artist else { return };
+    let subtitle = subscribers_label(&state.info.subtitle);
+    let header = Header {
+        title: &state.info.name,
+        subtitle: &subtitle,
+        thumbnail: state.info.thumbnail.as_deref(),
+        loading: state.loading,
+        error: state.error.as_deref(),
+        round: true,
+    };
+    let page = &state.page;
+    let tracks = &page.tracks;
+    let refresh = list_header(ui, header, tracks, actions);
+    ui.add_space(8.0);
+    ui.separator();
+
+    let ctx = row_ctx(app, pv);
+    let mut toggle_all = false;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if !tracks.is_empty() {
+            section_title(ui, "Titres");
+            let shown = if state.show_all { tracks.len() } else { tracks.len().min(TOP_TRACKS) };
+            for (i, t) in tracks.iter().enumerate().take(shown) {
+                if track_row(ui, &ctx, t, Some(i + 1), actions, |_, _| {}) {
+                    actions.push(Action::PlayList(tracks.to_vec(), i));
+                }
+            }
+            if tracks.len() > TOP_TRACKS {
+                let label = if state.show_all {
+                    "Afficher moins".to_string()
+                } else {
+                    format!("Afficher les {} titres", tracks.len())
+                };
+                toggle_all = ui.button(label).clicked();
+            }
+        }
+        if !page.albums.is_empty() {
+            section_title(ui, "Albums");
+            album_cards(ui, &page.albums, actions);
+        }
+        if !page.singles.is_empty() {
+            section_title(ui, "Singles et EP");
+            album_cards(ui, &page.singles, actions);
+        }
+        let empty = tracks.is_empty() && page.albums.is_empty() && page.singles.is_empty();
+        if empty && !state.loading && state.error.is_none() {
+            ui.label(RichText::new("Rien à afficher pour cet artiste.").color(theme::MUTED));
+        }
+    });
+    if refresh || ui.input(|i| i.key_pressed(egui::Key::F5)) {
+        actions.push(Action::OpenArtist(state.info.clone()));
+    }
+    if toggle_all && let Some(state) = &mut app.artist {
+        state.show_all = !state.show_all;
+    }
+}
+
+/// « 7.24M » → « 7.24M abonnés » ; un texte déjà complet est gardé tel quel.
+fn subscribers_label(s: &str) -> String {
+    let s = s.trim();
+    let is_count = |c: char| c.is_ascii_digit() || ".,KMBkmb \u{a0}\u{202f}".contains(c);
+    if s.is_empty() {
+        "Artiste".to_string()
+    } else if s.chars().all(is_count) {
+        format!("{s} abonnés")
+    } else {
+        s.to_string()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -151,17 +243,41 @@ fn library(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
 const CARD_W: f32 = 168.0;
 
 fn card(ui: &mut Ui, title: &str, subtitle: &str, thumb: Option<&str>) -> bool {
+    card_with_radius(ui, title, subtitle, thumb, 4.0, egui::Align::Min)
+}
+
+fn card_with_radius(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    thumb: Option<&str>,
+    radius: f32,
+    align: egui::Align,
+) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(CARD_W, CARD_W + 52.0), Sense::click());
     if resp.hovered() {
         ui.painter().rect_filled(rect.expand(4.0), 8.0, theme::HOVER);
     }
-    let mut child =
-        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(align)));
     let big = thumb.map(|u| resize_google_thumb(u, 300));
-    cover(&mut child, big.as_deref(), CARD_W);
+    rounded_cover(&mut child, big.as_deref(), CARD_W, radius);
     child.add(egui::Label::new(RichText::new(title).strong()).truncate());
     child.add(egui::Label::new(RichText::new(subtitle).color(theme::MUTED).small()).truncate());
     resp.clicked()
+}
+
+/// Cartes rondes et centrées, comme sur YouTube Music.
+fn artist_cards(ui: &mut Ui, artists: &[ArtistInfo], actions: &mut Vec<Action>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
+        for a in artists {
+            let subtitle = subscribers_label(&a.subtitle);
+            let round = CARD_W / 2.0;
+            if card_with_radius(ui, &a.name, &subtitle, a.thumbnail.as_deref(), round, egui::Align::Center) {
+                actions.push(Action::OpenArtist(a.clone()));
+            }
+        }
+    });
 }
 
 fn album_cards(ui: &mut Ui, albums: &[AlbumInfo], actions: &mut Vec<Action>) {
@@ -194,6 +310,8 @@ struct Header<'a> {
     thumbnail: Option<&'a str>,
     loading: bool,
     error: Option<&'a str>,
+    /// Image ronde (artiste).
+    round: bool,
 }
 
 /// Vue d'une liste de titres (playlist, album, titres aimés).
@@ -206,13 +324,39 @@ fn list_view(
     tracks: &[Track],
     actions: &mut Vec<Action>,
 ) -> bool {
+    let refresh = list_header(ui, header, tracks, actions);
+    ui.add_space(8.0);
+    ui.separator();
+
+    let ctx = row_ctx(app, pv);
+    let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
+        ui,
+        row_h,
+        tracks.len(),
+        |ui, range| {
+            for i in range {
+                if track_row(ui, &ctx, &tracks[i], Some(i + 1), actions, |_, _| {}) {
+                    actions.push(Action::PlayList(tracks.to_vec(), i));
+                }
+            }
+        },
+    );
+    refresh
+}
+
+/// En-tête d'une liste : image, titre, boutons de lecture.
+/// Renvoie `true` si l'utilisateur a demandé à rafraîchir.
+fn list_header(ui: &mut Ui, header: Header, tracks: &[Track], actions: &mut Vec<Action>) -> bool {
+    const COVER: f32 = 132.0;
     let mut refresh = false;
     ui.horizontal(|ui| {
         let thumb = header
             .thumbnail
             .or_else(|| tracks.first().and_then(|t| t.thumbnail.as_deref()))
             .map(|u| resize_google_thumb(u, 300));
-        cover(ui, thumb.as_deref(), 132.0);
+        let radius = if header.round { COVER / 2.0 } else { 4.0 };
+        rounded_cover(ui, thumb.as_deref(), COVER, radius);
         ui.vertical(|ui| {
             ui.add_space(6.0);
             ui.label(RichText::new(header.title).size(26.0).strong().color(egui::Color32::WHITE));
@@ -245,23 +389,6 @@ fn list_view(
     if let Some(err) = header.error {
         ui.colored_label(theme::ACCENT, err);
     }
-    ui.add_space(8.0);
-    ui.separator();
-
-    let ctx = row_ctx(app, pv);
-    let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
-        ui,
-        row_h,
-        tracks.len(),
-        |ui, range| {
-            for i in range {
-                if track_row(ui, &ctx, &tracks[i], Some(i + 1), actions, |_, _| {}) {
-                    actions.push(Action::PlayList(tracks.to_vec(), i));
-                }
-            }
-        },
-    );
     refresh
 }
 
@@ -389,4 +516,17 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
             .color(theme::MUTED),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::subscribers_label as l;
+
+    #[test]
+    fn subscribers() {
+        assert_eq!(l("7.24M"), "7.24M abonnés");
+        assert_eq!(l("1,2\u{a0}M"), "1,2\u{a0}M abonnés");
+        assert_eq!(l("7.24M subscribers"), "7.24M subscribers");
+        assert_eq!(l(""), "Artiste");
+    }
 }
