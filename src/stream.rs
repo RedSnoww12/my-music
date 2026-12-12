@@ -236,8 +236,12 @@ mod tests {
         let raw = std::fs::read_to_string(path).expect("cookie.txt absent");
         let cookie = crate::auth::normalize_cookie_input(&raw).expect("cookie invalide");
 
-        match crate::api::detect_brand_page_id(&cookie).await {
-            Ok(id) => println!("COMPTE DE MARQUE : {}", if id.is_some() { "oui" } else { "non" }),
+        match crate::api::detect_session(&cookie).await {
+            Ok(s) => println!(
+                "SESSION : connecté {:?}, compte de marque {}",
+                s.logged_in,
+                if s.page_id.is_some() { "oui" } else { "non" }
+            ),
             Err(e) => println!("COMPTE DE MARQUE : échec ({e:#})"),
         }
         let api = crate::api::Api::connect(&cookie).await;

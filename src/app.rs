@@ -519,7 +519,9 @@ impl App {
 
 fn friendly_login_error(e: &str) -> String {
     if api::is_auth_error(&anyhow::anyhow!(e.to_string())) {
-        "Cookies refusés ou expirés. Reconnecte-toi à music.youtube.com puis exporte-les à nouveau.".into()
+        "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à nouveau depuis une \
+         fenêtre de navigation privée, puis ferme-la tout de suite (étapes ci-dessus)."
+            .into()
     } else {
         format!("Connexion impossible : {e}")
     }
