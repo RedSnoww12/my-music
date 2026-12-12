@@ -1,0 +1,338 @@
+//! Accès à YouTube Music (API interne « InnerTube ») via `ytmapi-rs`,
+//! authentifié par les cookies du navigateur.
+
+pub mod models;
+
+use anyhow::{Context, Result};
+use futures::StreamExt;
+use std::sync::Arc;
+use ytmapi_rs::auth::BrowserToken;
+use ytmapi_rs::common::{AlbumID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
+use ytmapi_rs::parse::{PlaylistItem, SearchResultVideo};
+use ytmapi_rs::query::{GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
+use ytmapi_rs::{YtMusic, YtMusicBuilder};
+
+pub use models::*;
+
+/// Identifiant de la playlist « Titres que j'aime » de YouTube Music.
+pub const LIKED_PLAYLIST_ID: &str = "LM";
+/// Nombre maximal de pages chargées pour une playlist (~100 titres par page).
+const MAX_PAGES: usize = 50;
+
+#[derive(Clone)]
+pub struct Api {
+    yt: Arc<YtMusic<BrowserToken>>,
+}
+
+fn thumb(thumbs: &[Thumbnail]) -> Option<String> {
+    small_thumbnail(thumbs.iter().map(|t| (t.url.as_str(), t.width)))
+}
+
+impl Api {
+    pub async fn connect(cookie: &str) -> Result<Self> {
+        // Compte de marque (chaîne secondaire rattachée au compte Google) :
+        // YouTube indique la chaîne active dans la page (DATASYNC_ID = "page||user").
+        // Chaque requête doit agir « au nom de » cette chaîne, sinon on voit la
+        // bibliothèque du compte principal (souvent vide).
+        let page_id = detect_brand_page_id(cookie).await.unwrap_or_else(|e| {
+            log::warn!("Détection de la chaîne active impossible : {e:#}");
+            None
+        });
+        if page_id.is_some() {
+            log::info!("Compte de marque détecté");
+        }
+        ytmapi_rs::set_on_behalf_of_user(page_id);
+        let client = reqwest::Client::builder()
+            .http2_max_header_list_size(64 * 1024)
+            .build()?;
+        let yt = YtMusicBuilder::new_with_client(ytmapi_rs::Client::new_from_reqwest_client(client))
+            .with_browser_token_cookie(cookie.to_string())
+            .build()
+            .await
+            .context("connexion à YouTube Music")?;
+        Ok(Self { yt: Arc::new(yt) })
+    }
+
+    pub async fn library_playlists(&self) -> Result<Vec<PlaylistInfo>> {
+        let query = GetLibraryPlaylistsQuery;
+        let mut out = Vec::new();
+        let mut pages = self.yt.stream(&query).take(MAX_PAGES).boxed();
+        while let Some(page) = pages.next().await {
+            for p in page? {
+                out.push(PlaylistInfo {
+                    id: p.playlist_id.get_raw().to_string(),
+                    title: p.title,
+                    subtitle: [p.author, p.tracks]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" • "),
+                    thumbnail: thumb(&p.thumbnails),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
+        // L'API « browse » attend l'identifiant préfixé par « VL » (ex. VLLM).
+        let browse_id = if playlist_id.starts_with("VL") {
+            playlist_id.to_string()
+        } else {
+            format!("VL{playlist_id}")
+        };
+        let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw(browse_id));
+        let mut out = Vec::new();
+        let mut pages = self.yt.stream(&query).take(MAX_PAGES).boxed();
+        while let Some(page) = pages.next().await {
+            for item in page? {
+                match item {
+                    PlaylistItem::Song(s) if s.is_available => out.push(Track {
+                        video_id: s.video_id.get_raw().to_string(),
+                        title: s.title,
+                        artist: s.artists.into_iter().map(|a| a.name).collect::<Vec<_>>().join(", "),
+                        album: Some(s.album.name),
+                        duration: parse_duration(&s.duration),
+                        thumbnail: thumb(&s.thumbnails),
+                    }),
+                    PlaylistItem::Video(v) if v.is_available => out.push(Track {
+                        video_id: v.video_id.get_raw().to_string(),
+                        title: v.title,
+                        artist: v.channel_name,
+                        album: None,
+                        duration: parse_duration(&v.duration),
+                        thumbnail: thumb(&v.thumbnails),
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn liked_tracks(&self) -> Result<Vec<Track>> {
+        self.playlist_tracks(LIKED_PLAYLIST_ID).await
+    }
+
+    pub async fn album_tracks(&self, album_id: &str) -> Result<(AlbumInfo, Vec<Track>)> {
+        let album = self.yt.get_album(AlbumID::from_raw(album_id.to_string())).await?;
+        let artist = album.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
+        let cover = thumb(&album.thumbnails);
+        let info = AlbumInfo {
+            id: album_id.to_string(),
+            title: album.title.clone(),
+            subtitle: format!("{artist} • {}", album.year),
+            thumbnail: cover.clone(),
+        };
+        let tracks = album
+            .tracks
+            .into_iter()
+            .map(|t| Track {
+                video_id: t.video_id.get_raw().to_string(),
+                title: t.title,
+                artist: artist.clone(),
+                album: Some(album.title.clone()),
+                duration: parse_duration(&t.duration),
+                thumbnail: cover.clone(),
+            })
+            .collect();
+        Ok((info, tracks))
+    }
+
+    /// Recherche par catégories (titres, albums, playlists, vidéos) lancées en
+    /// parallèle. La recherche « globale » de ytmapi-rs ne sait plus lire la
+    /// réponse actuelle de YouTube ; les recherches filtrées, si. Une catégorie
+    /// en erreur n'empêche pas d'afficher les autres.
+    pub async fn search(&self, text: &str) -> Result<SearchResults> {
+        let (songs, albums, featured, community, videos) = futures::join!(
+            self.yt.search_songs(text),
+            self.yt.search_albums(text),
+            self.yt.search_featured_playlists(text),
+            self.yt.search_community_playlists(text),
+            self.yt.search_videos(text),
+        );
+        let mut errors = Vec::new();
+        fn keep<T>(r: ytmapi_rs::Result<Vec<T>>, what: &str, errors: &mut Vec<String>) -> Vec<T> {
+            r.unwrap_or_else(|e| {
+                log::warn!("Recherche {what} : {e}");
+                errors.push(format!("{what} : {e}"));
+                Vec::new()
+            })
+        }
+        let songs: Vec<Track> = keep(songs, "titres", &mut errors)
+            .into_iter()
+            .map(|s: ytmapi_rs::parse::SearchResultSong| Track {
+                video_id: s.video_id.get_raw().to_string(),
+                title: s.title,
+                artist: s.artist,
+                album: s.album.map(|a| a.name),
+                duration: parse_duration(&s.duration),
+                thumbnail: thumb(&s.thumbnails),
+            })
+            .collect();
+        let albums: Vec<AlbumInfo> = keep(albums, "albums", &mut errors)
+            .into_iter()
+            .map(|a: ytmapi_rs::parse::SearchResultAlbum| AlbumInfo {
+                id: a.album_id.get_raw().to_string(),
+                subtitle: [a.artist, a.year]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" • "),
+                title: a.title,
+                thumbnail: thumb(&a.thumbnails),
+            })
+            .collect();
+        let mut playlists: Vec<PlaylistInfo> = keep(featured, "playlists", &mut errors)
+            .into_iter()
+            .map(|p: ytmapi_rs::parse::SearchResultFeaturedPlaylist| PlaylistInfo {
+                id: p.playlist_id.get_raw().to_string(),
+                title: p.title,
+                subtitle: p.author,
+                thumbnail: thumb(&p.thumbnails),
+            })
+            .collect();
+        playlists.extend(keep(community, "playlists de la communauté", &mut errors).into_iter().filter_map(
+            |p: ytmapi_rs::parse::SearchResultPlaylist| match p {
+                ytmapi_rs::parse::SearchResultPlaylist::Community(p) => Some(PlaylistInfo {
+                    id: p.playlist_id.get_raw().to_string(),
+                    title: p.title,
+                    subtitle: p.author,
+                    thumbnail: thumb(&p.thumbnails),
+                }),
+                _ => None,
+            },
+        ));
+        let videos: Vec<Track> = keep(videos, "vidéos", &mut errors)
+            .into_iter()
+            .filter_map(|v| match v {
+                SearchResultVideo::Video { title, channel_name, video_id, length, thumbnails, .. } => {
+                    Some(Track {
+                        video_id: video_id.get_raw().to_string(),
+                        title,
+                        artist: channel_name,
+                        album: None,
+                        duration: parse_duration(&length),
+                        thumbnail: thumb(&thumbnails),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if errors.len() == 5 {
+            anyhow::bail!("{}", errors.join(" ; "));
+        }
+        Ok(SearchResults { songs, videos, albums, playlists })
+    }
+
+    /// Titres similaires (« radio ») à partir d'un titre.
+    pub async fn radio(&self, video_id: &str) -> Result<Vec<Track>> {
+        let tracks = self
+            .yt
+            .get_watch_playlist_from_video_id(VideoID::from_raw(video_id.to_string()))
+            .await?;
+        Ok(tracks
+            .into_iter()
+            .map(|t| Track {
+                video_id: t.video_id.get_raw().to_string(),
+                title: t.title,
+                artist: t.author,
+                album: None,
+                duration: parse_duration(&t.duration),
+                thumbnail: thumb(&t.thumbnails),
+            })
+            .collect())
+    }
+
+    pub async fn set_liked(&self, video_id: &str, liked: bool) -> Result<()> {
+        let status = if liked { LikeStatus::Liked } else { LikeStatus::Indifferent };
+        self.yt
+            .rate_song(VideoID::from_raw(video_id.to_string()), status)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn add_to_playlist(&self, playlist_id: &str, video_id: &str) -> Result<()> {
+        self.yt
+            .add_video_items_to_playlist(
+                PlaylistID::from_raw(playlist_id.to_string()),
+                [VideoID::from_raw(video_id.to_string())],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Signale l'écoute à YouTube Music (historique et recommandations).
+    pub async fn add_history(&self, video_id: &str) -> Result<()> {
+        let url = self
+            .yt
+            .get_song_tracking_url(VideoID::from_raw(video_id.to_string()))
+            .await?;
+        self.yt.add_history_item(url).await?;
+        Ok(())
+    }
+}
+
+pub(crate) const DESKTOP_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
+/// Lit l'identifiant de la chaîne active dans la page d'accueil de YouTube Music.
+pub(crate) async fn detect_brand_page_id(cookie: &str) -> Result<Option<String>> {
+    let html = reqwest::Client::builder()
+        .http2_max_header_list_size(64 * 1024)
+        .build()?
+        .get("https://music.youtube.com/")
+        .header("Cookie", cookie)
+        .header("User-Agent", DESKTOP_UA)
+        .send()
+        .await?
+        .text()
+        .await?;
+    Ok(parse_datasync_page_id(&html))
+}
+
+/// `"DATASYNC_ID":"123456||987654"` → `Some("123456")` ; vide avant `||` → compte principal.
+fn parse_datasync_page_id(html: &str) -> Option<String> {
+    let value = html.split_once("\"DATASYNC_ID\":\"")?.1.split_once('"')?.0;
+    let (page, _user) = value.split_once("||")?;
+    (!page.is_empty() && page.chars().all(|c| c.is_ascii_digit())).then(|| page.to_string())
+}
+
+#[cfg(test)]
+mod brand_tests {
+    #[test]
+    fn datasync_parsing() {
+        use super::parse_datasync_page_id as p;
+        assert_eq!(p(r#"x "DATASYNC_ID":"1234||5678" y"#).as_deref(), Some("1234"));
+        assert_eq!(p(r#""DATASYNC_ID":"||5678""#), None);
+        assert_eq!(p(r#""DATASYNC_ID":"5678""#), None);
+        assert_eq!(p("rien"), None);
+    }
+}
+
+#[cfg(test)]
+impl Api {
+    /// Diagnostic : structure brute de la page « playlists de la bibliothèque »
+    /// (compteurs uniquement, aucune donnée personnelle).
+    pub async fn debug_library_shape(&self) -> Result<String> {
+        let raw = self.yt.raw_json_query(GetLibraryPlaylistsQuery).await?;
+        let count = |k: &str| raw.matches(k).count();
+        Ok(format!(
+            "connecté={} twoRow={} responsiveList={} grid={} itemSection={} octets={}",
+            raw.contains(r#""key":"logged_in","value":"1""#),
+            count("musicTwoRowItemRenderer"),
+            count("musicResponsiveListItemRenderer"),
+            count("gridRenderer"),
+            count("itemSectionRenderer"),
+            raw.len()
+        ))
+    }
+}
+
+/// Heuristique : l'erreur vient-elle de cookies expirés / invalides ?
+pub fn is_auth_error(e: &anyhow::Error) -> bool {
+    let msg = format!("{e:#}").to_lowercase();
+    ["401", "unauthenticated", "sign in", "sapisid", "login required"]
+        .iter()
+        .any(|k| msg.contains(k))
+}

@@ -1,0 +1,513 @@
+//! Application egui : état de l'interface, navigation, et réception des
+//! résultats des tâches réseau. L'interface ne fait que lire l'état du
+//! lecteur et lui envoyer des commandes.
+
+use crate::api::{self, AlbumInfo, Api, PlaylistInfo, SearchResults, Track};
+use crate::config::Config;
+use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
+use crate::player::{Command, PlayerHandle};
+use crate::{auth, ui};
+use crossbeam_channel::{Receiver, Sender};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// Messages envoyés à l'interface par les tâches asynchrones et le système.
+pub enum UiMsg {
+    ShowWindow,
+    Connected { result: Result<Api, String>, cookie: String, save: bool },
+    Library(Result<Vec<PlaylistInfo>, String>),
+    Liked(Result<Vec<Track>, String>),
+    List { view: View, result: Result<TrackList, String> },
+    Search { query: String, result: Result<SearchResults, String> },
+    Toast(String),
+    LikeChanged { video_id: String, liked: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum View {
+    Login,
+    Search,
+    Library,
+    Liked,
+    Playlist(String),
+    Album(String),
+    Queue,
+    Settings,
+}
+
+/// Une liste de titres affichée (playlist, album).
+#[derive(Debug, Clone, Default)]
+pub struct TrackList {
+    pub title: String,
+    pub subtitle: String,
+    pub thumbnail: Option<String>,
+    pub tracks: Vec<Track>,
+}
+
+/// Actions demandées par les vues ; appliquées après le dessin pour éviter
+/// les conflits d'emprunt.
+pub enum Action {
+    Navigate(View),
+    OpenPlaylist(PlaylistInfo),
+    OpenAlbum(AlbumInfo),
+    PlayList(Vec<Track>, usize),
+    PlayShuffled(Vec<Track>),
+    PlayNext(Track),
+    Enqueue(Vec<Track>),
+    SetLiked(Track, bool),
+    AddToPlaylist { playlist: PlaylistInfo, track: Track },
+    Player(Command),
+    Search(String),
+    Login(String),
+    ImportCookieFile,
+    Logout,
+    SaveConfig(Config),
+    Hide,
+}
+
+pub struct LoginState {
+    pub input: String,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+pub struct SearchState {
+    pub query: String,
+    pub last_query: String,
+    pub loading: bool,
+    pub results: Option<SearchResults>,
+    pub error: Option<String>,
+}
+
+pub struct ListState {
+    pub view: View,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub list: TrackList,
+}
+
+pub struct App {
+    pub rt: tokio::runtime::Handle,
+    pub data_dir: PathBuf,
+    pub player: PlayerHandle,
+    pub api: Option<Api>,
+    pub ui_tx: Sender<UiMsg>,
+    ui_rx: Receiver<UiMsg>,
+    pub ctx: egui::Context,
+    pub view: View,
+    pub login: LoginState,
+    pub library: Vec<PlaylistInfo>,
+    pub library_loading: bool,
+    pub liked: Vec<Track>,
+    pub liked_loading: bool,
+    pub liked_ids: HashSet<String>,
+    pub search: SearchState,
+    pub list: ListState,
+    pub settings_draft: Option<Config>,
+    pub toasts: Vec<(String, Instant)>,
+    pub queue_cache: (u64, Vec<Track>),
+    media: Option<MediaKeys>,
+    _tray: Option<Tray>,
+    hidden: bool,
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        rt: tokio::runtime::Handle,
+        data_dir: PathBuf,
+        player: PlayerHandle,
+        ui_tx: Sender<UiMsg>,
+        ui_rx: Receiver<UiMsg>,
+        media_updates: Receiver<crate::player::MediaUpdate>,
+    ) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        ui::theme::apply(&ctx);
+        egui_extras::install_image_loaders(&ctx);
+
+        let show: platform::tray::ShowFn = {
+            let (tx, ctx) = (ui_tx.clone(), ctx.clone());
+            std::sync::Arc::new(move || {
+                let _ = tx.send(UiMsg::ShowWindow);
+                ctx.request_repaint();
+            })
+        };
+        let tray = platform::tray::start(player.tx.clone(), show.clone(), &rt);
+        let media = platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || {
+            show()
+        });
+
+        let mut app = Self {
+            rt,
+            data_dir,
+            player,
+            api: None,
+            ui_tx,
+            ui_rx,
+            ctx,
+            view: View::Login,
+            login: LoginState { input: String::new(), busy: false, error: None },
+            library: Vec::new(),
+            library_loading: false,
+            liked: Vec::new(),
+            liked_loading: false,
+            liked_ids: HashSet::new(),
+            search: SearchState {
+                query: String::new(),
+                last_query: String::new(),
+                loading: false,
+                results: None,
+                error: None,
+            },
+            list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
+            settings_draft: None,
+            toasts: Vec::new(),
+            queue_cache: (u64::MAX, Vec::new()),
+            media,
+            _tray: tray,
+            hidden: false,
+        };
+        if let Some(cookie) = auth::load_cookie(&app.data_dir) {
+            app.connect(cookie, false);
+        }
+        app
+    }
+
+    // -----------------------------------------------------------------------
+    // Tâches asynchrones
+
+    /// Lance une tâche sur le runtime tokio puis réveille l'interface.
+    fn spawn<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = UiMsg> + Send + 'static,
+    {
+        let (tx, ctx) = (self.ui_tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let _ = tx.send(fut.await);
+            ctx.request_repaint();
+        });
+    }
+
+    fn connect(&mut self, cookie: String, save: bool) {
+        self.login.busy = true;
+        self.login.error = None;
+        self.spawn(async move {
+            let result = Api::connect(&cookie).await.map_err(|e| format!("{e:#}"));
+            UiMsg::Connected { result, cookie, save }
+        });
+    }
+
+    pub fn reload_library(&mut self) {
+        let Some(api) = self.api.clone() else { return };
+        self.library_loading = true;
+        self.spawn(async move { UiMsg::Library(api.library_playlists().await.map_err(|e| format!("{e:#}"))) });
+    }
+
+    pub fn reload_liked(&mut self) {
+        let Some(api) = self.api.clone() else { return };
+        self.liked_loading = true;
+        self.spawn(async move { UiMsg::Liked(api.liked_tracks().await.map_err(|e| format!("{e:#}"))) });
+    }
+
+    fn open_list(&mut self, view: View, title: String, subtitle: String, thumbnail: Option<String>) {
+        let Some(api) = self.api.clone() else { return };
+        self.list = ListState {
+            view: view.clone(),
+            loading: true,
+            error: None,
+            list: TrackList { title, subtitle, thumbnail, tracks: Vec::new() },
+        };
+        self.navigate(view.clone());
+        let header = self.list.list.clone();
+        self.spawn(async move {
+            let result = match &view {
+                View::Playlist(id) => api
+                    .playlist_tracks(id)
+                    .await
+                    .map(|tracks| TrackList { tracks, ..header }),
+                View::Album(id) => api.album_tracks(id).await.map(|(info, tracks)| TrackList {
+                    title: info.title,
+                    subtitle: info.subtitle,
+                    thumbnail: info.thumbnail.or(header.thumbnail),
+                    tracks,
+                }),
+                _ => Ok(header),
+            };
+            UiMsg::List { view, result: result.map_err(|e| format!("{e:#}")) }
+        });
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toasts.push((msg.into(), Instant::now()));
+    }
+
+    fn navigate(&mut self, view: View) {
+        if view != self.view {
+            // Libère les pochettes de la vue précédente pour garder peu de RAM.
+            self.ctx.forget_all_images();
+        }
+        if view == View::Settings {
+            self.settings_draft = None;
+        }
+        self.view = view;
+    }
+
+    // -----------------------------------------------------------------------
+    // Messages et actions
+
+    fn handle_msg(&mut self, msg: UiMsg) {
+        match msg {
+            UiMsg::ShowWindow => {
+                self.hidden = false;
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            UiMsg::Connected { result, cookie, save } => {
+                self.login.busy = false;
+                match result {
+                    Ok(api) => {
+                        if save {
+                            if let Err(e) = auth::save_cookie(&self.data_dir, &cookie) {
+                                self.toast(format!("Cookies non enregistrés : {e:#}"));
+                            }
+                        }
+                        self.login.input.clear();
+                        self.api = Some(api.clone());
+                        self.player.send(Command::SetApi(Some((api, cookie))));
+                        self.reload_library();
+                        self.reload_liked();
+                        if self.view == View::Login {
+                            self.navigate(View::Search);
+                        }
+                    }
+                    Err(e) => {
+                        self.login.error = Some(friendly_login_error(&e));
+                        self.view = View::Login;
+                    }
+                }
+            }
+            UiMsg::Library(result) => {
+                self.library_loading = false;
+                match result {
+                    Ok(list) => self.library = list,
+                    Err(e) => self.report_error("Bibliothèque", e),
+                }
+            }
+            UiMsg::Liked(result) => {
+                self.liked_loading = false;
+                match result {
+                    Ok(tracks) => {
+                        self.liked_ids = tracks.iter().map(|t| t.video_id.clone()).collect();
+                        self.liked = tracks;
+                    }
+                    Err(e) => self.report_error("Titres aimés", e),
+                }
+            }
+            UiMsg::List { view, result } => {
+                if self.list.view != view {
+                    return;
+                }
+                self.list.loading = false;
+                match result {
+                    Ok(list) => self.list.list = list,
+                    Err(e) => self.list.error = Some(e),
+                }
+            }
+            UiMsg::Search { query, result } => {
+                if query != self.search.last_query {
+                    return;
+                }
+                self.search.loading = false;
+                match result {
+                    Ok(r) => {
+                        self.search.results = Some(r);
+                        self.search.error = None;
+                    }
+                    Err(e) => self.search.error = Some(e),
+                }
+            }
+            UiMsg::Toast(msg) => self.toast(msg),
+            UiMsg::LikeChanged { video_id, liked } => {
+                if liked {
+                    self.liked_ids.insert(video_id);
+                } else {
+                    self.liked_ids.remove(&video_id);
+                }
+                self.reload_liked();
+            }
+        }
+    }
+
+    fn report_error(&mut self, what: &str, e: String) {
+        if api::is_auth_error(&anyhow::anyhow!(e.clone())) {
+            self.toast("Session expirée : reconnecte-toi.");
+            self.view = View::Login;
+        } else {
+            self.toast(format!("{what} : {e}"));
+        }
+    }
+
+    pub fn apply(&mut self, action: Action) {
+        match action {
+            Action::Navigate(v) => {
+                if v == View::Liked && self.liked.is_empty() && !self.liked_loading {
+                    self.reload_liked();
+                }
+                self.navigate(v);
+            }
+            Action::OpenPlaylist(p) => {
+                if p.id == api::LIKED_PLAYLIST_ID {
+                    self.apply(Action::Navigate(View::Liked));
+                } else {
+                    self.open_list(View::Playlist(p.id.clone()), p.title, p.subtitle, p.thumbnail);
+                }
+            }
+            Action::OpenAlbum(a) => self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail),
+            Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
+            Action::PlayShuffled(tracks) => {
+                self.player.send(Command::SetShuffle(true));
+                let start = rand::random_range(0..tracks.len().max(1));
+                self.player.send(Command::PlayList { tracks, start });
+            }
+            Action::PlayNext(t) => {
+                self.toast(format!("« {} » sera lu ensuite", t.title));
+                self.player.send(Command::PlayNext(t));
+            }
+            Action::Enqueue(tracks) => {
+                self.toast(match tracks.len() {
+                    1 => format!("« {} » ajouté à la file", tracks[0].title),
+                    n => format!("{n} titres ajoutés à la file"),
+                });
+                self.player.send(Command::Enqueue(tracks));
+            }
+            Action::SetLiked(track, liked) => {
+                let Some(api) = self.api.clone() else { return };
+                self.spawn(async move {
+                    match api.set_liked(&track.video_id, liked).await {
+                        Ok(()) => UiMsg::LikeChanged { video_id: track.video_id, liked },
+                        Err(e) => UiMsg::Toast(format!("J'aime impossible : {e:#}")),
+                    }
+                });
+            }
+            Action::AddToPlaylist { playlist, track } => {
+                let Some(api) = self.api.clone() else { return };
+                self.spawn(async move {
+                    match api.add_to_playlist(&playlist.id, &track.video_id).await {
+                        Ok(()) => UiMsg::Toast(format!("Ajouté à « {} »", playlist.title)),
+                        Err(e) => UiMsg::Toast(format!("Ajout impossible : {e:#}")),
+                    }
+                });
+            }
+            Action::Player(cmd) => self.player.send(cmd),
+            Action::Search(query) => {
+                let query = query.trim().to_string();
+                let Some(api) = self.api.clone() else { return };
+                if query.is_empty() {
+                    return;
+                }
+                self.search.last_query = query.clone();
+                self.search.loading = true;
+                self.spawn(async move {
+                    let result = api.search(&query).await.map_err(|e| format!("{e:#}"));
+                    UiMsg::Search { query, result }
+                });
+            }
+            Action::Login(text) => match auth::normalize_cookie_input(&text) {
+                Ok(cookie) => self.connect(cookie, true),
+                Err(e) => self.login.error = Some(format!("{e:#}")),
+            },
+            Action::ImportCookieFile => {
+                let file = rfd::FileDialog::new()
+                    .set_title("Choisir le fichier cookies.txt")
+                    .add_filter("cookies.txt", &["txt"])
+                    .pick_file();
+                if let Some(path) = file {
+                    match std::fs::read_to_string(&path) {
+                        Ok(text) => self.apply(Action::Login(text)),
+                        Err(e) => self.login.error = Some(format!("Lecture impossible : {e}")),
+                    }
+                }
+            }
+            Action::Logout => {
+                auth::delete_cookie(&self.data_dir);
+                self.api = None;
+                self.library.clear();
+                self.liked.clear();
+                self.liked_ids.clear();
+                self.player.send(Command::SetApi(None));
+                self.player.send(Command::ClearQueue);
+                self.view = View::Login;
+            }
+            Action::SaveConfig(cfg) => {
+                self.player.send(Command::SetConfig(cfg));
+                self.settings_draft = None;
+                self.toast("Réglages enregistrés");
+            }
+            Action::Hide => {
+                self.hidden = true;
+                if platform::HIDE_BY_MINIMIZING {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                } else {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
+            }
+        }
+    }
+}
+
+fn friendly_login_error(e: &str) -> String {
+    if api::is_auth_error(&anyhow::anyhow!(e.to_string())) {
+        "Cookies refusés ou expirés. Reconnecte-toi à music.youtube.com puis exporte-les à nouveau.".into()
+    } else {
+        format!("Connexion impossible : {e}")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn window_hwnd(cc: &eframe::CreationContext<'_>) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn window_hwnd(_cc: &eframe::CreationContext<'_>) -> Option<*mut std::ffi::c_void> {
+    None
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        while let Ok(msg) = self.ui_rx.try_recv() {
+            self.handle_msg(msg);
+        }
+        if let Some(media) = &mut self.media {
+            media.poll();
+        }
+        // Fermer la fenêtre = la cacher ; on quitte via l'icône système.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self._tray.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.apply(Action::Hide);
+            } else {
+                self.player.send(Command::Quit);
+            }
+        }
+        self.toasts.retain(|(_, t)| t.elapsed() < Duration::from_secs(4));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let mut actions = Vec::new();
+        ui::draw(self, ui, &mut actions);
+        for action in actions {
+            self.apply(action);
+        }
+        if !self.toasts.is_empty() {
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+        let _ = self.hidden;
+    }
+}

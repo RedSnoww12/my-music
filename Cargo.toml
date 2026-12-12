@@ -1,0 +1,58 @@
+[package]
+name = "my-music"
+version = "0.1.0"
+edition = "2024"
+description = "Client YouTube Music léger et natif (Windows, Linux, macOS)"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+egui_extras = { version = "0.38", features = ["http", "image", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+ytmapi-rs = { version = "0.4", default-features = false, features = ["rustls", "reqwest", "simplified-queries"] }
+rusty_ytdl = { package = "youtui-vendored-rusty_ytdl", version = "=0.7.4-youtui-vendored.4", default-features = false, features = ["rustls"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+anyhow = "1"
+crossbeam-channel = "0.5"
+keyring = "4"
+chacha20poly1305 = "0.10"
+rand = "0.9"
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+rfd = "0.18"
+raw-window-handle = "0.6"
+log = "0.4"
+env_logger = "0.11"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = "0.28"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[package.metadata.packager]
+product-name = "My Music"
+identifier = "io.github.mymusic"
+description = "Client YouTube Music léger et natif"
+category = "Music"
+icons = ["assets/icon-32.png", "assets/icon-256.png", "assets/icon.png"]
+before-packaging-command = "cargo build --release"
+out-dir = "dist"
+formats = ["nsis", "deb", "appimage", "app", "dmg"]
+
+[patch.crates-io]
+# Copie locale de ytmapi-rs 0.4.0 (MIT) avec la prise en charge des comptes de marque
+# (onBehalfOfUser). Voir vendor/ytmapi-rs/PATCH.md.
+ytmapi-rs = { path = "vendor/ytmapi-rs" }

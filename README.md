@@ -1,0 +1,229 @@
+<div align="center">
+
+<img src="assets/icon-256.png" alt="My Music" width="128" height="128">
+
+# My Music
+
+**Un client YouTube Music léger, rapide et natif, écrit en Rust.**
+
+Ta musique, tes playlists, tes titres aimés, sans garder un navigateur de 1 Go ouvert.
+
+<!-- Statut du projet -->
+[![Build](https://img.shields.io/github/actions/workflow/status/RedSnoww12/my-music/release.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build)](https://github.com/RedSnoww12/my-music/actions/workflows/release.yml)
+[![Release](https://img.shields.io/github/v/release/RedSnoww12/my-music?style=for-the-badge&logo=github&color=8b5cf6&include_prereleases)](https://github.com/RedSnoww12/my-music/releases/latest)
+[![Téléchargements](https://img.shields.io/github/downloads/RedSnoww12/my-music/total?style=for-the-badge&logo=download&color=22c55e&label=t%C3%A9l%C3%A9chargements)](https://github.com/RedSnoww12/my-music/releases)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-blue?style=for-the-badge)](LICENSE)
+
+<!-- Technologies -->
+[![Rust](https://img.shields.io/badge/Rust-2024-dea584?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![egui](https://img.shields.io/badge/UI-egui%200.38-ff6b6b?style=flat-square)](https://github.com/emilk/egui)
+[![rodio](https://img.shields.io/badge/audio-rodio%20%2B%20symphonia-f59e0b?style=flat-square)](https://github.com/RustAudio/rodio)
+[![tokio](https://img.shields.io/badge/async-tokio-463f3f?style=flat-square)](https://tokio.rs)
+[![RAM](https://img.shields.io/badge/RAM-~130%20Mo-10b981?style=flat-square)](#-pourquoi)
+[![Unsafe](https://img.shields.io/badge/rustls-no%20OpenSSL-informational?style=flat-square)](https://github.com/rustls/rustls)
+
+<!-- Plateformes -->
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows11&logoColor=white)](#-installation)
+[![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-E95420?style=flat-square&logo=ubuntu&logoColor=white)](#-installation)
+[![macOS](https://img.shields.io/badge/macOS-Intel%20%7C%20Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white)](#-installation)
+
+<!-- Communauté -->
+[![Stars](https://img.shields.io/github/stars/RedSnoww12/my-music?style=social)](https://github.com/RedSnoww12/my-music/stargazers)
+[![Issues](https://img.shields.io/github/issues/RedSnoww12/my-music?style=flat-square&logo=github)](https://github.com/RedSnoww12/my-music/issues)
+[![Dernier commit](https://img.shields.io/github/last-commit/RedSnoww12/my-music?style=flat-square&label=dernier%20commit)](https://github.com/RedSnoww12/my-music/commits/main)
+[![PRs bienvenues](https://img.shields.io/badge/PRs-bienvenues-brightgreen?style=flat-square)](https://github.com/RedSnoww12/my-music/pulls)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?style=flat-square&logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/fr/v1.0.0/)
+
+[Installation](#-installation) ·
+[Connexion](#-connexion) ·
+[Fonctionnalités](#-fonctionnalités) ·
+[Compiler](#%EF%B8%8F-compiler) ·
+[Architecture](#-architecture) ·
+[FAQ](#-faq)
+
+</div>
+
+---
+
+## 💡 Pourquoi ?
+
+Écouter YouTube Music dans un navigateur, c'est **environ 1 Go de RAM** pour un
+simple lecteur. *My Music* fait la même chose dans une petite application
+native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
+
+| | Navigateur + music.youtube.com | **My Music** |
+|---|---|---|
+| RAM | ~1 Go | **~130 Mo** (objectif < 100 Mo) |
+| CPU au repos | onglet actif, animations | **~0 %** (redessin seulement quand il se passe quelque chose) |
+| Démarrage | navigateur + page web | **instantané** |
+| Touches média / barre système | selon le navigateur | **natif** sur les 3 systèmes |
+
+## ✨ Fonctionnalités
+
+- 🔎 **Recherche** : titres, albums, playlists, vidéos
+- 📚 **Ta bibliothèque** : playlists et titres aimés, avec les **comptes de marque** (plusieurs chaînes)
+- ▶️ **Lecture** : seek, volume, précédent / suivant, préchargement du titre suivant
+- 📜 **File d'attente** : aléatoire, répétition (tout / un titre), réordonnancement
+- 📻 **Radio automatique** : la musique continue avec des titres similaires
+- ❤️ **J'aime** et **ajout à une playlist**, synchronisés avec ton compte
+- 🕘 **Historique** YouTube Music tenu à jour (désactivable)
+- ⌨️ **Touches média** et contrôles du système (SMTC Windows, MPRIS Linux, Centre de contrôle macOS)
+- 🧷 **Icône dans la barre système** : fermer la fenêtre ne coupe pas la musique
+- 🔐 **Cookies chiffrés** (ChaCha20-Poly1305, clé dans le trousseau du système)
+- 💼 **Mode portable** : un dossier `data/` à côté de l'exécutable et tout reste sur la clé USB
+
+## 📦 Installation
+
+Télécharge la dernière version sur la page [**Releases**](https://github.com/RedSnoww12/my-music/releases/latest).
+
+| Système | Fichier | Remarque |
+|---|---|---|
+| 🪟 Windows | `my-music-portable.exe` ou installeur `.exe` | aucune installation nécessaire pour la version portable |
+| 🐧 Ubuntu / Debian | `.deb` ou `.AppImage` | `sudo apt install ./my-music_*.deb` |
+| 🍎 macOS | `.dmg` | app non signée : au premier lancement, clic droit → **Ouvrir** |
+
+### Moteur audio : yt-dlp
+
+YouTube protège ses flux audio (signatures, PO tokens, défis JavaScript), et
+aucune bibliothèque Rust ne sait les passer aujourd'hui. L'app s'appuie donc
+sur [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) (avec [Deno](https://deno.com))
+pour récupérer l'audio ; tout le reste (interface, bibliothèque, lecteur) est en Rust.
+
+```sh
+# Windows
+winget install yt-dlp.yt-dlp DenoLand.Deno
+# macOS
+brew install yt-dlp deno
+# Ubuntu
+pipx install yt-dlp && curl -fsSL https://deno.land/install.sh | sh
+```
+
+Si YouTube change ses protections, il suffit de lancer `yt-dlp -U`, sans mettre à jour l'app.
+Sans yt-dlp, l'app essaie un extracteur 100 % Rust, souvent bloqué par YouTube.
+
+## 🔑 Connexion
+
+1. Ouvre une **fenêtre de navigation privée** et connecte-toi sur music.youtube.com.
+2. Exporte les cookies avec l'extension « Get cookies.txt LOCALLY », ou copie
+   l'en-tête `Cookie` d'une requête (F12 → Réseau).
+3. Importe-les dans l'app, puis ferme la fenêtre privée (pour que Google ne renouvelle pas les cookies).
+
+> [!TIP]
+> Les **comptes de marque** (plusieurs chaînes sur un même compte Google) sont
+> détectés automatiquement : l'app affiche la bibliothèque de la chaîne active.
+
+## ⌨️ Raccourcis
+
+| Touche | Action |
+|---|---|
+| <kbd>Espace</kbd> | lecture / pause |
+| <kbd>←</kbd> / <kbd>→</kbd> | reculer / avancer de 10 s |
+| <kbd>Ctrl</kbd> + <kbd>←</kbd> / <kbd>→</kbd> | titre précédent / suivant |
+| touches média | lecture, pause, suivant, précédent |
+
+## 🛠️ Compiler
+
+Prérequis : [Rust](https://rustup.rs) stable (édition 2024).
+
+```sh
+git clone https://github.com/RedSnoww12/my-music.git
+cd my-music
+cargo run --release
+```
+
+```sh
+cargo test                                   # tests unitaires
+cargo test real_fetch -- --ignored --nocapture   # test réseau réel (yt-dlp requis)
+```
+
+Ubuntu : `sudo apt install libasound2-dev libdbus-1-dev pkg-config` avant de compiler.
+
+Les paquets (`.exe`, `.deb`, `.AppImage`, `.dmg`) sont produits par
+[cargo-packager](https://github.com/crabnebula-dev/cargo-packager) dans la CI
+GitHub Actions à chaque tag `v*`.
+
+## 🧩 Architecture
+
+```
+src/
+├── main.rs          démarrage : runtime tokio + fenêtre eframe (glow)
+├── app.rs           état de l'interface, navigation, messages
+├── ui/              vues egui : barre latérale, listes, lecteur, réglages
+├── api/             YouTube Music (InnerTube via ytmapi-rs) → nos modèles
+├── stream.rs        récupération de l'audio (yt-dlp, secours Rust)
+├── player/          thread lecteur : rodio, file d'attente, radio, cache
+├── platform/        touches média (souvlaki) et icône système (tray-icon / ksni)
+├── auth.rs          import et chiffrement des cookies
+└── paths.rs         dossier de données (standard ou portable)
+```
+
+L'interface n'est qu'une vue : la lecture tourne dans un thread séparé, si bien
+que les touches média et l'icône système fonctionnent même fenêtre cachée.
+
+## ❓ FAQ
+
+<details>
+<summary><b>Pourquoi pas 100 % Rust ?</b></summary>
+
+Fin 2026, YouTube exige des PO tokens et l'exécution de son JavaScript pour
+fournir l'audio. Les extracteurs Rust testés (rusty_ytdl, rustypipe) sont
+bloqués (erreur 403 ou déchiffrement cassé). yt-dlp est maintenu
+quotidiennement et ne tourne que quelques secondes par titre.
+</details>
+
+<details>
+<summary><b>Est-ce officiel ?</b></summary>
+
+Non. L'app utilise l'API interne de YouTube Music, comme yt-dlp ou NewPipe.
+Usage personnel uniquement ; elle n'est ni affiliée ni approuvée par YouTube ou Google.
+</details>
+
+<details>
+<summary><b>Mes cookies sont-ils en sécurité ?</b></summary>
+
+Ils sont chiffrés sur le disque, la clé est dans le trousseau du système
+(Gestionnaire d'identifiants Windows, Trousseau macOS, Secret Service Linux),
+et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les réglages.
+</details>
+
+## 🤝 Contribuer
+
+Les issues et pull requests sont les bienvenues. Avant d'envoyer une PR :
+
+```sh
+cargo fmt && cargo clippy && cargo test
+```
+
+Les messages de commit (et les titres de PR) suivent
+[**Conventional Commits**](https://www.conventionalcommits.org/fr/v1.0.0/) :
+
+```
+<type>(<portée optionnelle>): <description>
+```
+
+| Type | Usage |
+|---|---|
+| `feat` | nouvelle fonctionnalité |
+| `fix` | correction de bug |
+| `perf` | amélioration des performances |
+| `refactor` | réorganisation du code sans changement de comportement |
+| `docs` | documentation uniquement |
+| `test` | ajout ou correction de tests |
+| `build` | dépendances, `Cargo.toml`, packaging |
+| `ci` | GitHub Actions |
+| `style` | mise en forme, sans changement de code |
+| `chore` | maintenance diverse |
+
+Exemples : `feat(player): ajouter le fondu enchaîné`, `fix(api): corriger la pagination des playlists`.
+Un changement incompatible se signale par `!` (`feat!: …`) ou un pied `BREAKING CHANGE:`.
+
+## 📄 Licence
+
+[MIT](LICENSE). Contient une copie modifiée de
+[ytmapi-rs](https://github.com/nick42d/youtui) (MIT), voir [vendor/ytmapi-rs/PATCH.md](vendor/ytmapi-rs/PATCH.md).
+
+<div align="center">
+
+Fait avec 🦀 et ☕ — si l'app te plaît, laisse une ⭐ !
+
+</div>

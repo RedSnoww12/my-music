@@ -1,0 +1,13 @@
+# Copie locale de ytmapi-rs 0.4.0
+
+Source : https://crates.io/crates/ytmapi-rs (licence MIT, auteur nick42d).
+
+Modifications pour my-youtube (marquées `[my-youtube]` dans le code) :
+
+- `src/lib.rs` : `set_on_behalf_of_user()` pour choisir la chaîne de marque active.
+- `src/auth.rs` : le contexte des requêtes contient `context.user.onBehalfOfUser`
+  quand une chaîne de marque est active (même méthode que la librairie Python
+  ytmusicapi). Le champ `user` vide était aussi mal placé (dans `client`).
+
+À proposer en amont, puis supprimer cette copie quand une version officielle
+le gère.
