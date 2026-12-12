@@ -66,9 +66,7 @@ pub fn start(player: Sender<Command>, show: ShowFn, _rt: &tokio::runtime::Handle
     // Clic gauche sur l'icône : afficher la fenêtre (Windows).
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if let TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
+            button: MouseButton::Left, button_state: MouseButtonState::Up, ..
         } = event
         {
             show();
@@ -77,10 +75,7 @@ pub fn start(player: Sender<Command>, show: ShowFn, _rt: &tokio::runtime::Handle
 
     let size = 32;
     let icon = tray_icon::Icon::from_rgba(super::icon::rgba(size), size, size).ok()?;
-    let builder = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_tooltip("My Music")
-        .with_icon(icon);
+    let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("My Music").with_icon(icon);
     #[cfg(target_os = "windows")]
     let builder = builder.with_menu_on_left_click(false);
     match builder.build() {

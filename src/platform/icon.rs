@@ -27,11 +27,7 @@ pub fn rgba(size: u32) -> Vec<u8> {
             };
             // Dégradé violet (distinct du logo officiel de YouTube Music).
             let t = py / s;
-            let bg = (
-                (124.0 - 40.0 * t) as u8,
-                (58.0 - 20.0 * t) as u8,
-                (237.0 - 50.0 * t) as u8,
-            );
+            let bg = ((124.0 - 40.0 * t) as u8, (58.0 - 20.0 * t) as u8, (237.0 - 50.0 * t) as u8);
             let (r8, g8, b8) = if inside_triangle { (255, 255, 255) } else { bg };
             out.extend_from_slice(&[r8, g8, b8, (alpha * 255.0) as u8]);
         }

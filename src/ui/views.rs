@@ -36,7 +36,9 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 let (title, subtitle, thumbnail) =
                     (list.list.title.clone(), list.list.subtitle.clone(), list.list.thumbnail.clone());
                 actions.push(match &list.view {
-                    View::Album(id) => Action::OpenAlbum(AlbumInfo { id: id.clone(), title, subtitle, thumbnail }),
+                    View::Album(id) => {
+                        Action::OpenAlbum(AlbumInfo { id: id.clone(), title, subtitle, thumbnail })
+                    }
                     View::Playlist(id) => {
                         Action::OpenPlaylist(PlaylistInfo { id: id.clone(), title, subtitle, thumbnail })
                     }
@@ -86,7 +88,9 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
     let Some(results) = &app.search.results else {
         ui.add_space(40.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("Cherche un titre, un artiste ou un album.").color(theme::MUTED).size(16.0));
+            ui.label(
+                RichText::new("Cherche un titre, un artiste ou un album.").color(theme::MUTED).size(16.0),
+            );
         });
         return;
     };
@@ -117,7 +121,11 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
                 }
             }
         }
-        if results.songs.is_empty() && results.albums.is_empty() && results.playlists.is_empty() && results.videos.is_empty() {
+        if results.songs.is_empty()
+            && results.albums.is_empty()
+            && results.playlists.is_empty()
+            && results.videos.is_empty()
+        {
             ui.label(RichText::new("Aucun résultat.").color(theme::MUTED));
         }
     });
@@ -147,7 +155,8 @@ fn card(ui: &mut Ui, title: &str, subtitle: &str, thumb: Option<&str>) -> bool {
     if resp.hovered() {
         ui.painter().rect_filled(rect.expand(4.0), 8.0, theme::HOVER);
     }
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut child =
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     let big = thumb.map(|u| resize_google_thumb(u, 300));
     cover(&mut child, big.as_deref(), CARD_W);
     child.add(egui::Label::new(RichText::new(title).strong()).truncate());
@@ -212,7 +221,10 @@ fn list_view(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let enabled = !tracks.is_empty();
-                if ui.add_enabled(enabled, egui::Button::new(RichText::new("▶  Tout lire").strong())).clicked() {
+                if ui
+                    .add_enabled(enabled, egui::Button::new(RichText::new("▶  Tout lire").strong()))
+                    .clicked()
+                {
                     actions.push(Action::Player(Command::SetShuffle(false)));
                     actions.push(Action::PlayList(tracks.to_vec(), 0));
                 }
@@ -238,15 +250,18 @@ fn list_view(
 
     let ctx = row_ctx(app, pv);
     let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, tracks.len(), |ui, range| {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
+        ui,
+        row_h,
+        tracks.len(),
+        |ui, range| {
             for i in range {
                 if track_row(ui, &ctx, &tracks[i], Some(i + 1), actions, |_, _| {}) {
                     actions.push(Action::PlayList(tracks.to_vec(), i));
                 }
             }
-        });
+        },
+    );
     refresh
 }
 
@@ -264,7 +279,10 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
         }
     });
     if tracks.is_empty() {
-        ui.label(RichText::new("La file est vide. Lance un titre depuis la recherche ou une playlist.").color(theme::MUTED));
+        ui.label(
+            RichText::new("La file est vide. Lance un titre depuis la recherche ou une playlist.")
+                .color(theme::MUTED),
+        );
         return;
     }
     let ctx = RowCtx {
@@ -274,9 +292,11 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
         current_id: None,
     };
     let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, tracks.len(), |ui, range| {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
+        ui,
+        row_h,
+        tracks.len(),
+        |ui, range| {
             for i in range {
                 let is_current = pv.current_index == Some(i);
                 let row_ctx = RowCtx {
@@ -294,14 +314,18 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
                     actions.push(Action::Player(Command::Jump(i)));
                 }
             }
-        });
+        },
+    );
 }
 
 fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     section_title(ui, "Réglages");
     let draft = app.settings_draft.get_or_insert_with(|| pv.config.clone());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.checkbox(&mut draft.radio, "Radio : continuer avec des titres similaires quand la file se termine");
+        ui.checkbox(
+            &mut draft.radio,
+            "Radio : continuer avec des titres similaires quand la file se termine",
+        );
         ui.checkbox(&mut draft.send_history, "Ajouter mes écoutes à l'historique YouTube Music");
         ui.checkbox(
             &mut draft.use_ytdlp,
@@ -345,7 +369,10 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         ui.add_space(20.0);
         ui.separator();
         section_title(ui, "Compte");
-        ui.label(RichText::new("Connecté via les cookies de ton navigateur (stockés chiffrés).").color(theme::MUTED));
+        ui.label(
+            RichText::new("Connecté via les cookies de ton navigateur (stockés chiffrés).")
+                .color(theme::MUTED),
+        );
         if ui.button("Se déconnecter").clicked() {
             actions.push(Action::Logout);
         }
@@ -356,8 +383,10 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         ui.label(format!("My Music {}", env!("CARGO_PKG_VERSION")));
         ui.label(RichText::new(format!("Données : {}", app.data_dir.display())).color(theme::MUTED));
         ui.label(
-            RichText::new("Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl+←/> = titre précédent/suivant")
-                .color(theme::MUTED),
+            RichText::new(
+                "Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl+←/> = titre précédent/suivant",
+            )
+            .color(theme::MUTED),
         );
     });
 }

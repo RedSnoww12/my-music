@@ -82,52 +82,60 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
         });
 
         // --- J'aime, playlist, radio, volume
-        ui.allocate_ui_with_layout(vec2(right_w, full.height()), Layout::right_to_left(Align::Center), |ui| {
-            let mut volume = pv.config.volume;
-            let slider = ui.add_sized(
-                [110.0, 20.0],
-                egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
-            );
-            if slider.changed() {
-                actions.push(Action::Player(Command::SetVolume(volume)));
-            }
-            ui.label(if volume == 0.0 { "🔇" } else { "🔊" });
-
-            let radio = pv.config.radio;
-            let tip = if pv.radio_loading { "Radio : recherche de titres similaires…" } else { "Radio : continuer avec des titres similaires" };
-            if icon_button(ui, "📻", radio, tip).clicked() {
-                actions.push(Action::Player(Command::SetRadio(!radio)));
-            }
-
-            if let Some(track) = &pv.current {
-                let ctx = RowCtx {
-                    library: &app.library,
-                    liked_ids: &app.liked_ids,
-                    current_id: None,
-                };
-                ui.menu_button(RichText::new("➕").size(16.0), |ui| {
-                    super::add_to_playlist_menu(ui, ctx.library, track, actions);
-                    if ui.button("Lire ensuite").clicked() {
-                        actions.push(Action::PlayNext(track.clone()));
-                        ui.close();
-                    }
-                });
-                let liked = app.liked_ids.contains(&track.video_id);
-                let heart = RichText::new(if liked { "♥" } else { "♡" })
-                    .size(18.0)
-                    .color(if liked { theme::ACCENT } else { egui::Color32::WHITE });
-                if ui.add(egui::Button::new(heart).frame(false)).on_hover_text("J'aime").clicked() {
-                    actions.push(Action::SetLiked(track.clone(), !liked));
+        ui.allocate_ui_with_layout(
+            vec2(right_w, full.height()),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                let mut volume = pv.config.volume;
+                let slider =
+                    ui.add_sized([110.0, 20.0], egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false));
+                if slider.changed() {
+                    actions.push(Action::Player(Command::SetVolume(volume)));
                 }
-            }
-        });
+                ui.label(if volume == 0.0 { "🔇" } else { "🔊" });
+
+                let radio = pv.config.radio;
+                let tip = if pv.radio_loading {
+                    "Radio : recherche de titres similaires…"
+                } else {
+                    "Radio : continuer avec des titres similaires"
+                };
+                if icon_button(ui, "📻", radio, tip).clicked() {
+                    actions.push(Action::Player(Command::SetRadio(!radio)));
+                }
+
+                if let Some(track) = &pv.current {
+                    let ctx = RowCtx { library: &app.library, liked_ids: &app.liked_ids, current_id: None };
+                    ui.menu_button(RichText::new("➕").size(16.0), |ui| {
+                        super::add_to_playlist_menu(ui, ctx.library, track, actions);
+                        if ui.button("Lire ensuite").clicked() {
+                            actions.push(Action::PlayNext(track.clone()));
+                            ui.close();
+                        }
+                    });
+                    let liked = app.liked_ids.contains(&track.video_id);
+                    let heart = RichText::new(if liked { "♥" } else { "♡" }).size(18.0).color(if liked {
+                        theme::ACCENT
+                    } else {
+                        egui::Color32::WHITE
+                    });
+                    if ui.add(egui::Button::new(heart).frame(false)).on_hover_text("J'aime").clicked() {
+                        actions.push(Action::SetLiked(track.clone(), !liked));
+                    }
+                }
+            },
+        );
     });
 }
 
 fn icon_button(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> egui::Response {
     let color = if active { theme::ACCENT } else { egui::Color32::from_gray(220) };
-    ui.add(egui::Button::new(RichText::new(icon).size(17.0).color(color)).frame(false).min_size(vec2(32.0, 32.0)))
-        .on_hover_text(tip)
+    ui.add(
+        egui::Button::new(RichText::new(icon).size(17.0).color(color))
+            .frame(false)
+            .min_size(vec2(32.0, 32.0)),
+    )
+    .on_hover_text(tip)
 }
 
 fn seek_bar(ui: &mut Ui, pv: &PlayerView, width: f32, actions: &mut Vec<Action>) {
@@ -136,15 +144,19 @@ fn seek_bar(ui: &mut Ui, pv: &PlayerView, width: f32, actions: &mut Vec<Action>)
     // au lieu de la position réelle (sinon il « saute » à chaque image).
     let drag_id = egui::Id::unique("seek_drag");
     let dragging: Option<f32> = ui.data(|d| d.get_temp(drag_id));
-    let mut pos = dragging.unwrap_or_else(|| pv.position.as_secs_f32()).min(total.max(0.0));
+    let mut pos = dragging.unwrap_or(pv.position.as_secs_f32()).min(total.max(0.0));
     ui.horizontal(|ui| {
         let label_w = 44.0;
         ui.add_space(((width - (width * 0.8)) / 2.0).max(0.0));
-        ui.add_sized([label_w, 16.0], egui::Label::new(RichText::new(format_duration(pos as u64)).small().color(theme::MUTED)));
+        ui.add_sized(
+            [label_w, 16.0],
+            egui::Label::new(RichText::new(format_duration(pos as u64)).small().color(theme::MUTED)),
+        );
         let slider_w = (width * 0.8 - 2.0 * label_w - 16.0).max(60.0);
         ui.spacing_mut().slider_width = slider_w;
         let enabled = total > 0.0 && pv.current.is_some();
-        let resp = ui.add_enabled(enabled, egui::Slider::new(&mut pos, 0.0..=total.max(1.0)).show_value(false));
+        let resp =
+            ui.add_enabled(enabled, egui::Slider::new(&mut pos, 0.0..=total.max(1.0)).show_value(false));
         if resp.dragged() {
             ui.data_mut(|d| d.insert_temp(drag_id, pos));
         }
@@ -152,6 +164,9 @@ fn seek_bar(ui: &mut Ui, pv: &PlayerView, width: f32, actions: &mut Vec<Action>)
             ui.data_mut(|d| d.remove::<f32>(drag_id));
             actions.push(Action::Player(Command::Seek(Duration::from_secs_f32(pos))));
         }
-        ui.add_sized([label_w, 16.0], egui::Label::new(RichText::new(format_duration(total as u64)).small().color(theme::MUTED)));
+        ui.add_sized(
+            [label_w, 16.0],
+            egui::Label::new(RichText::new(format_duration(total as u64)).small().color(theme::MUTED)),
+        );
     });
 }

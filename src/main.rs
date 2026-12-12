@@ -23,8 +23,7 @@ mod ui;
 use std::sync::Arc;
 
 fn main() -> eframe::Result {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,my_music=info"))
-        .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,my_music=info")).init();
 
     let data_dir = paths::data_dir();
     let config = config::Config::load(&data_dir);
@@ -39,11 +38,7 @@ fn main() -> eframe::Result {
     let rt = runtime.handle().clone();
 
     let icon_size = 64;
-    let icon = egui::IconData {
-        rgba: platform::icon::rgba(icon_size),
-        width: icon_size,
-        height: icon_size,
-    };
+    let icon = egui::IconData { rgba: platform::icon::rgba(icon_size), width: icon_size, height: icon_size };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("My Music")

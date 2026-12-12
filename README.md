@@ -188,11 +188,20 @@ et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les ré
 
 ## 🤝 Contribuer
 
-Les issues et pull requests sont les bienvenues. Avant d'envoyer une PR :
+Les issues et pull requests sont les bienvenues. Après le clone, active les hooks git une fois :
 
 ```sh
-cargo fmt && cargo clippy && cargo test
+make setup        # ou : git config core.hooksPath .githooks
 ```
+
+| Hook | Quand | Vérifie |
+|---|---|---|
+| `pre-commit` | avant chaque commit | fichiers interdits (`cookie.txt`, clés, `data/`), secrets, fichiers > 5 Mo, `cargo fmt --check`, `cargo clippy -D warnings` |
+| `commit-msg` | à l'écriture du message | format Conventional Commits, longueur ≤ 100 caractères |
+| `pre-push` | avant chaque push | `cargo test` |
+
+La CI refait les mêmes vérifications sur chaque push et pull request. Les commandes utiles sont dans le
+[Makefile](Makefile) (`make` pour la liste) : `make fmt`, `make lint`, `make test`, `make check`.
 
 Les messages de commit (et les titres de PR) suivent
 [**Conventional Commits**](https://www.conventionalcommits.org/fr/v1.0.0/) :

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Avant chaque push : les tests doivent passer.
+set -eu
+
+printf '\033[36m▶ Tests (cargo test)\033[0m\n'
+if ! cargo test --quiet; then
+    printf '\n\033[31m✗ Des tests échouent, push annulé.\033[0m\n' >&2
+    exit 1
+fi
+printf '\033[32m✓ pre-push OK\033[0m\n'

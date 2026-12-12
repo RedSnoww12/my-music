@@ -1,0 +1,46 @@
+#!/bin/sh
+# Avant chaque commit : fichiers interdits, secrets, formatage, lint.
+# Activer les hooks une fois : `make setup` (ou `git config core.hooksPath .githooks`).
+# Contourner exceptionnellement : `git commit --no-verify`.
+set -eu
+
+fail() {
+    printf '\n\033[31m✗ %s\033[0m\n' "$1" >&2
+    [ $# -gt 1 ] && printf '  %s\n' "$2" >&2
+    exit 1
+}
+step() { printf '\033[36m▶ %s\033[0m\n' "$1"; }
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$staged" ] && exit 0
+
+# 1. Fichiers qui ne doivent jamais être commités (cookies, clés, données locales).
+step "Fichiers sensibles"
+forbidden=$(printf '%s\n' "$staged" | grep -E '(^|/)(cookie\.txt|cookies\.txt|cookie\.enc|key\.bin|\.env)$|^data/|^docs/' || true)
+[ -n "$forbidden" ] && fail "Fichiers interdits dans le commit :" "$forbidden"
+
+# 2. Secrets dans les lignes ajoutées (cookies Google, clés privées).
+step "Secrets"
+secrets=$(git diff --cached -U0 --diff-filter=ACMR -- . ':(exclude).githooks/*' \
+    | grep -E '^\+' \
+    | grep -nE '(__Secure-[13]PSID|SAPISID|APISID|LOGIN_INFO)=[A-Za-z0-9_/+-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' || true)
+[ -n "$secrets" ] && fail "Un cookie ou une clé privée semble être dans le commit." "Retire-le avant de commiter."
+
+# 3. Fichiers trop gros (> 5 Mo).
+step "Taille des fichiers"
+for f in $staged; do
+    [ -f "$f" ] || continue
+    size=$(wc -c < "$f")
+    [ "$size" -gt 5242880 ] && fail "Fichier trop gros (> 5 Mo) : $f"
+done
+
+# 4. Rust : seulement si du code Rust ou Cargo est modifié.
+if printf '%s\n' "$staged" | grep -qE '\.rs$|Cargo\.(toml|lock)$|rustfmt\.toml$|clippy\.toml$'; then
+    step "Formatage (cargo fmt --check)"
+    cargo fmt --all -- --check >/dev/null 2>&1 || fail "Code mal formaté." "Lance : make fmt (ou cargo fmt) puis git add."
+
+    step "Lint (cargo clippy)"
+    cargo clippy --all-targets --quiet -- -D warnings || fail "clippy a trouvé des problèmes." "Corrige-les (make lint pour revoir la liste)."
+fi
+
+printf '\033[32m✓ pre-commit OK\033[0m\n'

@@ -134,9 +134,8 @@ impl App {
             })
         };
         let tray = platform::tray::start(player.tx.clone(), show.clone(), &rt);
-        let media = platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || {
-            show()
-        });
+        let media =
+            platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || show());
 
         let mut app = Self {
             rt,
@@ -201,7 +200,9 @@ impl App {
     pub fn reload_library(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.library_loading = true;
-        self.spawn(async move { UiMsg::Library(api.library_playlists().await.map_err(|e| format!("{e:#}"))) });
+        self.spawn(
+            async move { UiMsg::Library(api.library_playlists().await.map_err(|e| format!("{e:#}"))) },
+        );
     }
 
     pub fn reload_liked(&mut self) {
@@ -222,10 +223,9 @@ impl App {
         let header = self.list.list.clone();
         self.spawn(async move {
             let result = match &view {
-                View::Playlist(id) => api
-                    .playlist_tracks(id)
-                    .await
-                    .map(|tracks| TrackList { tracks, ..header }),
+                View::Playlist(id) => {
+                    api.playlist_tracks(id).await.map(|tracks| TrackList { tracks, ..header })
+                }
                 View::Album(id) => api.album_tracks(id).await.map(|(info, tracks)| TrackList {
                     title: info.title,
                     subtitle: info.subtitle,
@@ -268,10 +268,8 @@ impl App {
                 self.login.busy = false;
                 match result {
                     Ok(api) => {
-                        if save {
-                            if let Err(e) = auth::save_cookie(&self.data_dir, &cookie) {
-                                self.toast(format!("Cookies non enregistrés : {e:#}"));
-                            }
+                        if save && let Err(e) = auth::save_cookie(&self.data_dir, &cookie) {
+                            self.toast(format!("Cookies non enregistrés : {e:#}"));
                         }
                         self.login.input.clear();
                         self.api = Some(api.clone());
@@ -364,7 +362,9 @@ impl App {
                     self.open_list(View::Playlist(p.id.clone()), p.title, p.subtitle, p.thumbnail);
                 }
             }
-            Action::OpenAlbum(a) => self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail),
+            Action::OpenAlbum(a) => {
+                self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail)
+            }
             Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));

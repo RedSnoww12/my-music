@@ -13,8 +13,7 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use rusty_ytdl::{
-    DownloadOptions, RequestOptions, Video, VideoFormat, VideoOptions, VideoQuality,
-    VideoSearchOptions,
+    DownloadOptions, RequestOptions, Video, VideoFormat, VideoOptions, VideoQuality, VideoSearchOptions,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -130,9 +129,7 @@ pub fn ytdlp_path() -> Option<PathBuf> {
     FOUND
         .get_or_init(|| {
             let name = exe_name("yt-dlp");
-            std::env::split_paths(&child_path())
-                .map(|dir| dir.join(&name))
-                .find(|p| p.is_file())
+            std::env::split_paths(&child_path()).map(|dir| dir.join(&name)).find(|p| p.is_file())
         })
         .clone()
 }
@@ -141,8 +138,16 @@ pub fn ytdlp_path() -> Option<PathBuf> {
 async fn run_ytdlp(exe: &PathBuf, video_id: &str, cookies: Option<&PathBuf>) -> Result<Vec<u8>> {
     let url = format!("https://music.youtube.com/watch?v={video_id}");
     let mut cmd = tokio::process::Command::new(exe);
-    cmd.env("PATH", child_path())
-        .args(["-f", YTDLP_FORMAT, "-o", "-", "--no-playlist", "--no-part", "--quiet", "--no-warnings"]);
+    cmd.env("PATH", child_path()).args([
+        "-f",
+        YTDLP_FORMAT,
+        "-o",
+        "-",
+        "--no-playlist",
+        "--no-part",
+        "--quiet",
+        "--no-warnings",
+    ]);
     if let Some(file) = cookies {
         cmd.arg("--cookies").arg(file);
     }
@@ -187,10 +192,10 @@ impl Drop for CookieFile {
 fn netscape_cookies(header: &str) -> String {
     let mut out = String::from("# Netscape HTTP Cookie File\n");
     for pair in header.split(';') {
-        if let Some((name, value)) = pair.trim().split_once('=') {
-            if !name.is_empty() {
-                out.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{name}\t{value}\n"));
-            }
+        if let Some((name, value)) = pair.trim().split_once('=')
+            && !name.is_empty()
+        {
+            out.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{name}\t{value}\n"));
         }
     }
     out

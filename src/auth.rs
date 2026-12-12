@@ -28,11 +28,8 @@ pub fn normalize_cookie_input(input: &str) -> Result<String> {
     if input.is_empty() {
         bail!("Aucun cookie fourni.");
     }
-    let header = if looks_like_netscape(input) {
-        netscape_to_header(input)
-    } else {
-        header_from_paste(input)
-    };
+    let header =
+        if looks_like_netscape(input) { netscape_to_header(input) } else { header_from_paste(input) };
     if !(header.contains("SAPISID=") || header.contains("__Secure-3PAPISID=")) {
         bail!(
             "Cookie incomplet : il manque SAPISID / __Secure-3PAPISID. \
@@ -45,9 +42,7 @@ pub fn normalize_cookie_input(input: &str) -> Result<String> {
 fn looks_like_netscape(input: &str) -> bool {
     input.starts_with("# Netscape HTTP Cookie File")
         || input.starts_with("# HTTP Cookie File")
-        || input
-            .lines()
-            .any(|l| !l.starts_with('#') && l.split('\t').count() == 7)
+        || input.lines().any(|l| !l.starts_with('#') && l.split('\t').count() == 7)
 }
 
 /// Format Netscape : domaine, sous-domaines, chemin, secure, expiration, nom, valeur.
@@ -75,11 +70,7 @@ fn netscape_to_header(input: &str) -> String {
         pairs.retain(|(n, _)| n != name);
         pairs.push((name.to_string(), value.to_string()));
     }
-    pairs
-        .into_iter()
-        .map(|(n, v)| format!("{n}={v}"))
-        .collect::<Vec<_>>()
-        .join("; ")
+    pairs.into_iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ")
 }
 
 fn header_from_paste(input: &str) -> String {
@@ -89,12 +80,7 @@ fn header_from_paste(input: &str) -> String {
     } else {
         joined.as_str()
     };
-    without_prefix
-        .split(';')
-        .map(str::trim)
-        .filter(|p| p.contains('='))
-        .collect::<Vec<_>>()
-        .join("; ")
+    without_prefix.split(';').map(str::trim).filter(|p| p.contains('=')).collect::<Vec<_>>().join("; ")
 }
 
 // ---------------------------------------------------------------------------
@@ -131,12 +117,12 @@ fn load_or_create_key(dir: &Path) -> Result<[u8; 32]> {
 
 fn key_from_file(dir: &Path) -> Result<[u8; 32]> {
     let path = dir.join(KEY_FILE);
-    if let Ok(bytes) = std::fs::read(&path) {
-        if bytes.len() == 32 {
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&bytes);
-            return Ok(key);
-        }
+    if let Ok(bytes) = std::fs::read(&path)
+        && bytes.len() == 32
+    {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&bytes);
+        return Ok(key);
     }
     let key: [u8; 32] = rand::random();
     std::fs::write(&path, key).context("écriture de la clé")?;
@@ -176,9 +162,7 @@ pub fn load_cookie(dir: &Path) -> Option<String> {
     }
     let key = load_or_create_key(dir).ok()?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-    let plain = cipher
-        .decrypt(Nonce::from_slice(&data[..12]), &data[12..])
-        .ok()?;
+    let plain = cipher.decrypt(Nonce::from_slice(&data[..12]), &data[12..]).ok()?;
     String::from_utf8(plain).ok()
 }
 

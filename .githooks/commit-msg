@@ -1,0 +1,37 @@
+#!/bin/sh
+# Vérifie que le message suit Conventional Commits 1.0.0 :
+#   <type>(<portée optionnelle>)!: <description>
+# https://www.conventionalcommits.org/fr/v1.0.0/
+set -eu
+
+file="$1"
+# Première ligne non commentée.
+subject=$(grep -v '^#' "$file" | sed '/^[[:space:]]*$/d' | head -n 1)
+
+# Messages générés par git : on les laisse passer.
+case "$subject" in
+    Merge\ *|Revert\ *|fixup!\ *|squash!\ *|amend!\ *) exit 0 ;;
+esac
+
+types='feat|fix|perf|refactor|docs|test|build|ci|style|chore|revert'
+pattern="^($types)(\([a-z0-9._/-]+\))?!?: [^ ].*"
+
+if ! printf '%s' "$subject" | grep -qE "$pattern"; then
+    printf '\n\033[31m✗ Message de commit invalide (Conventional Commits)\033[0m\n' >&2
+    printf '  reçu    : %s\n' "$subject" >&2
+    printf '  attendu : <type>(<portée>): <description>\n' >&2
+    printf '  types   : %s\n' "$(echo "$types" | tr '|' ' ')" >&2
+    printf '  exemple : feat(player): ajouter le fondu enchaîné\n\n' >&2
+    exit 1
+fi
+
+if [ "${#subject}" -gt 100 ]; then
+    printf '\033[31m✗ Première ligne trop longue (%s caractères, 100 max)\033[0m\n' "${#subject}" >&2
+    exit 1
+fi
+
+# Interdit les mentions d'assistants IA comme co-auteurs.
+if grep -qiE '^(Co-Authored-By:.*(claude|anthropic)|.*Generated with \[?Claude)' "$file"; then
+    printf '\033[31m✗ Retire la mention de co-auteur / génération automatique.\033[0m\n' >&2
+    exit 1
+fi

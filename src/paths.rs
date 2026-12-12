@@ -10,9 +10,7 @@
 use std::path::{Path, PathBuf};
 
 pub fn data_dir() -> PathBuf {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let dir = resolve(exe_dir.as_deref(), standard_dir());
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -21,14 +19,14 @@ pub fn data_dir() -> PathBuf {
 fn standard_dir() -> Option<PathBuf> {
     let dir = project_dir("my-music")?;
     // Données de l'ancienne version (« my-youtube ») : on déplace le dossier.
-    if !dir.exists() {
-        if let Some(old) = project_dir("my-youtube").filter(|d| d.is_dir()) {
-            if let Some(parent) = dir.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if let Err(e) = std::fs::rename(&old, &dir) {
-                log::warn!("Migration des données impossible : {e}");
-            }
+    if !dir.exists()
+        && let Some(old) = project_dir("my-youtube").filter(|d| d.is_dir())
+    {
+        if let Some(parent) = dir.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::rename(&old, &dir) {
+            log::warn!("Migration des données impossible : {e}");
         }
     }
     Some(dir)
@@ -47,9 +45,7 @@ fn resolve(exe_dir: Option<&Path>, standard: Option<PathBuf>) -> PathBuf {
             return portable;
         }
     }
-    standard
-        .or_else(|| exe_dir.map(|d| d.join("data")))
-        .unwrap_or_else(|| PathBuf::from("data"))
+    standard.or_else(|| exe_dir.map(|d| d.join("data"))).unwrap_or_else(|| PathBuf::from("data"))
 }
 
 #[cfg(test)]

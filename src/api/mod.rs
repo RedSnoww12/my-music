@@ -42,9 +42,7 @@ impl Api {
             log::info!("Compte de marque détecté");
         }
         ytmapi_rs::set_on_behalf_of_user(page_id);
-        let client = reqwest::Client::builder()
-            .http2_max_header_list_size(64 * 1024)
-            .build()?;
+        let client = reqwest::Client::builder().http2_max_header_list_size(64 * 1024).build()?;
         let yt = YtMusicBuilder::new_with_client(ytmapi_rs::Client::new_from_reqwest_client(client))
             .with_browser_token_cookie(cookie.to_string())
             .build()
@@ -76,11 +74,8 @@ impl Api {
 
     pub async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
         // L'API « browse » attend l'identifiant préfixé par « VL » (ex. VLLM).
-        let browse_id = if playlist_id.starts_with("VL") {
-            playlist_id.to_string()
-        } else {
-            format!("VL{playlist_id}")
-        };
+        let browse_id =
+            if playlist_id.starts_with("VL") { playlist_id.to_string() } else { format!("VL{playlist_id}") };
         let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw(browse_id));
         let mut out = Vec::new();
         let mut pages = self.yt.stream(&query).take(MAX_PAGES).boxed();
@@ -227,10 +222,8 @@ impl Api {
 
     /// Titres similaires (« radio ») à partir d'un titre.
     pub async fn radio(&self, video_id: &str) -> Result<Vec<Track>> {
-        let tracks = self
-            .yt
-            .get_watch_playlist_from_video_id(VideoID::from_raw(video_id.to_string()))
-            .await?;
+        let tracks =
+            self.yt.get_watch_playlist_from_video_id(VideoID::from_raw(video_id.to_string())).await?;
         Ok(tracks
             .into_iter()
             .map(|t| Track {
@@ -246,9 +239,7 @@ impl Api {
 
     pub async fn set_liked(&self, video_id: &str, liked: bool) -> Result<()> {
         let status = if liked { LikeStatus::Liked } else { LikeStatus::Indifferent };
-        self.yt
-            .rate_song(VideoID::from_raw(video_id.to_string()), status)
-            .await?;
+        self.yt.rate_song(VideoID::from_raw(video_id.to_string()), status).await?;
         Ok(())
     }
 
@@ -264,17 +255,13 @@ impl Api {
 
     /// Signale l'écoute à YouTube Music (historique et recommandations).
     pub async fn add_history(&self, video_id: &str) -> Result<()> {
-        let url = self
-            .yt
-            .get_song_tracking_url(VideoID::from_raw(video_id.to_string()))
-            .await?;
+        let url = self.yt.get_song_tracking_url(VideoID::from_raw(video_id.to_string())).await?;
         self.yt.add_history_item(url).await?;
         Ok(())
     }
 }
 
-pub(crate) const DESKTOP_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
 /// Lit l'identifiant de la chaîne active dans la page d'accueil de YouTube Music.
 pub(crate) async fn detect_brand_page_id(cookie: &str) -> Result<Option<String>> {
@@ -298,6 +285,12 @@ fn parse_datasync_page_id(html: &str) -> Option<String> {
     (!page.is_empty() && page.chars().all(|c| c.is_ascii_digit())).then(|| page.to_string())
 }
 
+/// Heuristique : l'erreur vient-elle de cookies expirés / invalides ?
+pub fn is_auth_error(e: &anyhow::Error) -> bool {
+    let msg = format!("{e:#}").to_lowercase();
+    ["401", "unauthenticated", "sign in", "sapisid", "login required"].iter().any(|k| msg.contains(k))
+}
+
 #[cfg(test)]
 mod brand_tests {
     #[test]
@@ -308,31 +301,4 @@ mod brand_tests {
         assert_eq!(p(r#""DATASYNC_ID":"5678""#), None);
         assert_eq!(p("rien"), None);
     }
-}
-
-#[cfg(test)]
-impl Api {
-    /// Diagnostic : structure brute de la page « playlists de la bibliothèque »
-    /// (compteurs uniquement, aucune donnée personnelle).
-    pub async fn debug_library_shape(&self) -> Result<String> {
-        let raw = self.yt.raw_json_query(GetLibraryPlaylistsQuery).await?;
-        let count = |k: &str| raw.matches(k).count();
-        Ok(format!(
-            "connecté={} twoRow={} responsiveList={} grid={} itemSection={} octets={}",
-            raw.contains(r#""key":"logged_in","value":"1""#),
-            count("musicTwoRowItemRenderer"),
-            count("musicResponsiveListItemRenderer"),
-            count("gridRenderer"),
-            count("itemSectionRenderer"),
-            raw.len()
-        ))
-    }
-}
-
-/// Heuristique : l'erreur vient-elle de cookies expirés / invalides ?
-pub fn is_auth_error(e: &anyhow::Error) -> bool {
-    let msg = format!("{e:#}").to_lowercase();
-    ["401", "unauthenticated", "sign in", "sapisid", "login required"]
-        .iter()
-        .any(|k| msg.contains(k))
 }

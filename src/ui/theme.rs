@@ -9,26 +9,6 @@ pub const HOVER: Color32 = Color32::from_rgb(40, 40, 40);
 pub const MUTED: Color32 = Color32::from_rgb(170, 170, 170);
 pub const PLACEHOLDER: Color32 = Color32::from_rgb(55, 55, 55);
 
-#[cfg(test)]
-mod tests {
-    /// Liste les symboles absents des polices intégrées :
-    /// `cargo test glyphs -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn glyphs() {
-        let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(Default::default(), |_| {});
-        out.textures_delta.clear();
-        let candidates = "▶⏵⏸⏹⏮⏭⏯🔀🔁🔂🔊🔇🔈📻♥♡❤➕⚙🔍📚☰⏳⌛📂🗁>⟳🔃🔄♪🎵🎶📃🗑✖⏏⮪⮫";
-        ctx.fonts_mut(|f| {
-            let font = egui::FontId::proportional(14.0);
-            for c in candidates.chars() {
-                println!("{c} {}", if f.has_glyph(&font, c) { "ok" } else { "ABSENT" });
-            }
-        });
-    }
-}
-
 pub fn apply(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
@@ -53,4 +33,24 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.slider_rail_height = 4.0;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Liste les symboles absents des polices intégrées :
+    /// `cargo test glyphs -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn glyphs() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let candidates = "▶⏵⏸⏹⏮⏭⏯🔀🔁🔂🔊🔇🔈📻♥♡❤➕⚙🔍📚☰⏳⌛📂🗁>⟳🔃🔄♪🎵🎶📃🗑✖⏏⮪⮫";
+        ctx.fonts_mut(|f| {
+            let font = egui::FontId::proportional(14.0);
+            for c in candidates.chars() {
+                println!("{c} {}", if f.has_glyph(&font, c) { "ok" } else { "ABSENT" });
+            }
+        });
+    }
 }

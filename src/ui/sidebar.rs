@@ -18,10 +18,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     for (view, label) in entries {
         let selected = app.view == view;
         let text = RichText::new(label).size(15.0);
-        if ui
-            .add_sized([ui.available_width(), 32.0], egui::Button::selectable(selected, text))
-            .clicked()
-        {
+        if ui.add_sized([ui.available_width(), 32.0], egui::Button::selectable(selected, text)).clicked() {
             actions.push(Action::Navigate(view));
         }
     }

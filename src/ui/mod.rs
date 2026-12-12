@@ -166,7 +166,11 @@ pub fn track_row(
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     let is_current = ctx.current_id == Some(track.video_id.as_str());
     if resp.hovered() || is_current {
-        ui.painter().rect_filled(rect, 6.0, if is_current { theme::HOVER.gamma_multiply(1.3) } else { theme::HOVER });
+        ui.painter().rect_filled(
+            rect,
+            6.0,
+            if is_current { theme::HOVER.gamma_multiply(1.3) } else { theme::HOVER },
+        );
     }
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -174,27 +178,31 @@ pub fn track_row(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     if let Some(n) = number {
-        let txt = if is_current { RichText::new("▶").color(theme::ACCENT) } else { RichText::new(n.to_string()).color(theme::MUTED) };
+        let txt = if is_current {
+            RichText::new("▶").color(theme::ACCENT)
+        } else {
+            RichText::new(n.to_string()).color(theme::MUTED)
+        };
         child.add_sized(vec2(28.0, 20.0), egui::Label::new(txt));
     }
     cover(&mut child, track.thumbnail.as_deref(), 42.0);
     let right_width = 150.0;
     let text_width = (child.available_width() - right_width).max(80.0);
-    child.allocate_ui_with_layout(
-        vec2(text_width, 44.0),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            ui.set_width(text_width);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let title = RichText::new(&track.title).size(14.5).color(if is_current { theme::ACCENT } else { Color32::WHITE });
-            ui.add(egui::Label::new(title).truncate());
-            let sub = match &track.album {
-                Some(a) if !a.is_empty() => format!("{} • {}", track.artist, a),
-                _ => track.artist.clone(),
-            };
-            ui.add(egui::Label::new(RichText::new(sub).color(theme::MUTED)).truncate());
-        },
-    );
+    child.allocate_ui_with_layout(vec2(text_width, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(text_width);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let title = RichText::new(&track.title).size(14.5).color(if is_current {
+            theme::ACCENT
+        } else {
+            Color32::WHITE
+        });
+        ui.add(egui::Label::new(title).truncate());
+        let sub = match &track.album {
+            Some(a) if !a.is_empty() => format!("{} • {}", track.artist, a),
+            _ => track.artist.clone(),
+        };
+        ui.add(egui::Label::new(RichText::new(sub).color(theme::MUTED)).truncate());
+    });
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if let Some(d) = track.duration {
             ui.label(RichText::new(format_duration(d)).color(theme::MUTED));

@@ -14,7 +14,54 @@ permissions:
   contents: write
 
 jobs:
+  # Mêmes vérifications que les hooks git locaux (.githooks/).
+  quality:
+    name: Qualité (fmt, clippy, commits)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Messages de commit (Conventional Commits)
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ] || [ -z "${{ github.event.before }}" ]; then
+            range="HEAD"
+          else
+            range="${{ github.event.before }}..${{ github.sha }}"
+          fi
+          status=0
+          for sha in $(git rev-list --no-merges "$range"); do
+            git log -1 --format=%B "$sha" > /tmp/msg
+            if ! sh .githooks/commit-msg /tmp/msg; then
+              echo "::error::Commit $sha ne respecte pas Conventional Commits"
+              status=1
+            fi
+          done
+          exit $status
+
+      - name: Dépendances système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatage
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
   build:
+    needs: quality
     strategy:
       fail-fast: false
       matrix:

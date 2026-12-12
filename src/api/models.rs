@@ -53,11 +53,7 @@ pub fn parse_duration(s: &str) -> Option<u64> {
 
 pub fn format_duration(secs: u64) -> String {
     let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 /// Choisit une miniature petite (~120 px) pour économiser la mémoire.
@@ -68,11 +64,7 @@ pub fn small_thumbnail<'a>(thumbs: impl IntoIterator<Item = (&'a str, u64)>) -> 
         return None;
     }
     list.sort_by_key(|(_, w)| *w);
-    let (url, _) = list
-        .iter()
-        .find(|(_, w)| *w >= 100)
-        .copied()
-        .unwrap_or(*list.last()?);
+    let (url, _) = list.iter().find(|(_, w)| *w >= 100).copied().unwrap_or(*list.last()?);
     Some(resize_google_thumb(url, 120))
 }
 
@@ -104,10 +96,7 @@ mod tests {
     #[test]
     fn thumbnails() {
         let url = "https://lh3.googleusercontent.com/abc=w60-h60-l90-rj";
-        assert_eq!(
-            resize_google_thumb(url, 120),
-            "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"
-        );
+        assert_eq!(resize_google_thumb(url, 120), "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj");
         let yt = "https://i.ytimg.com/vi/xyz/hqdefault.jpg";
         assert_eq!(resize_google_thumb(yt, 120), yt);
         let got = small_thumbnail([("https://i.ytimg.com/a.jpg", 60), ("https://i.ytimg.com/b.jpg", 226)]);

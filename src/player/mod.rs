@@ -30,7 +30,10 @@ impl AsRef<[u8]> for AudioBytes {
 
 pub enum Command {
     /// Remplace la file et lance `start`.
-    PlayList { tracks: Vec<Track>, start: usize },
+    PlayList {
+        tracks: Vec<Track>,
+        start: usize,
+    },
     Enqueue(Vec<Track>),
     PlayNext(Track),
     Toggle,
@@ -53,8 +56,15 @@ pub enum Command {
     /// Enregistre la config et quitte l'application.
     Quit,
     // --- messages internes (résultats des tâches asynchrones)
-    Loaded { generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, String> },
-    Prefetched { video_id: String, data: Option<Arc<Vec<u8>>> },
+    Loaded {
+        generation: u64,
+        video_id: String,
+        result: Result<Arc<Vec<u8>>, String>,
+    },
+    Prefetched {
+        video_id: String,
+        data: Option<Arc<Vec<u8>>>,
+    },
     RadioLoaded(Result<Vec<Track>, String>),
 }
 
@@ -119,10 +129,7 @@ pub struct SpawnArgs {
 /// [`PlayerHandle::send`] … via `media_subscribers`.
 pub fn spawn(args: SpawnArgs, media_subscribers: Vec<Sender<MediaUpdate>>) -> PlayerHandle {
     let (tx, rx) = crossbeam_channel::unbounded();
-    let state = Arc::new(Mutex::new(PlayerState {
-        config: args.config.clone(),
-        ..Default::default()
-    }));
+    let state = Arc::new(Mutex::new(PlayerState { config: args.config.clone(), ..Default::default() }));
     let handle = PlayerHandle { tx: tx.clone(), state: state.clone() };
     std::thread::Builder::new()
         .name("player".into())
@@ -269,7 +276,11 @@ impl Controller {
                 }
             }
             Command::Toggle => {
-                if self.paused || !self.has_source { self.handle(Command::Play) } else { self.handle(Command::Pause) }
+                if self.paused || !self.has_source {
+                    self.handle(Command::Play)
+                } else {
+                    self.handle(Command::Pause)
+                }
             }
             Command::Play => {
                 self.paused = false;
@@ -295,10 +306,10 @@ impl Controller {
                 }
             }
             Command::Seek(pos) => {
-                if self.has_source {
-                    if let Err(e) = self.player.try_seek(pos) {
-                        log::warn!("Seek impossible : {e}");
-                    }
+                if self.has_source
+                    && let Err(e) = self.player.try_seek(pos)
+                {
+                    log::warn!("Seek impossible : {e}");
                 }
             }
             Command::SeekBy(delta) => {
@@ -365,9 +376,7 @@ impl Controller {
                 self.maybe_load_radio();
             }
             Command::Quit => {}
-            Command::Loaded { generation, video_id, result } => {
-                self.on_loaded(generation, video_id, result)
-            }
+            Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
             Command::Prefetched { video_id, data } => {
                 if self.prefetching.as_deref() == Some(video_id.as_str()) {
                     self.prefetching = None;
@@ -409,11 +418,11 @@ impl Controller {
         } else if self.has_source && !self.paused {
             self.publish();
         }
-        if let Some(t) = self.config_dirty {
-            if t.elapsed() > Duration::from_secs(2) {
-                self.config.save(&self.data_dir);
-                self.config_dirty = None;
-            }
+        if let Some(t) = self.config_dirty
+            && t.elapsed() > Duration::from_secs(2)
+        {
+            self.config.save(&self.data_dir);
+            self.config_dirty = None;
         }
     }
 
@@ -525,15 +534,15 @@ impl Controller {
         self.consecutive_errors = 0;
         self.prefetch_next();
         self.maybe_load_radio();
-        if self.config.send_history {
-            if let Some(api) = self.api.clone() {
-                let id = track.video_id.clone();
-                self.rt.spawn(async move {
-                    if let Err(e) = api.add_history(&id).await {
-                        log::debug!("Historique non envoyé : {e:#}");
-                    }
-                });
-            }
+        if self.config.send_history
+            && let Some(api) = self.api.clone()
+        {
+            let id = track.video_id.clone();
+            self.rt.spawn(async move {
+                if let Err(e) = api.add_history(&id).await {
+                    log::debug!("Historique non envoyé : {e:#}");
+                }
+            });
         }
     }
 

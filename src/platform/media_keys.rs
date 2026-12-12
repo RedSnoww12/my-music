@@ -54,8 +54,7 @@ pub fn start(
         std::thread::Builder::new()
             .name("media-keys".into())
             .spawn(move || {
-                let Some(mut controls) = create(hwnd_addr.map(|a| a as *mut c_void), player, on_raise)
-                else {
+                let Some(mut controls) = create(hwnd_addr.map(|a| a as *mut c_void), player, on_raise) else {
                     return;
                 };
                 for update in updates.iter() {
@@ -126,10 +125,7 @@ fn apply(controls: &mut MediaControls, u: &MediaUpdate) {
         duration: u.duration.filter(|d| *d > Duration::ZERO),
     });
     let progress = Some(MediaPosition(u.position));
-    let playback = if u.playing {
-        MediaPlayback::Playing { progress }
-    } else {
-        MediaPlayback::Paused { progress }
-    };
+    let playback =
+        if u.playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } };
     let _ = controls.set_playback(playback);
 }
