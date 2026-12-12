@@ -25,8 +25,12 @@ if ! printf '%s' "$subject" | grep -qE "$pattern"; then
     exit 1
 fi
 
-if [ "${#subject}" -gt 100 ]; then
-    printf '\033[31m✗ Première ligne trop longue (%s caractères, 100 max)\033[0m\n' "${#subject}" >&2
+# 72 caractères max : au-delà, GitHub coupe le titre de la PR et renvoie la fin
+# dans la description. On compte des caractères, pas des octets (accents).
+length=$(printf '%s' "$subject" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
+if [ "$length" -gt 72 ]; then
+    printf '\033[31m✗ Première ligne trop longue (%s caractères, 72 max)\033[0m\n' "$length" >&2
+    printf '  Raccourcis-la et mets les détails dans le corps du message (après une ligne vide).\n' >&2
     exit 1
 fi
 
