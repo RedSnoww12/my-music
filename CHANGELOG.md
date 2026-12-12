@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/RedSnoww12/my-music/compare/v0.1.0...v0.1.1) (2026-12-12)
+
+
+### 📚 Documentation
+
+* ajouter le guide de contribution ([#9](https://github.com/RedSnoww12/my-music/issues/9)) ([eb957e6](https://github.com/RedSnoww12/my-music/commit/eb957e6d6b77468d68b913cbd8dce5fb3d269877cabc9fdff92e5725a57474b2))
+
 ## 0.1.0 (2026-12-12)
 
 
