@@ -81,7 +81,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev \
+            libfuse2 file desktop-file-utils
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -89,11 +90,25 @@ jobs:
       - name: Compilation
         run: cargo build --release --locked
 
+      - name: Installation de cargo-packager
+        run: cargo install cargo-packager --locked
+
+      # En cas d'échec, les dernières lignes s'affichent en annotation GitHub
+      # (lisibles sans ouvrir les logs).
       - name: Paquets
         shell: bash
+        env:
+          FORMATS: ${{ matrix.formats }}
+          # Les outils AppImage sont eux-mêmes des AppImage : sans FUSE sur le
+          # runner, ils s'extraient et s'exécutent directement.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          cargo install cargo-packager --locked
-          cargo packager --release --formats ${{ matrix.formats }}
+          set -o pipefail
+          if ! cargo packager --release --formats "$FORMATS" 2>&1 | tee packager.log; then
+            tail -n 40 packager.log | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > packager.tail
+            echo "::error title=cargo-packager ($FORMATS)::$(cat packager.tail)"
+            exit 1
+          fi
 
       - name: Exécutable portable (Windows)
         if: runner.os == 'Windows'
