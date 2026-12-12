@@ -70,10 +70,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Installe Rust, met en cache et transforme les erreurs du compilateur et de
+      # clippy en annotations GitHub (visibles sans ouvrir les logs).
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
 
       - name: Formatage
         run: cargo fmt --all -- --check
@@ -98,8 +99,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: clippy
+
+      # Le code propre à chaque système (icône, touches média) n'est vérifié que sur ce système.
+      - name: Clippy (${{ runner.os }})
+        if: runner.os != 'Linux'
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Tests
         run: cargo test --locked

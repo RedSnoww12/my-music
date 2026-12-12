@@ -106,10 +106,8 @@ pub fn start(player: Sender<Command>, show: ShowFn, rt: &tokio::runtime::Handle)
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
             let size = 32;
             // ksni attend de l'ARGB32 (ordre réseau), on convertit depuis RGBA.
-            let data = super::icon::rgba(size as u32)
-                .chunks_exact(4)
-                .flat_map(|p| [p[3], p[0], p[1], p[2]])
-                .collect();
+            let rgba = super::icon::rgba(size as u32);
+            let data = rgba.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [a, r, g, b]).collect();
             vec![ksni::Icon { width: size, height: size, data }]
         }
         fn activate(&mut self, _x: i32, _y: i32) {
