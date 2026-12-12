@@ -2,21 +2,27 @@
 # - domaine, selon les fichiers modifiés (.github/labeler.yml) ;
 # - type, selon le titre Conventional Commits (feat → fonctionnalité, fix → bug…).
 #
-# `pull_request_target` donne le droit d'écrire les labels, y compris pour les PR
-# venant de forks. Le code de la PR n'est jamais récupéré ni exécuté ici.
+# Déclencheur `pull_request` : GitHub bloque `pull_request_target` par défaut sur
+# les dépôts publics. Conséquence : pour une PR venant d'un fork, le jeton n'a pas
+# le droit d'écrire ; le job est alors sauté et les labels se mettent à la main.
 name: Labels des PR
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: pr-labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   label:
     name: Étiquetage
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Domaine (fichiers modifiés)

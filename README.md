@@ -201,7 +201,8 @@ et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les ré
 Les issues et pull requests sont les bienvenues. Pour un bug, une idée ou une question, utilise
 les [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) ; les failles de
 sécurité se signalent [en privé](https://github.com/RedSnoww12/my-music/security/advisories/new).
-Les PR sont étiquetées automatiquement (type d'après le titre, domaine d'après les fichiers modifiés).
+Les PR sont étiquetées automatiquement (type d'après le titre, domaine d'après les fichiers modifiés),
+sauf celles venant d'un fork, étiquetées à la main.
 
 La branche `main` est protégée : tout passe par une PR.
 
