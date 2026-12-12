@@ -55,7 +55,11 @@ jobs:
             echo "diff=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Messages de commit (Conventional Commits)
+      # Sur une PR, seuls comptent le titre (pr-title.yml) : le squash merge remplace
+      # tous les commits de la branche par un seul, nommé d'après ce titre.
+      # Sur main, on vérifie quand même les commits arrivés, par sécurité.
+      - name: Messages de commit sur main (Conventional Commits)
+        if: github.event_name == 'push'
         env:
           RANGE: ${{ steps.range.outputs.commits }}
         run: |
