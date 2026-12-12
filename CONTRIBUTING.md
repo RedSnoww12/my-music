@@ -21,17 +21,25 @@ contribution arrive sur `main` sans friction.
 
 ## 1. Signaler un bug, proposer une idée
 
-Tout passe par les [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) :
+**Discussions ou issue ?**
+
+- Les [**Discussions**](https://github.com/RedSnoww12/my-music/discussions) servent à **échanger** :
+  - 🙏 [Q&A](https://github.com/RedSnoww12/my-music/discussions/categories/q-a) : une question sur l'installation, la connexion, l'utilisation ;
+  - 💡 [Ideas](https://github.com/RedSnoww12/my-music/discussions/categories/ideas) : une idée encore floue, à discuter ;
+  - 🙌 Show and tell, 💬 General : le reste.
+- Les **issues** servent au **travail concret** : un bug reproductible ou une fonctionnalité précise.
+  Une idée des Discussions qui fait consensus est convertie en issue.
+
+Les issues passent par des [formulaires](https://github.com/RedSnoww12/my-music/issues/new/choose) :
 
 | Formulaire | Pour | Labels ajoutés |
 |---|---|---|
 | 🐛 **Signaler un bug** | quelque chose ne marche pas | `type: bug`, `statut: à trier` |
-| ✨ **Proposer une fonctionnalité** | une idée d'amélioration | `type: fonctionnalité`, `statut: à trier` |
-| ❓ **Poser une question** | installation, connexion, utilisation | `type: question` |
+| ✨ **Proposer une fonctionnalité** | une amélioration précise | `type: fonctionnalité`, `statut: à trier` |
 
 Avant d'ouvrir une issue, cherche si elle [n'existe pas déjà](https://github.com/RedSnoww12/my-music/issues?q=is%3Aissue).
 
-> ⚠️ **Ne colle jamais tes cookies** (ni `cookie.txt`, `cookie.enc`, `key.bin`) dans une issue,
+> ⚠️ **Ne colle jamais tes cookies** (ni `cookie.txt`, `cookie.enc`, `key.bin`) dans une issue, une discussion,
 > une PR ou un log. Ils donnent accès à ton compte Google.
 
 🔒 **Faille de sécurité** (cookies, chiffrement…) : signale-la
@@ -259,4 +267,4 @@ s'en charge à partir des titres de PR.
 
 ---
 
-Une question sur ce guide ? Ouvre une [issue « Question »](https://github.com/RedSnoww12/my-music/issues/new?template=question.yml). Merci ! 🦀
+Une question sur ce guide ? Pose-la dans les [Discussions (Q&A)](https://github.com/RedSnoww12/my-music/discussions/new?category=q-a). Merci ! 🦀

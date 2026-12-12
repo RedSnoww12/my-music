@@ -1,9 +1,17 @@
-# Oblige à passer par un formulaire (bug, idée, question).
+# Les issues passent par un formulaire (bug ou fonctionnalité). Les questions et
+# les idées à discuter vont dans les Discussions, pour garder les issues pour le
+# travail concret.
 blank_issues_enabled: false
 contact_links:
+  - name: 🙏 Poser une question
+    url: https://github.com/RedSnoww12/my-music/discussions/new?category=q-a
+    about: Installation, connexion, utilisation… dans les Discussions (catégorie Q&A).
+  - name: 💡 Discuter d'une idée
+    url: https://github.com/RedSnoww12/my-music/discussions/new?category=ideas
+    about: Une idée encore floue ? Discutons-en avant d'en faire une issue.
   - name: 🔒 Signaler une faille de sécurité
     url: https://github.com/RedSnoww12/my-music/security/advisories/new
-    about: En privé, jamais dans une issue publique (cookies, chiffrement…).
+    about: En privé, jamais en public (cookies, chiffrement…).
   - name: 📖 Lire la FAQ
     url: https://github.com/RedSnoww12/my-music#-faq
     about: Les réponses aux questions les plus fréquentes.

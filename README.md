@@ -32,6 +32,7 @@ Ta musique, tes playlists, tes titres aimés, sans garder un navigateur de 1 Go 
 [![Issues](https://img.shields.io/github/issues/RedSnoww12/my-music?style=flat-square&logo=github)](https://github.com/RedSnoww12/my-music/issues)
 [![Dernier commit](https://img.shields.io/github/last-commit/RedSnoww12/my-music?style=flat-square&label=dernier%20commit)](https://github.com/RedSnoww12/my-music/commits/main)
 [![PRs bienvenues](https://img.shields.io/badge/PRs-bienvenues-brightgreen?style=flat-square)](https://github.com/RedSnoww12/my-music/pulls)
+[![Discussions](https://img.shields.io/github/discussions/RedSnoww12/my-music?style=flat-square&logo=github&label=discussions)](https://github.com/RedSnoww12/my-music/discussions)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?style=flat-square&logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/fr/v1.0.0/)
 
 [Installation](#-installation) ·
@@ -204,7 +205,8 @@ CI et releases.
 
 En bref :
 
-- 🐛 Bugs, idées, questions : [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) ;
+- 💬 Questions, idées à discuter, retours : les [**Discussions**](https://github.com/RedSnoww12/my-music/discussions).
+- 🐛 Bug reproductible ou fonctionnalité précise : les [formulaires d'issue](https://github.com/RedSnoww12/my-music/issues/new/choose) ;
   failles de sécurité [en privé](https://github.com/RedSnoww12/my-music/security/advisories/new).
 - 🛠️ Après le clone : `make setup` (hooks git), puis `make check` avant chaque PR.
 - 🔀 Fork → branche `<type>/<sujet>` → PR vers `main` avec un titre [Conventional Commits](https://www.conventionalcommits.org/fr/v1.0.0/)
