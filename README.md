@@ -9,7 +9,7 @@
 Ta musique, tes playlists, tes titres aimés, sans garder un navigateur de 1 Go ouvert.
 
 <!-- Statut du projet -->
-[![Build](https://img.shields.io/github/actions/workflow/status/RedSnoww12/my-music/release.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build)](https://github.com/RedSnoww12/my-music/actions/workflows/release.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/RedSnoww12/my-music/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/RedSnoww12/my-music/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/RedSnoww12/my-music?style=for-the-badge&logo=github&color=8b5cf6&include_prereleases)](https://github.com/RedSnoww12/my-music/releases/latest)
 [![Téléchargements](https://img.shields.io/github/downloads/RedSnoww12/my-music/total?style=for-the-badge&logo=download&color=22c55e&label=t%C3%A9l%C3%A9chargements)](https://github.com/RedSnoww12/my-music/releases)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-blue?style=for-the-badge)](LICENSE)
@@ -101,6 +101,16 @@ pipx install yt-dlp && curl -fsSL https://deno.land/install.sh | sh
 Si YouTube change ses protections, il suffit de lancer `yt-dlp -U`, sans mettre à jour l'app.
 Sans yt-dlp, l'app essaie un extracteur 100 % Rust, souvent bloqué par YouTube.
 
+### 🏷️ Versions
+
+Chaque version est publiée automatiquement sur la page
+[Releases](https://github.com/RedSnoww12/my-music/releases), avec ses paquets pour les 3 systèmes :
+tu peux installer **n'importe quelle version**, pas seulement la dernière. Le détail des changements
+est dans le [CHANGELOG](CHANGELOG.md).
+
+Les numéros suivent [SemVer](https://semver.org/lang/fr/) et sont calculés à partir des commits :
+`fix` → `0.1.1`, `feat` → `0.2.0`, changement incompatible (`feat!`) → version majeure.
+
 ## 🔑 Connexion
 
 1. Ouvre une **fenêtre de navigation privée** et connecte-toi sur music.youtube.com.
@@ -140,7 +150,7 @@ Ubuntu : `sudo apt install libasound2-dev libdbus-1-dev pkg-config` avant de com
 
 Les paquets (`.exe`, `.deb`, `.AppImage`, `.dmg`) sont produits par
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) dans la CI
-GitHub Actions à chaque tag `v*`.
+GitHub Actions à chaque nouvelle version (voir [Versions](#-versions)).
 
 ## 🧩 Architecture
 
@@ -188,7 +198,15 @@ et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les ré
 
 ## 🤝 Contribuer
 
-Les issues et pull requests sont les bienvenues. Après le clone, active les hooks git une fois :
+Les issues et pull requests sont les bienvenues. La branche `main` est protégée : tout passe par une PR.
+
+1. **Forke** le dépôt, puis crée une branche : `git switch -c feat/ma-fonctionnalite`.
+2. Code, commite (les hooks vérifient tout), pousse sur ton fork.
+3. Ouvre une **pull request vers `main`** avec un titre Conventional Commits.
+4. La CI doit passer et la PR être relue ; elle est ensuite fusionnée en **squash**
+   (le titre de la PR devient le commit sur `main`).
+
+Après le clone, active les hooks git une fois :
 
 ```sh
 make setup        # ou : git config core.hooksPath .githooks

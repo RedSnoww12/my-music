@@ -1,82 +1,81 @@
-# Compile, teste et empaquette l'application sur les 3 systèmes.
-# - À chaque push / pull request : compilation + tests.
-# - Sur un tag `v*` (ex. v0.1.0) : création des paquets et d'une release GitHub.
-name: build
+# Releases automatiques, pilotées par les Conventional Commits (release-please).
+#
+# 1. À chaque push sur main, release-please ouvre ou met à jour une « PR de release »
+#    (version dans Cargo.toml + CHANGELOG.md) :
+#      fix → 0.1.1   feat → 0.2.0   feat! / BREAKING CHANGE → version majeure
+# 2. Quand cette PR est mergée, il crée le tag vX.Y.Z et la release GitHub.
+# 3. Les paquets des 3 systèmes sont alors compilés et ajoutés à la release.
+#
+# Relancer la compilation d'une release existante : Actions → Release → Run workflow (tag).
+name: Release
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existant à (re)compiler, ex. v0.1.0"
+        required: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
-  # Mêmes vérifications que les hooks git locaux (.githooks/).
-  quality:
-    name: Qualité (fmt, clippy, commits)
-    runs-on: ubuntu-22.04
+  release-please:
+    name: Version et changelog
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
     steps:
-      - uses: actions/checkout@v4
+      - id: rp
+        uses: googleapis/release-please-action@v4
         with:
-          fetch-depth: 0
+          # Jeton personnel recommandé : une PR ouverte avec le GITHUB_TOKEN ne lance
+          # pas la CI, donc ne peut pas passer la protection de main.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
 
-      - name: Messages de commit (Conventional Commits)
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
-          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ] || [ -z "${{ github.event.before }}" ]; then
-            range="HEAD"
-          else
-            range="${{ github.event.before }}..${{ github.sha }}"
-          fi
-          status=0
-          for sha in $(git rev-list --no-merges "$range"); do
-            git log -1 --format=%B "$sha" > /tmp/msg
-            if ! sh .githooks/commit-msg /tmp/msg; then
-              echo "::error::Commit $sha ne respecte pas Conventional Commits"
-              status=1
-            fi
-          done
-          exit $status
-
-      - name: Dépendances système
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Formatage
-        run: cargo fmt --all -- --check
-
-      - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-  build:
-    needs: quality
+  package:
+    name: Paquets (${{ matrix.name }})
+    needs: release-please
+    # Un tag créé par le GITHUB_TOKEN ne déclenche pas d'autre workflow :
+    # on compile donc ici, dans la foulée de la création de la release.
+    if: >-
+      always() &&
+      (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - name: Windows x64
+            os: windows-latest
             formats: nsis
-          - os: ubuntu-22.04
+          - name: Linux x64
+            os: ubuntu-22.04
             formats: deb,appimage
-          - os: macos-latest # Apple Silicon
-            formats: app,dmg
-          - os: macos-13 # Intel
-            formats: app,dmg
+          - name: macOS Apple Silicon
+            os: macos-latest
+            formats: dmg
+          - name: macOS Intel
+            os: macos-15-intel
+            formats: dmg
     runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.release-please.outputs.tag || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag || inputs.tag }}
 
       - name: Dépendances système (Ubuntu)
         if: runner.os == 'Linux'
@@ -87,14 +86,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Tests
-        run: cargo test --locked
-
-      - name: Compilation release
+      - name: Compilation
         run: cargo build --release --locked
 
       - name: Paquets
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           cargo install cargo-packager --locked
@@ -103,26 +98,13 @@ jobs:
       - name: Exécutable portable (Windows)
         if: runner.os == 'Windows'
         shell: bash
+        run: cp target/release/my-music.exe "dist/my-music_${TAG#v}_x64-portable.exe"
+
+      - name: Envoi vers la release
+        shell: bash
         run: |
-          mkdir -p dist
-          cp target/release/my-music.exe dist/my-music-portable.exe
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: my-music-${{ matrix.os }}
-          path: |
-            dist/*.exe
-            dist/*.deb
-            dist/*.AppImage
-            dist/*.dmg
-          if-no-files-found: ignore
-
-      - name: Release GitHub
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*.exe
-            dist/*.deb
-            dist/*.AppImage
-            dist/*.dmg
+          shopt -s nullglob
+          files=(dist/*.exe dist/*.deb dist/*.AppImage dist/*.dmg)
+          if [ ${#files[@]} -eq 0 ]; then echo "::error::Aucun paquet produit"; exit 1; fi
+          printf 'Envoi : %s\n' "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
