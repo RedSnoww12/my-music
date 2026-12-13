@@ -87,7 +87,9 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
             edit.surrender_focus();
         }
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if ui.button(RichText::new("Rechercher").size(15.0)).clicked() || enter {
+        if ui.button(theme::text("Rechercher", theme::size::LABEL, theme::weight::SEMIBOLD)).clicked()
+            || enter
+        {
             actions.push(Action::Search(app.search.query.clone()));
         }
         if app.search.loading {
@@ -96,7 +98,7 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
     });
     ui.add_space(8.0);
     if let Some(err) = &app.search.error {
-        ui.colored_label(theme::ACCENT, err);
+        ui.colored_label(theme::DANGER, err);
     }
     let Some(results) = &app.search.results else {
         ui.add_space(40.0);
@@ -271,7 +273,7 @@ fn card_with_radius(
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(align)));
     let big = thumb.map(|u| resize_google_thumb(u, 300));
     rounded_cover(&mut child, big.as_deref(), CARD_W, radius);
-    child.add(egui::Label::new(RichText::new(title).strong()).truncate());
+    child.add(egui::Label::new(theme::text(title, theme::size::BODY, theme::weight::SEMIBOLD)).truncate());
     child.add(egui::Label::new(RichText::new(subtitle).color(theme::MUTED).small()).truncate());
     resp.clicked()
 }
@@ -369,35 +371,60 @@ fn list_header(ui: &mut Ui, header: Header, tracks: &[Track], actions: &mut Vec<
         rounded_cover(ui, thumb.as_deref(), COVER, radius);
         ui.vertical(|ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new(header.title).size(26.0).strong().color(egui::Color32::WHITE));
+            ui.label(theme::text(header.title, theme::size::HEADING, theme::weight::EXTRABOLD));
             ui.label(RichText::new(header.subtitle).color(theme::MUTED));
             ui.label(RichText::new(format!("{} titres", tracks.len())).color(theme::MUTED).small());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let enabled = !tracks.is_empty();
                 if ui
-                    .add_enabled(enabled, egui::Button::new(RichText::new("▶  Tout lire").strong()))
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new((
+                            theme::filled(theme::icon::PLAY, theme::size::BODY),
+                            theme::text("Tout lire", theme::size::BODY, theme::weight::SEMIBOLD),
+                        )),
+                    )
                     .clicked()
                 {
                     actions.push(Action::Player(Command::SetShuffle(false)));
                     actions.push(Action::PlayList(tracks.to_vec(), 0));
                 }
-                if ui.add_enabled(enabled, egui::Button::new("🔀  Aléatoire")).clicked() {
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new((theme::ic(theme::icon::SHUFFLE, theme::size::BODY), "Aléatoire")),
+                    )
+                    .clicked()
+                {
                     actions.push(Action::PlayShuffled(tracks.to_vec()));
                 }
-                if ui.add_enabled(enabled, egui::Button::new("➕  Ajouter à la file")).clicked() {
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new((
+                            theme::ic(theme::icon::LIST_PLUS, theme::size::BODY),
+                            "Ajouter à la file",
+                        )),
+                    )
+                    .clicked()
+                {
                     actions.push(Action::Enqueue(tracks.to_vec()));
                 }
                 if header.loading {
                     ui.spinner();
-                } else if ui.button("⟳").on_hover_text("Rafraîchir").clicked() {
+                } else if ui
+                    .button(theme::ic(theme::icon::ARROW_CLOCKWISE, theme::size::BODY))
+                    .on_hover_text("Rafraîchir")
+                    .clicked()
+                {
                     refresh = true;
                 }
             });
         });
     });
     if let Some(err) = header.error {
-        ui.colored_label(theme::ACCENT, err);
+        ui.colored_label(theme::DANGER, err);
     }
     refresh
 }
@@ -477,7 +504,7 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 ui.label(RichText::new(format!("yt-dlp trouvé : {}", path.display())).color(theme::MUTED));
             }
             None => {
-                ui.label(RichText::new("yt-dlp introuvable. Pour l'installer :").color(theme::ACCENT));
+                ui.label(RichText::new("yt-dlp introuvable. Pour l'installer :").color(theme::DANGER));
                 let cmd = if cfg!(windows) {
                     "winget install yt-dlp.yt-dlp DenoLand.Deno"
                 } else if cfg!(target_os = "macos") {
@@ -498,7 +525,7 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         ui.label("PO token (optionnel, seulement si YouTube bloque la lecture) :");
         ui.add(egui::TextEdit::singleline(&mut draft.po_token).desired_width(420.0).password(true));
         ui.add_space(8.0);
-        if ui.button(RichText::new("Enregistrer").strong()).clicked() {
+        if ui.button(theme::text("Enregistrer", theme::size::BODY, theme::weight::SEMIBOLD)).clicked() {
             let mut cfg = draft.clone();
             // Ces valeurs sont réglées depuis la barre de lecture.
             cfg.volume = pv.config.volume;

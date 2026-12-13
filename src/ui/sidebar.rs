@@ -1,23 +1,26 @@
 //! Menu de gauche : navigation et playlists de la bibliothèque.
 
-use super::theme;
+use super::theme::{self, icon, size, weight};
 use crate::app::{Action, App, View};
 use egui::{RichText, Ui};
 
 pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.label(RichText::new("▶ My Music").size(20.0).strong().color(theme::ACCENT));
+    ui.horizontal(|ui| {
+        ui.label(theme::ic(icon::MUSIC_NOTES, size::SUBTITLE).color(theme::ACCENT));
+        ui.label(theme::text("My Music", size::SUBTITLE, weight::EXTRABOLD));
+    });
     ui.add_space(12.0);
 
     let entries = [
-        (View::Search, "🔍  Rechercher"),
-        (View::Library, "📚  Bibliothèque"),
-        (View::Liked, "♥  Titres aimés"),
-        (View::Queue, "☰  File d'attente"),
-        (View::Settings, "⚙  Réglages"),
+        (View::Search, icon::MAGNIFYING_GLASS, "Rechercher"),
+        (View::Library, icon::BOOKS, "Bibliothèque"),
+        (View::Liked, icon::HEART, "Titres aimés"),
+        (View::Queue, icon::QUEUE, "File d'attente"),
+        (View::Settings, icon::GEAR_SIX, "Réglages"),
     ];
-    for (view, label) in entries {
+    for (view, ic, label) in entries {
         let selected = app.view == view;
-        let text = RichText::new(label).size(15.0);
+        let text = (theme::ic(ic, size::ICON), theme::text(label, size::LABEL, weight::MEDIUM));
         if ui.add_sized([ui.available_width(), 32.0], egui::Button::selectable(selected, text)).clicked() {
             actions.push(Action::Navigate(view));
         }
@@ -31,7 +34,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(10.0);
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Playlists").color(theme::MUTED));
+        ui.label(theme::text("PLAYLISTS", size::CAPTION, weight::SEMIBOLD).color(theme::MUTED));
         if app.library_loading {
             ui.spinner();
         }
@@ -56,14 +59,23 @@ fn update_banner(ui: &mut Ui, update: &crate::update::Update, actions: &mut Vec<
     egui::Frame::new()
         .fill(theme::PANEL)
         .stroke(egui::Stroke::new(1.0, theme::ACCENT))
-        .corner_radius(8)
+        .corner_radius(theme::RADIUS_S)
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("⬆ Version {} disponible", update.version)).strong());
+                ui.label(theme::ic(icon::ARROW_CIRCLE_UP, size::ICON).color(theme::ACCENT));
+                ui.label(theme::text(
+                    format!("Version {} disponible", update.version),
+                    size::BODY,
+                    weight::SEMIBOLD,
+                ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("×").on_hover_text("Masquer jusqu'au prochain lancement").clicked() {
+                    if ui
+                        .small_button(theme::ic(icon::X, size::BODY))
+                        .on_hover_text("Masquer jusqu'au prochain lancement")
+                        .clicked()
+                    {
                         actions.push(Action::DismissUpdate);
                     }
                 });

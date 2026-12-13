@@ -19,6 +19,7 @@ unimplemented = "warn"
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "links", "wayland", "x11"] }
 egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+egui-phosphor = { version = "0.15", default-features = false, features = ["regular", "fill"] }
 egui_extras = { version = "0.38", features = ["http", "image", "webp"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 ytmapi-rs = { version = "0.4", default-features = false, features = ["rustls", "reqwest", "simplified-queries"] }

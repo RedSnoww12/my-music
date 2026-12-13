@@ -1,6 +1,7 @@
 //! Barre de lecture en bas de la fenêtre.
 
-use super::{PlayerView, RowCtx, theme};
+use super::theme::{self, icon, size, weight};
+use super::{PlayerView, RowCtx};
 use crate::api::format_duration;
 use crate::app::{Action, App};
 use crate::player::Command;
@@ -23,7 +24,10 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
                 ui.add_space(8.0);
                 match &pv.current {
                     Some(t) => {
-                        ui.add(egui::Label::new(RichText::new(&t.title).strong().size(14.5)).truncate());
+                        ui.add(
+                            egui::Label::new(theme::text(&t.title, size::BODY_L, weight::SEMIBOLD))
+                                .truncate(),
+                        );
                         ui.add(egui::Label::new(RichText::new(&t.artist).color(theme::MUTED)).truncate());
                     }
                     None => {
@@ -31,7 +35,7 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
                     }
                 }
                 if let Some(err) = &pv.error {
-                    ui.add(egui::Label::new(RichText::new(err).color(theme::ACCENT).small()).truncate())
+                    ui.add(egui::Label::new(RichText::new(err).color(theme::DANGER).small()).truncate())
                         .on_hover_text(err);
                 }
             });
@@ -44,35 +48,35 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
                 let buttons_w = 5.0 * 40.0;
                 ui.add_space(((center_w - buttons_w) / 2.0).max(0.0));
                 let shuffle = pv.config.shuffle;
-                if icon_button(ui, "🔀", shuffle, "Aléatoire").clicked() {
+                if icon_button(ui, icon::SHUFFLE, shuffle, "Aléatoire").clicked() {
                     actions.push(Action::Player(Command::SetShuffle(!shuffle)));
                 }
-                if icon_button(ui, "⏮", false, "Précédent").clicked() {
+                if fill_button(ui, icon::SKIP_BACK, "Précédent").clicked() {
                     actions.push(Action::Player(Command::Prev));
                 }
                 let main = if pv.loading {
-                    "⏳"
+                    icon::CIRCLE_NOTCH
                 } else if pv.playing {
-                    "⏸"
+                    icon::PAUSE
                 } else {
-                    "▶"
+                    icon::PLAY
                 };
                 let play = ui.add(
-                    egui::Button::new(RichText::new(main).size(20.0).color(egui::Color32::BLACK))
+                    egui::Button::new(theme::filled(main, size::SUBTITLE).color(theme::ON_ACCENT))
                         .fill(egui::Color32::WHITE)
-                        .corner_radius(18)
-                        .min_size(vec2(38.0, 38.0)),
+                        .corner_radius(theme::RADIUS_PILL)
+                        .min_size(vec2(40.0, 40.0)),
                 );
                 if play.on_hover_text("Lecture / Pause (Espace)").clicked() {
                     actions.push(Action::Player(Command::Toggle));
                 }
-                if icon_button(ui, "⏭", false, "Suivant").clicked() {
+                if fill_button(ui, icon::SKIP_FORWARD, "Suivant").clicked() {
                     actions.push(Action::Player(Command::Next));
                 }
                 let (repeat_icon, repeat_on, repeat_tip) = match pv.config.repeat {
-                    Repeat::Off => ("🔁", false, "Répéter : non"),
-                    Repeat::All => ("🔁", true, "Répéter : toute la file"),
-                    Repeat::One => ("🔂", true, "Répéter : ce titre"),
+                    Repeat::Off => (icon::REPEAT, false, "Répéter : non"),
+                    Repeat::All => (icon::REPEAT, true, "Répéter : toute la file"),
+                    Repeat::One => (icon::REPEAT_ONCE, true, "Répéter : ce titre"),
                 };
                 if icon_button(ui, repeat_icon, repeat_on, repeat_tip).clicked() {
                     actions.push(Action::Player(Command::CycleRepeat));
@@ -92,7 +96,8 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
                 if slider.changed() {
                     actions.push(Action::Player(Command::SetVolume(volume)));
                 }
-                ui.label(if volume == 0.0 { "🔇" } else { "🔊" });
+                let speaker = if volume == 0.0 { icon::SPEAKER_X } else { icon::SPEAKER_HIGH };
+                ui.label(theme::ic(speaker, size::ICON).color(theme::ICON));
 
                 let radio = pv.config.radio;
                 let tip = if pv.radio_loading {
@@ -100,13 +105,13 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
                 } else {
                     "Radio : continuer avec des titres similaires"
                 };
-                if icon_button(ui, "📻", radio, tip).clicked() {
+                if icon_button(ui, icon::RADIO, radio, tip).clicked() {
                     actions.push(Action::Player(Command::SetRadio(!radio)));
                 }
 
                 if let Some(track) = &pv.current {
                     let ctx = RowCtx { library: &app.library, liked_ids: &app.liked_ids, current_id: None };
-                    ui.menu_button(RichText::new("➕").size(16.0), |ui| {
+                    ui.menu_button(theme::ic(icon::PLUS, size::ICON).color(theme::ICON), |ui| {
                         super::add_to_playlist_menu(ui, ctx.library, track, actions);
                         if ui.button("Lire ensuite").clicked() {
                             actions.push(Action::PlayNext(track.clone()));
@@ -114,11 +119,11 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
                         }
                     });
                     let liked = app.liked_ids.contains(&track.video_id);
-                    let heart = RichText::new(if liked { "♥" } else { "♡" }).size(18.0).color(if liked {
-                        theme::ACCENT
+                    let heart = if liked {
+                        theme::filled(icon::HEART, size::ICON).color(theme::ACCENT)
                     } else {
-                        egui::Color32::WHITE
-                    });
+                        theme::ic(icon::HEART, size::ICON).color(theme::ICON)
+                    };
                     if ui.add(egui::Button::new(heart).frame(false)).on_hover_text("J'aime").clicked() {
                         actions.push(Action::SetLiked(track.clone(), !liked));
                     }
@@ -129,9 +134,17 @@ pub fn draw(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) 
 }
 
 fn icon_button(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> egui::Response {
-    let color = if active { theme::ACCENT } else { egui::Color32::from_gray(220) };
+    let color = if active { theme::ACCENT } else { theme::ICON };
     ui.add(
-        egui::Button::new(RichText::new(icon).size(17.0).color(color))
+        egui::Button::new(theme::ic(icon, size::ICON).color(color)).frame(false).min_size(vec2(32.0, 32.0)),
+    )
+    .on_hover_text(tip)
+}
+
+/// Bouton d'icône pleine (précédent, suivant).
+fn fill_button(ui: &mut Ui, icon: &str, tip: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(theme::filled(icon, size::ICON).color(theme::ICON))
             .frame(false)
             .min_size(vec2(32.0, 32.0)),
     )

@@ -1,6 +1,6 @@
 //! Écran de connexion : import des cookies du navigateur.
 
-use super::theme;
+use super::theme::{self, icon, size, weight};
 use crate::app::{Action, App};
 use egui::{RichText, Ui};
 
@@ -9,8 +9,9 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.vertical_centered(|ui| {
             ui.set_max_width(640.0);
             ui.add_space(30.0);
-            ui.label(RichText::new("▶ My Music").size(34.0).strong().color(theme::ACCENT));
-            ui.label(RichText::new("Connecte ton compte YouTube Music").size(18.0));
+            ui.label(theme::ic(icon::MUSIC_NOTES, 40.0).color(theme::ACCENT));
+            ui.label(theme::text("My Music", size::HEADING, weight::EXTRABOLD));
+            ui.label(theme::text("Connecte ton compte YouTube Music", size::SUBTITLE, weight::REGULAR).color(theme::MUTED));
             ui.add_space(18.0);
         });
 
@@ -18,10 +19,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
             ui.set_max_width(640.0);
             egui::Frame::new()
                 .fill(theme::PANEL)
-                .corner_radius(10)
-                .inner_margin(egui::Margin::same(18))
+                .corner_radius(theme::RADIUS_XL)
+                .inner_margin(egui::Margin::same(20))
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Comment faire (une seule fois) :").strong());
+                    ui.label(theme::text("Comment faire (une seule fois) :", size::BODY_L, weight::SEMIBOLD));
                     ui.add_space(4.0);
                     for step in [
                         "1. Ouvre une fenêtre de navigation privée dans ton navigateur (Ctrl+Maj+N).",
@@ -36,7 +37,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     }
                     ui.add_space(12.0);
                     if ui
-                        .add_enabled(!app.login.busy, egui::Button::new(RichText::new("📂  Importer un fichier cookies.txt").size(15.0)))
+                        .add_enabled(!app.login.busy, egui::Button::new((
+                            theme::ic(icon::FOLDER_OPEN, size::ICON),
+                            theme::text("Importer un fichier cookies.txt", size::LABEL, weight::MEDIUM),
+                        )))
                         .clicked()
                     {
                         actions.push(Action::ImportCookieFile);
@@ -52,7 +56,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let can = !app.login.busy && !app.login.input.trim().is_empty();
-                        if ui.add_enabled(can, egui::Button::new(RichText::new("Se connecter").strong().size(15.0))).clicked() {
+                        if ui.add_enabled(can, egui::Button::new(theme::text("Se connecter", size::LABEL, weight::SEMIBOLD))).clicked() {
                             actions.push(Action::Login(app.login.input.clone()));
                         }
                         if app.login.busy {
@@ -62,7 +66,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     });
                     if let Some(err) = &app.login.error {
                         ui.add_space(6.0);
-                        ui.colored_label(theme::ACCENT, err);
+                        ui.colored_label(theme::DANGER, err);
                     }
                     ui.add_space(10.0);
                     ui.label(

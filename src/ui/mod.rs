@@ -11,7 +11,7 @@ use crate::api::{PlaylistInfo, Track, format_duration};
 use crate::app::{Action, App, View};
 use crate::config::Config;
 use crate::player::Command;
-use egui::{Align2, Color32, RichText, Sense, Ui, Vec2, vec2};
+use egui::{Align2, RichText, Sense, Ui, Vec2, vec2};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -112,11 +112,12 @@ fn draw_toasts(app: &App, ui: &Ui) {
         .show(ui.ctx(), |ui| {
             for (msg, _) in app.toasts.iter().rev().take(4) {
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(50, 50, 50))
-                    .corner_radius(8)
+                    .fill(theme::SELECTED)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(theme::RADIUS_L)
                     .inner_margin(egui::Margin::symmetric(14, 8))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(msg).color(Color32::WHITE));
+                        ui.label(RichText::new(msg).color(theme::TEXT));
                     });
             }
         });
@@ -145,8 +146,8 @@ pub fn rounded_cover(ui: &mut Ui, url: Option<&str>, size: f32, radius: f32) -> 
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "♪",
-                egui::FontId::proportional(size * 0.45),
+                theme::icon::MUSIC_NOTE,
+                egui::FontId::new(size * 0.4, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
                 theme::MUTED,
             );
             resp
@@ -190,7 +191,7 @@ pub fn track_row(
     );
     if let Some(n) = number {
         let txt = if is_current {
-            RichText::new("▶").color(theme::ACCENT)
+            theme::filled(theme::icon::PLAY, theme::size::BODY).color(theme::ACCENT)
         } else {
             RichText::new(n.to_string()).color(theme::MUTED)
         };
@@ -202,11 +203,8 @@ pub fn track_row(
     child.allocate_ui_with_layout(vec2(text_width, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(text_width);
         ui.spacing_mut().item_spacing.y = 2.0;
-        let title = RichText::new(&track.title).size(14.5).color(if is_current {
-            theme::ACCENT
-        } else {
-            Color32::WHITE
-        });
+        let title = theme::text(&track.title, theme::size::BODY_L, theme::weight::SEMIBOLD)
+            .color(if is_current { theme::ACCENT } else { theme::TEXT });
         ui.add(egui::Label::new(title).truncate());
         let sub = match &track.album {
             Some(a) if !a.is_empty() => format!("{} • {}", track.artist, a),
@@ -219,7 +217,7 @@ pub fn track_row(
             ui.label(RichText::new(format_duration(d)).color(theme::MUTED));
         }
         if ctx.liked_ids.contains(&track.video_id) {
-            ui.label(RichText::new("♥").color(theme::ACCENT));
+            ui.label(theme::filled(theme::icon::HEART, theme::size::BODY).color(theme::ACCENT));
         }
     });
 
@@ -240,7 +238,14 @@ pub fn track_menu(ui: &mut Ui, ctx: &RowCtx, track: &Track, actions: &mut Vec<Ac
         ui.close();
     }
     let liked = ctx.liked_ids.contains(&track.video_id);
-    if ui.button(if liked { "♥ Retirer des titres aimés" } else { "♡ J'aime" }).clicked() {
+    if ui
+        .button(if liked {
+            (theme::ic(theme::icon::HEART_BREAK, theme::size::BODY), "Retirer des titres aimés")
+        } else {
+            (theme::ic(theme::icon::HEART, theme::size::BODY), "J'aime")
+        })
+        .clicked()
+    {
         actions.push(Action::SetLiked(track.clone(), !liked));
         ui.close();
     }
@@ -268,6 +273,6 @@ pub fn add_to_playlist_menu(ui: &mut Ui, library: &[PlaylistInfo], track: &Track
 
 pub fn section_title(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
-    ui.label(RichText::new(text).size(20.0).strong().color(Color32::WHITE));
+    ui.label(theme::text(text, theme::size::TITLE, theme::weight::BOLD));
     ui.add_space(4.0);
 }
