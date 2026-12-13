@@ -153,6 +153,26 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+  # Résumé : la seule vérification à rendre obligatoire dans la protection de main.
+  ci-ok:
+    name: CI OK
+    needs: [checks, lint, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Résultat
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Résultats : $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::Au moins un job a échoué ou a été annulé ($r)"; exit 1 ;;
+            esac
+          done
+          echo "Tout est bon."
+
   # Compile avec la version minimale de Rust déclarée (rust-version dans Cargo.toml),
   # pour que cette promesse reste vraie quand le code ou les dépendances changent.
   msrv:
@@ -182,23 +202,3 @@ jobs:
 
       - name: Compilation avec la MSRV
         run: cargo check --all-targets --locked
-
-  # Résumé : la seule vérification à rendre obligatoire dans la protection de main.
-  ci-ok:
-    name: CI OK
-    needs: [checks, lint, msrv, test]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Résultat
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "Résultats : $RESULTS"
-          for r in $RESULTS; do
-            case "$r" in
-              success|skipped) ;;
-              *) echo "::error::Au moins un job a échoué ou a été annulé ($r)"; exit 1 ;;
-            esac
-          done
-          echo "Tout est bon."
