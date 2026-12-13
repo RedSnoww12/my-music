@@ -14,6 +14,7 @@ mod api;
 mod app;
 mod auth;
 mod config;
+mod oauth;
 mod paths;
 mod platform;
 mod player;
