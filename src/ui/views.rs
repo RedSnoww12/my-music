@@ -1,10 +1,11 @@
 //! Vues centrales : recherche, bibliothèque, listes de titres, file, réglages.
 
-use super::{PlayerView, ROW_HEIGHT, RowCtx, rounded_cover, section_title, theme, track_row};
+use super::{PlayerView, ROW_HEIGHT, RowCtx, rounded_cover, section_title, theme, track_row, widgets};
 use crate::api::{AlbumInfo, ArtistInfo, PlaylistInfo, Track, resize_google_thumb};
-use crate::app::{Action, App, View};
+use crate::app::{Action, App, Collection, View};
 use crate::player::Command;
-use egui::{RichText, Sense, Ui, vec2};
+use egui::{RichText, Ui, vec2};
+use widgets::Kind;
 
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     match app.view.clone() {
@@ -213,7 +214,7 @@ fn artist(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
                 } else {
                     format!("Afficher les {} titres", tracks.len())
                 };
-                toggle_all = ui.button(label).clicked();
+                toggle_all = widgets::button(ui, Kind::Ghost, None, &label, true).clicked();
             }
         }
         if !page.albums.is_empty() {
@@ -252,41 +253,18 @@ fn subscribers_label(s: &str) -> String {
 
 // ---------------------------------------------------------------------------
 
-const CARD_W: f32 = 168.0;
-
-fn card(ui: &mut Ui, title: &str, subtitle: &str, thumb: Option<&str>) -> bool {
-    card_with_radius(ui, title, subtitle, thumb, 4.0, egui::Align::Min)
-}
-
-fn card_with_radius(
-    ui: &mut Ui,
-    title: &str,
-    subtitle: &str,
-    thumb: Option<&str>,
-    radius: f32,
-    align: egui::Align,
-) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(CARD_W, CARD_W + 52.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect.expand(4.0), 8.0, theme::HOVER);
-    }
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(align)));
-    let big = thumb.map(|u| resize_google_thumb(u, 300));
-    rounded_cover(&mut child, big.as_deref(), CARD_W, radius);
-    child.add(egui::Label::new(theme::text(title, theme::size::BODY, theme::weight::SEMIBOLD)).truncate());
-    child.add(egui::Label::new(RichText::new(subtitle).color(theme::MUTED).small()).truncate());
-    resp.clicked()
-}
-
 /// Cartes rondes et centrées, comme sur YouTube Music.
 fn artist_cards(ui: &mut Ui, artists: &[ArtistInfo], actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 8.0);
         for a in artists {
             let subtitle = subscribers_label(&a.subtitle);
-            let round = CARD_W / 2.0;
-            if card_with_radius(ui, &a.name, &subtitle, a.thumbnail.as_deref(), round, egui::Align::Center) {
+            let card = widgets::card(ui, &a.name, &subtitle, a.thumbnail.as_deref(), true, true);
+            if card.open {
                 actions.push(Action::OpenArtist(a.clone()));
+            }
+            if card.play {
+                actions.push(Action::PlayCollection(Collection::Artist(a.clone())));
             }
         }
     });
@@ -294,10 +272,14 @@ fn artist_cards(ui: &mut Ui, artists: &[ArtistInfo], actions: &mut Vec<Action>) 
 
 fn album_cards(ui: &mut Ui, albums: &[AlbumInfo], actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 8.0);
         for a in albums {
-            if card(ui, &a.title, &a.subtitle, a.thumbnail.as_deref()) {
+            let card = widgets::card(ui, &a.title, &a.subtitle, a.thumbnail.as_deref(), false, true);
+            if card.open {
                 actions.push(Action::OpenAlbum(a.clone()));
+            }
+            if card.play {
+                actions.push(Action::PlayCollection(Collection::Album(a.clone())));
             }
         }
     });
@@ -305,10 +287,14 @@ fn album_cards(ui: &mut Ui, albums: &[AlbumInfo], actions: &mut Vec<Action>) {
 
 fn playlist_cards(ui: &mut Ui, playlists: &[PlaylistInfo], actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 8.0);
         for p in playlists {
-            if card(ui, &p.title, &p.subtitle, p.thumbnail.as_deref()) {
+            let card = widgets::card(ui, &p.title, &p.subtitle, p.thumbnail.as_deref(), false, true);
+            if card.open {
                 actions.push(Action::OpenPlaylist(p.clone()));
+            }
+            if card.play {
+                actions.push(Action::PlayCollection(Collection::Playlist(p.clone())));
             }
         }
     });
@@ -377,46 +363,37 @@ fn list_header(ui: &mut Ui, header: Header, tracks: &[Track], actions: &mut Vec<
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let enabled = !tracks.is_empty();
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new((
-                            theme::filled(theme::icon::PLAY, theme::size::BODY),
-                            theme::text("Tout lire", theme::size::BODY, theme::weight::SEMIBOLD),
-                        )),
-                    )
-                    .clicked()
+                if widgets::button(ui, Kind::Primary, Some(theme::icon::PLAY), "Tout lire", enabled).clicked()
                 {
                     actions.push(Action::Player(Command::SetShuffle(false)));
                     actions.push(Action::PlayList(tracks.to_vec(), 0));
                 }
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new((theme::ic(theme::icon::SHUFFLE, theme::size::BODY), "Aléatoire")),
-                    )
+                if widgets::button(ui, Kind::Secondary, Some(theme::icon::SHUFFLE), "Aléatoire", enabled)
                     .clicked()
                 {
                     actions.push(Action::PlayShuffled(tracks.to_vec()));
                 }
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new((
-                            theme::ic(theme::icon::LIST_PLUS, theme::size::BODY),
-                            "Ajouter à la file",
-                        )),
-                    )
-                    .clicked()
+                if widgets::button(
+                    ui,
+                    Kind::Secondary,
+                    Some(theme::icon::LIST_PLUS),
+                    "Ajouter à la file",
+                    enabled,
+                )
+                .clicked()
                 {
                     actions.push(Action::Enqueue(tracks.to_vec()));
                 }
                 if header.loading {
                     ui.spinner();
-                } else if ui
-                    .button(theme::ic(theme::icon::ARROW_CLOCKWISE, theme::size::BODY))
-                    .on_hover_text("Rafraîchir")
-                    .clicked()
+                } else if widgets::icon_button(
+                    ui,
+                    theme::icon::ARROW_CLOCKWISE,
+                    false,
+                    false,
+                    "Rafraîchir (F5)",
+                )
+                .clicked()
                 {
                     refresh = true;
                 }
@@ -486,19 +463,32 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
     section_title(ui, "Réglages");
     let draft = app.settings_draft.get_or_insert_with(|| pv.config.clone());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.checkbox(
+        ui.spacing_mut().item_spacing.y = 14.0;
+        widgets::toggle_row(
+            ui,
             &mut draft.radio,
-            "Radio : continuer avec des titres similaires quand la file se termine",
+            "Radio",
+            Some("Continuer avec des titres similaires quand la file se termine"),
         );
-        ui.checkbox(&mut draft.send_history, "Ajouter mes écoutes à l'historique YouTube Music");
-        ui.checkbox(
+        widgets::toggle_row(
+            ui,
+            &mut draft.send_history,
+            "Historique",
+            Some("Ajouter mes écoutes à l'historique YouTube Music"),
+        );
+        widgets::toggle_row(
+            ui,
             &mut draft.check_updates,
-            "Vérifier au démarrage si une nouvelle version de My Music est disponible (GitHub)",
+            "Mises à jour",
+            Some("Vérifier au démarrage si une nouvelle version est disponible (GitHub)"),
         );
-        ui.checkbox(
+        widgets::toggle_row(
+            ui,
             &mut draft.use_ytdlp,
-            "Moteur audio yt-dlp (recommandé : l'extracteur Rust seul est souvent bloqué par YouTube)",
+            "Moteur audio yt-dlp",
+            Some("Recommandé : l'extracteur Rust seul est souvent bloqué par YouTube"),
         );
+        ui.spacing_mut().item_spacing.y = 6.0;
         match crate::stream::ytdlp_path() {
             Some(path) => {
                 ui.label(RichText::new(format!("yt-dlp trouvé : {}", path.display())).color(theme::MUTED));

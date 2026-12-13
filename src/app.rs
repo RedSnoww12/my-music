@@ -16,15 +16,36 @@ use std::time::{Duration, Instant};
 /// Messages envoyés à l'interface par les tâches asynchrones et le système.
 pub enum UiMsg {
     ShowWindow,
-    Connected { result: Result<Api, Error>, cookie: String, save: bool },
+    Connected {
+        result: Result<Api, Error>,
+        cookie: String,
+        save: bool,
+    },
     Library(Result<Vec<PlaylistInfo>, Error>),
     Liked(Result<Vec<Track>, Error>),
     LibraryArtists(Result<Vec<ArtistInfo>, Error>),
-    Artist { id: String, result: Result<(ArtistInfo, ArtistPage), Error> },
-    List { view: View, result: Result<TrackList, Error> },
-    Search { query: String, result: Result<SearchResults, Error> },
+    Artist {
+        id: String,
+        result: Result<(ArtistInfo, ArtistPage), Error>,
+    },
+    List {
+        view: View,
+        result: Result<TrackList, Error>,
+    },
+    Search {
+        query: String,
+        result: Result<SearchResults, Error>,
+    },
     Toast(String),
-    LikeChanged { video_id: String, liked: bool },
+    LikeChanged {
+        video_id: String,
+        liked: bool,
+    },
+    /// Titres d'une collection lancée depuis sa carte (bouton ▶).
+    PlayTracks {
+        title: String,
+        result: Result<Vec<Track>, Error>,
+    },
     UpdateAvailable(crate::update::Update),
 }
 
@@ -50,6 +71,14 @@ pub struct TrackList {
     pub tracks: Vec<Track>,
 }
 
+/// Ce qu'on peut lancer depuis une carte, sans l'ouvrir.
+#[derive(Debug, Clone)]
+pub enum Collection {
+    Playlist(PlaylistInfo),
+    Album(AlbumInfo),
+    Artist(ArtistInfo),
+}
+
 /// Actions demandées par les vues ; appliquées après le dessin pour éviter
 /// les conflits d'emprunt.
 pub enum Action {
@@ -59,6 +88,7 @@ pub enum Action {
     OpenAlbum(AlbumInfo),
     OpenArtist(ArtistInfo),
     PlayList(Vec<Track>, usize),
+    PlayCollection(Collection),
     PlayShuffled(Vec<Track>),
     PlayNext(Track),
     Enqueue(Vec<Track>),
@@ -302,6 +332,26 @@ impl App {
         });
     }
 
+    /// Charge les titres d'une collection puis les lit, sans changer de vue.
+    fn play_collection(&mut self, c: Collection) {
+        if let Collection::Playlist(p) = &c
+            && p.id == api::LIKED_PLAYLIST_ID
+            && !self.liked.is_empty()
+        {
+            self.player.send(Command::PlayList { tracks: self.liked.clone(), start: 0 });
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.spawn(async move {
+            let (title, result) = match c {
+                Collection::Playlist(p) => (p.title, api.playlist_tracks(&p.id).await),
+                Collection::Album(a) => (a.title, api.album_tracks(&a.id).await.map(|(_, t)| t)),
+                Collection::Artist(a) => (a.name, api.artist(&a.id).await.map(|(_, page)| page.tracks)),
+            };
+            UiMsg::PlayTracks { title, result }
+        });
+    }
+
     pub fn toast(&mut self, msg: impl Into<String>) {
         self.toasts.push((msg.into(), Instant::now()));
     }
@@ -413,6 +463,11 @@ impl App {
                 log::info!("Nouvelle version disponible : {}", update.version);
                 self.update = Some(update);
             }
+            UiMsg::PlayTracks { title, result } => match result {
+                Ok(tracks) if !tracks.is_empty() => self.player.send(Command::PlayList { tracks, start: 0 }),
+                Ok(_) => self.toast(format!("« {title} » ne contient aucun titre")),
+                Err(e) => self.report_error(&title, e),
+            },
             UiMsg::LikeChanged { video_id, liked } => {
                 if liked {
                     self.liked_ids.insert(video_id);
@@ -461,6 +516,7 @@ impl App {
             }
             Action::OpenArtist(a) => self.open_artist(a),
             Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
+            Action::PlayCollection(c) => self.play_collection(c),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));
                 let start = rand::random_range(0..tracks.len().max(1));

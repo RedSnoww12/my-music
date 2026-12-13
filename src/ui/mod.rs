@@ -6,12 +6,13 @@ pub mod player_bar;
 pub mod sidebar;
 pub mod theme;
 pub mod views;
+pub mod widgets;
 
 use crate::api::{PlaylistInfo, Track, format_duration};
 use crate::app::{Action, App, View};
 use crate::config::Config;
 use crate::player::Command;
-use egui::{Align2, RichText, Sense, Ui, Vec2, vec2};
+use egui::{Align2, Color32, RichText, Sense, Ui, Vec2, vec2};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -128,18 +129,40 @@ fn draw_toasts(app: &App, ui: &Ui) {
 
 /// Pochette (ou carré gris si absente).
 pub fn cover(ui: &mut Ui, url: Option<&str>, size: f32) -> egui::Response {
-    rounded_cover(ui, url, size, 4.0)
+    rounded_cover(ui, url, size, 6.0)
 }
 
-/// Pochette aux coins arrondis (`radius = size / 2` : ronde, pour les artistes).
+/// Zone (coordonnées de texture, de 0 à 1) qui recadre une image au centre
+/// pour la remplir en carré, comme `object-fit: cover`.
+pub fn square_crop(size: Vec2) -> egui::Rect {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    }
+    let side = size.x.min(size.y);
+    let (w, h) = (side / size.x, side / size.y);
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), vec2(w, h))
+}
+
+/// Pochette carrée aux coins arrondis (`radius = size / 2` : ronde, pour les
+/// artistes). Les images qui ne sont pas carrées sont recadrées au centre.
 pub fn rounded_cover(ui: &mut Ui, url: Option<&str>, size: f32, radius: f32) -> egui::Response {
     match url {
-        Some(url) => ui.add(
-            egui::Image::new(url.to_string())
-                .fit_to_exact_size(Vec2::splat(size))
+        Some(url) => {
+            let image = egui::Image::new(url.to_string());
+            let uv = match image.load_for_size(ui.ctx(), Vec2::splat(size)) {
+                Ok(egui::load::TexturePoll::Ready { texture }) => square_crop(texture.size),
+                _ => square_crop(Vec2::splat(1.0)),
+            };
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+            ui.painter().rect_filled(rect, radius, theme::PLACEHOLDER);
+            image
+                .uv(uv)
+                .maintain_aspect_ratio(false)
                 .corner_radius(radius)
-                .show_loading_spinner(false),
-        ),
+                .show_loading_spinner(false)
+                .paint_at(ui, rect);
+            resp
+        }
         None => {
             let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
             ui.painter().rect_filled(rect, radius, theme::PLACEHOLDER);
@@ -165,40 +188,70 @@ pub struct RowCtx<'a> {
 pub const ROW_HEIGHT: f32 = 54.0;
 
 /// Une ligne de titre cliquable : renvoie `true` si on a cliqué dessus.
-/// Le clic droit ouvre un menu (lire ensuite, file, j'aime, playlist).
+/// Au survol apparaissent ▶ (à la place du numéro), ♥ et ⋯ ; le clic droit
+/// et ⋯ ouvrent le même menu (lire ensuite, file, j'aime, playlist).
 pub fn track_row(
     ui: &mut Ui,
     ctx: &RowCtx,
     track: &Track,
     number: Option<usize>,
     actions: &mut Vec<Action>,
-    extra_menu: impl FnOnce(&mut Ui, &mut Vec<Action>),
+    extra_menu: impl Fn(&mut Ui, &mut Vec<Action>),
 ) -> bool {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
-    let is_current = ctx.current_id == Some(track.video_id.as_str());
-    if resp.hovered() || is_current {
-        ui.painter().rect_filled(
-            rect,
-            6.0,
-            if is_current { theme::HOVER.gamma_multiply(1.3) } else { theme::HOVER },
-        );
+    if !ui.is_rect_visible(rect) {
+        return false;
     }
+    let is_current = ctx.current_id == Some(track.video_id.as_str());
+    let liked = ctx.liked_ids.contains(&track.video_id);
+    // Survol de la ligne entière, boutons compris (ils sont dessinés par-dessus).
+    let hovered = ui.rect_contains_pointer(rect);
+    let t = ui.ctx().animate_bool_with_time(resp.id.with("hover"), hovered, 0.12);
+    let base = if is_current { theme::SELECTED } else { Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, theme::RADIUS_M, widgets::mix(base, theme::SELECTED, t));
+
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(vec2(8.0, 5.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    let mut play = false;
     if let Some(n) = number {
-        let txt = if is_current {
-            theme::filled(theme::icon::PLAY, theme::size::BODY).color(theme::ACCENT)
+        let (cell, _) = child.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+        let painter = child.painter();
+        let icon_font = |family: &str| egui::FontId::new(16.0, egui::FontFamily::Name(family.into()));
+        if hovered {
+            let b = child.interact(cell, resp.id.with("play"), Sense::click()).on_hover_text("Lire");
+            let color = if b.hovered() || is_current { theme::ACCENT } else { theme::TEXT };
+            painter.text(
+                cell.center(),
+                Align2::CENTER_CENTER,
+                theme::icon::PLAY,
+                icon_font(theme::ICON_FILL_FAMILY),
+                color,
+            );
+            play = b.clicked();
+        } else if is_current {
+            painter.text(
+                cell.center(),
+                Align2::CENTER_CENTER,
+                theme::icon::SPEAKER_HIGH,
+                icon_font(theme::ICON_FILL_FAMILY),
+                theme::ACCENT,
+            );
         } else {
-            RichText::new(n.to_string()).color(theme::MUTED)
-        };
-        child.add_sized(vec2(28.0, 20.0), egui::Label::new(txt));
+            painter.text(
+                cell.center(),
+                Align2::CENTER_CENTER,
+                n.to_string(),
+                egui::FontId::proportional(theme::size::BODY),
+                theme::MUTED,
+            );
+        }
     }
     cover(&mut child, track.thumbnail.as_deref(), 42.0);
-    let right_width = 150.0;
+    let right_width = 170.0;
     let text_width = (child.available_width() - right_width).max(80.0);
     child.allocate_ui_with_layout(vec2(text_width, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(text_width);
@@ -213,11 +266,40 @@ pub fn track_row(
         ui.add(egui::Label::new(RichText::new(sub).color(theme::MUTED)).truncate());
     });
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if let Some(d) = track.duration {
-            ui.label(RichText::new(format_duration(d)).color(theme::MUTED));
+        ui.spacing_mut().item_spacing.x = 2.0;
+        // Identifiant fixe : le menu reste ouvert quand la souris quitte la ligne.
+        let (more_rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+        let more = ui.interact(more_rect, resp.id.with("more"), Sense::click());
+        let menu_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
+        if hovered || menu_open {
+            let t = widgets::hover_t(ui, &more).max(if menu_open { 1.0 } else { 0.0 });
+            ui.painter().circle_filled(
+                more_rect.center(),
+                18.0,
+                widgets::mix(Color32::TRANSPARENT, theme::BORDER, t),
+            );
+            ui.painter().text(
+                more_rect.center(),
+                Align2::CENTER_CENTER,
+                theme::icon::DOTS_THREE,
+                egui::FontId::new(theme::size::ICON, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                theme::TEXT,
+            );
         }
-        if ctx.liked_ids.contains(&track.video_id) {
-            ui.label(theme::filled(theme::icon::HEART, theme::size::BODY).color(theme::ACCENT));
+        egui::Popup::menu(&more).show(|ui| {
+            track_menu(ui, ctx, track, actions);
+            extra_menu(ui, actions);
+        });
+        let label = match track.duration {
+            Some(d) => format_duration(d),
+            None => String::new(),
+        };
+        ui.add_sized(vec2(44.0, 20.0), egui::Label::new(RichText::new(label).color(theme::MUTED)));
+        if hovered || liked {
+            let tip = if liked { "Retirer des titres aimés" } else { "J'aime" };
+            if widgets::icon_button_sized(ui, theme::icon::HEART, liked, liked, tip, 36.0).clicked() {
+                actions.push(Action::SetLiked(track.clone(), !liked));
+            }
         }
     });
 
@@ -225,7 +307,7 @@ pub fn track_row(
         track_menu(ui, ctx, track, actions);
         extra_menu(ui, actions);
     });
-    resp.clicked()
+    resp.clicked() || play
 }
 
 pub fn track_menu(ui: &mut Ui, ctx: &RowCtx, track: &Track, actions: &mut Vec<Action>) {
@@ -275,4 +357,22 @@ pub fn section_title(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(theme::text(text, theme::size::TITLE, theme::weight::BOLD));
     ui.add_space(4.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::square_crop;
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn crop_keeps_the_center_square() {
+        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        assert_eq!(square_crop(vec2(300.0, 300.0)), full);
+        // Paysage 2:1 : on garde la moitié centrale en largeur.
+        assert_eq!(square_crop(vec2(400.0, 200.0)), Rect::from_min_max(pos2(0.25, 0.0), pos2(0.75, 1.0)));
+        // Portrait 1:2 : la moitié centrale en hauteur.
+        assert_eq!(square_crop(vec2(100.0, 200.0)), Rect::from_min_max(pos2(0.0, 0.25), pos2(1.0, 0.75)));
+        // Taille inconnue : image entière.
+        assert_eq!(square_crop(vec2(0.0, 0.0)), full);
+    }
 }

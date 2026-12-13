@@ -1,8 +1,9 @@
 //! Menu de gauche : navigation et playlists de la bibliothèque.
 
 use super::theme::{self, icon, size, weight};
+use super::widgets;
 use crate::app::{Action, App, View};
-use egui::{RichText, Ui};
+use egui::Ui;
 
 pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
@@ -20,8 +21,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ];
     for (view, ic, label) in entries {
         let selected = app.view == view;
-        let text = (theme::ic(ic, size::ICON), theme::text(label, size::LABEL, weight::MEDIUM));
-        if ui.add_sized([ui.available_width(), 32.0], egui::Button::selectable(selected, text)).clicked() {
+        if widgets::nav_item(ui, Some(ic), label, selected).clicked() {
             actions.push(Action::Navigate(view));
         }
     }
@@ -43,11 +43,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         for p in &app.library {
             let selected = app.view == View::Playlist(p.id.clone());
-            let resp = ui.add_sized(
-                [ui.available_width(), 26.0],
-                egui::Button::selectable(selected, RichText::new(&p.title)).truncate(),
-            );
-            if resp.clicked() {
+            if widgets::nav_item(ui, None, &p.title, selected).clicked() {
                 actions.push(Action::OpenPlaylist(p.clone()));
             }
         }

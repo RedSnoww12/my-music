@@ -45,9 +45,9 @@ pub const DANGER: Color32 = Color32::from_rgb(255, 128, 140);
 // Rayons et espacements
 
 pub const RADIUS_S: u8 = 8;
+pub const RADIUS_M: u8 = 10;
 pub const RADIUS_L: u8 = 12;
 pub const RADIUS_XL: u8 = 16;
-pub const RADIUS_PILL: u8 = 20;
 
 // ---------------------------------------------------------------------------
 // Texte
@@ -131,7 +131,6 @@ pub fn apply(ctx: &egui::Context) {
         w.fg_stroke.color = TEXT;
     }
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.noninteractive.fg_stroke.color = MUTED;
     visuals.widgets.inactive.weak_bg_fill = SURFACE;
     visuals.widgets.inactive.bg_fill = TRACK;
     visuals.widgets.hovered.weak_bg_fill = SELECTED;
