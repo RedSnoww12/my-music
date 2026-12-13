@@ -54,6 +54,7 @@ pub struct TrackList {
 /// les conflits d'emprunt.
 pub enum Action {
     Navigate(View),
+    FocusSearch,
     OpenPlaylist(PlaylistInfo),
     OpenAlbum(AlbumInfo),
     OpenArtist(ArtistInfo),
@@ -85,6 +86,7 @@ pub struct SearchState {
     pub loading: bool,
     pub results: Option<SearchResults>,
     pub error: Option<String>,
+    pub focus_search: bool,
 }
 
 pub struct ListState {
@@ -181,6 +183,7 @@ impl App {
                 loading: false,
                 results: None,
                 error: None,
+                focus_search: false,
             },
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
@@ -437,7 +440,14 @@ impl App {
                 if v == View::Liked && self.liked.is_empty() && !self.liked_loading {
                     self.reload_liked();
                 }
+                if v == View::Search && self.search.results.is_none() && self.search.query.is_empty() {
+                    self.search.focus_search = true;
+                }
                 self.navigate(v);
+            }
+            Action::FocusSearch => {
+                self.search.focus_search = true;
+                self.navigate(View::Search);
             }
             Action::OpenPlaylist(p) => {
                 if p.id == api::LIKED_PLAYLIST_ID {

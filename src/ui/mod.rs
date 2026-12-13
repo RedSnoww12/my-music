@@ -75,6 +75,12 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 fn handle_shortcuts(ui: &Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+    ui.input(|i| {
+        if i.modifiers.command && i.key_pressed(egui::Key::F) {
+            actions.push(Action::FocusSearch);
+        }
+    });
+
     // Pas de raccourci pendant la saisie de texte.
     if ui.ctx().egui_wants_keyboard_input() {
         return;
