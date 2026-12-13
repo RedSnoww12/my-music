@@ -1,78 +1,179 @@
-//! Écran de connexion : import des cookies du navigateur.
+//! Écran de connexion : import des cookies du navigateur, en étapes numérotées.
 
-use super::theme;
+use super::theme::{self, icon, size, weight};
+use super::widgets::{self, Kind};
 use crate::app::{Action, App};
-use egui::{RichText, Ui};
+use egui::{Align2, Color32, FontId, RichText, Sense, Ui, vec2};
+
+/// Largeur de la colonne centrale.
+const COLUMN_W: f32 = 600.0;
+/// Haut de la fenêtre teinté, plus lumineux que dans l'application.
+const GLOW: Color32 = Color32::from_rgb(58, 40, 120);
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(640.0);
-            ui.add_space(30.0);
-            ui.label(RichText::new("▶ My Music").size(34.0).strong().color(theme::ACCENT));
-            ui.label(RichText::new("Connecte ton compte YouTube Music").size(18.0));
-            ui.add_space(18.0);
+    super::paint_content_background(ui.painter(), ui.max_rect(), GLOW, 520.0);
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let width = ui.available_width().min(COLUMN_W);
+        let side = (ui.available_width() - width) / 2.0;
+        ui.horizontal(|ui| {
+            ui.add_space(side);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                header(ui);
+                ui.add_space(24.0);
+                egui::Frame::new()
+                    .fill(theme::PANEL.gamma_multiply(0.85))
+                    .stroke(egui::Stroke::new(1.0, theme::LINE))
+                    .corner_radius(20)
+                    .inner_margin(egui::Margin::same(24))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        steps(ui);
+                        ui.add_space(22.0);
+                        form(app, ui, actions);
+                    });
+                ui.add_space(32.0);
+            });
+        });
+    });
+}
+
+fn header(ui: &mut Ui) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(40.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+        ui.painter().rect_filled(rect, theme::RADIUS_XL, theme::ACCENT);
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            icon::MUSIC_NOTES,
+            FontId::new(30.0, egui::FontFamily::Name(theme::ICON_FILL_FAMILY.into())),
+            theme::ON_ACCENT,
+        );
+        ui.add_space(16.0);
+        ui.label(theme::text("Bienvenue sur My Music", size::HEADING, weight::EXTRABOLD));
+        ui.add_space(4.0);
+        ui.label(
+            theme::text(
+                "Connecte ton compte YouTube Music. À faire une seule fois.",
+                size::LABEL,
+                weight::REGULAR,
+            )
+            .color(theme::MUTED),
+        );
+    });
+}
+
+/// Les quatre étapes, chacune avec son numéro dans un rond violet.
+fn steps(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 16.0;
+    step(ui, 1, "Ouvre une fenêtre privée", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(muted("Dans ton navigateur :"));
+            for k in ["Ctrl", "Maj", "N"] {
+                widgets::keycap(ui, k);
+            }
+        });
+    });
+    step(ui, 2, "Connecte-toi à music.youtube.com", |ui| {
+        ui.label(muted("Avec ton compte Google habituel."));
+    });
+    step(ui, 3, "Exporte les cookies", |ui| {
+        ui.label(muted(
+            "Avec l'extension « Get cookies.txt LOCALLY » (fichier cookies.txt), ou copie l'en-tête \
+             « Cookie » d'une requête dans les outils de développement (F12 › Réseau).",
+        ));
+    });
+    step(ui, 4, "Importe-les ici, puis ferme la fenêtre privée", |ui| {
+        ui.label(muted("Sinon Google renouvelle les cookies et ceux-ci ne marchent plus."));
+    });
+}
+
+fn muted(text: &str) -> RichText {
+    theme::text(text, size::SMALL + 0.5, weight::REGULAR).color(theme::MUTED)
+}
+
+fn step(ui: &mut Ui, n: u8, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 16.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+        ui.painter().circle_filled(rect.center(), 16.0, theme::ACCENT.gamma_multiply(0.18));
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            n.to_string(),
+            FontId::proportional(size::BODY),
+            theme::ACCENT,
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.add_space(5.0);
+            ui.label(theme::text(title, size::LABEL, weight::SEMIBOLD));
+            body(ui);
+        });
+    });
+}
+
+/// Import du fichier, ou texte collé, puis connexion.
+fn form(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 12.0;
+    let width = ui.available_width();
+    let busy = app.login.busy;
+    if widgets::button_sized(
+        ui,
+        Kind::Primary,
+        Some(icon::FOLDER_OPEN),
+        "Importer un fichier cookies.txt",
+        !busy,
+        Some(width),
+    )
+    .clicked()
+    {
+        actions.push(Action::ImportCookieFile);
+    }
+
+    // « ou colle le texte », entre deux traits.
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
+    let painter = ui.painter();
+    let label =
+        widgets::line(painter, "ou colle le texte", size::SMALL, weight::REGULAR, theme::MUTED, width);
+    let half = label.size().x / 2.0 + 12.0;
+    let y = rect.center().y;
+    let stroke = egui::Stroke::new(1.0, theme::LINE);
+    painter.hline(rect.left()..=rect.center().x - half, y, stroke);
+    painter.hline(rect.center().x + half..=rect.right(), y, stroke);
+    painter.galley(rect.center() - label.size() / 2.0, label, theme::MUTED);
+
+    egui::Frame::new()
+        .fill(theme::FIELD)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(theme::RADIUS_L)
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut app.login.input)
+                    .frame(egui::Frame::NONE)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("VISITOR_INFO1_LIVE=…; SAPISID=…; __Secure-3PAPISID=…"),
+            );
         });
 
-        ui.vertical_centered_justified(|ui| {
-            ui.set_max_width(640.0);
-            egui::Frame::new()
-                .fill(theme::PANEL)
-                .corner_radius(10)
-                .inner_margin(egui::Margin::same(18))
-                .show(ui, |ui| {
-                    ui.label(RichText::new("Comment faire (une seule fois) :").strong());
-                    ui.add_space(4.0);
-                    for step in [
-                        "1. Ouvre une fenêtre de navigation privée dans ton navigateur (Ctrl+Maj+N).",
-                        "2. Connecte-toi sur music.youtube.com avec ton compte Google.",
-                        "3. Exporte les cookies avec l'extension « Get cookies.txt LOCALLY » \
-                         (fichier cookies.txt), ou copie l'en-tête « Cookie » d'une requête \
-                         dans les outils de développement (F12 > Réseau).",
-                        "4. Importe le fichier ou colle le texte ci-dessous, puis ferme la fenêtre privée \
-                         (sinon Google renouvelle les cookies et ceux-ci deviennent invalides).",
-                    ] {
-                        ui.label(RichText::new(step).color(theme::MUTED));
-                    }
-                    ui.add_space(12.0);
-                    if ui
-                        .add_enabled(!app.login.busy, egui::Button::new(RichText::new("📂  Importer un fichier cookies.txt").size(15.0)))
-                        .clicked()
-                    {
-                        actions.push(Action::ImportCookieFile);
-                    }
-                    ui.add_space(8.0);
-                    ui.label("… ou colle l'en-tête Cookie / le contenu du fichier :");
-                    ui.add(
-                        egui::TextEdit::multiline(&mut app.login.input)
-                            .desired_rows(5)
-                            .hint_text("VISITOR_INFO1_LIVE=…; SAPISID=…; __Secure-3PAPISID=…")
-                            .password(false),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let can = !app.login.busy && !app.login.input.trim().is_empty();
-                        if ui.add_enabled(can, egui::Button::new(RichText::new("Se connecter").strong().size(15.0))).clicked() {
-                            actions.push(Action::Login(app.login.input.clone()));
-                        }
-                        if app.login.busy {
-                            ui.spinner();
-                            ui.label("Connexion…");
-                        }
-                    });
-                    if let Some(err) = &app.login.error {
-                        ui.add_space(6.0);
-                        ui.colored_label(theme::ACCENT, err);
-                    }
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new(
-                            "Les cookies restent sur cet ordinateur, chiffrés. Ils ne sont envoyés qu'à YouTube.",
-                        )
-                        .small()
-                        .color(theme::MUTED),
-                    );
-                });
-        });
+    let can = !busy && !app.login.input.trim().is_empty();
+    let label = if busy { "Connexion…" } else { "Se connecter" };
+    if widgets::button_sized(ui, Kind::Outline, None, label, can, Some(width)).clicked() {
+        actions.push(Action::Login(app.login.input.clone()));
+    }
+    if let Some(err) = &app.login.error {
+        super::views::error_line(ui, err);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(theme::ic(icon::LOCK_SIMPLE, 16.0).color(theme::SUCCESS));
+        ui.label(muted(
+            "Les cookies restent sur cet ordinateur, chiffrés. Ils ne sont envoyés qu'à YouTube.",
+        ));
     });
 }

@@ -14,7 +14,7 @@ pub struct Track {
     pub thumbnail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistInfo {
     pub id: String,
     pub title: String,
@@ -22,7 +22,7 @@ pub struct PlaylistInfo {
     pub thumbnail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AlbumInfo {
     pub id: String,
     pub title: String,
@@ -30,7 +30,7 @@ pub struct AlbumInfo {
     pub thumbnail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtistInfo {
     /// Identifiant de chaîne de l'artiste (`UC…`).
     pub id: String,
@@ -38,6 +38,55 @@ pub struct ArtistInfo {
     /// Ex. « 1,2 M abonnés ».
     pub subtitle: String,
     pub thumbnail: Option<String>,
+}
+
+/// Une playlist, un album ou un artiste : ce qu'on peut ouvrir ou lancer
+/// depuis une carte, et ce que retiennent l'historique et la session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Collection {
+    Playlist(PlaylistInfo),
+    Album(AlbumInfo),
+    Artist(ArtistInfo),
+}
+
+impl Collection {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Playlist(p) => &p.id,
+            Self::Album(a) => &a.id,
+            Self::Artist(a) => &a.id,
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Playlist(p) => &p.title,
+            Self::Album(a) => &a.title,
+            Self::Artist(a) => &a.name,
+        }
+    }
+
+    pub fn subtitle(&self) -> &str {
+        match self {
+            Self::Playlist(p) => &p.subtitle,
+            Self::Album(a) => &a.subtitle,
+            Self::Artist(a) => &a.subtitle,
+        }
+    }
+
+    pub fn thumbnail(&self) -> Option<&str> {
+        match self {
+            Self::Playlist(p) => p.thumbnail.as_deref(),
+            Self::Album(a) => a.thumbnail.as_deref(),
+            Self::Artist(a) => a.thumbnail.as_deref(),
+        }
+    }
+
+    /// Même playlist, album ou artiste (les titres peuvent différer).
+    pub fn same_as(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other) && self.id() == other.id()
+    }
 }
 
 /// Page d'un artiste : ses titres, ses albums et ses singles.

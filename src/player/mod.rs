@@ -8,9 +8,10 @@
 
 pub mod queue;
 
-use crate::api::{Api, Track};
+use crate::api::{Api, Collection, Track};
 use crate::config::Config;
 use crate::error::Error;
+use crate::session::Session;
 use crate::stream::AudioFetcher;
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
@@ -54,7 +55,12 @@ pub enum Command {
     SetConfig(Config),
     /// Session YouTube Music (API + cookies pour l'extraction audio).
     SetApi(Option<(Api, String)>),
-    /// Enregistre la config et quitte l'application.
+    /// Reprend une session enregistrée : file et position, en pause, sans
+    /// rien télécharger avant « Lecture ». Ignoré si la file n'est pas vide.
+    Restore(Session),
+    /// Playlist, album ou artiste d'où vient la file (pour la reprise).
+    SetSource(Option<Collection>),
+    /// Enregistre la config et la session puis quitte l'application.
     Quit,
     // --- messages internes (résultats des tâches asynchrones)
     Loaded {
@@ -83,6 +89,8 @@ pub struct PlayerState {
     pub error: Option<String>,
     /// Incrémenté à chaque changement de file (pour l'interface).
     pub queue_version: u64,
+    /// Playlist, album ou artiste d'où vient la file.
+    pub source: Option<Collection>,
 }
 
 impl PlayerState {
@@ -236,9 +244,18 @@ struct Controller {
     consecutive_errors: u32,
     error: Option<String>,
     queue_version: u64,
+    source: Option<Collection>,
+    /// Titre et position où le reprendre quand il sera chargé (session
+    /// restaurée, pas encore relancée).
+    resume_at: Option<(String, Duration)>,
+    /// La session a changé depuis son dernier enregistrement.
+    session_dirty: bool,
+    session_saved: Instant,
 }
 
 const CACHE_SIZE: usize = 3;
+/// Intervalle d'enregistrement de la session.
+const SESSION_SAVE_EVERY: Duration = Duration::from_secs(15);
 const MAX_CONSECUTIVE_ERRORS: u32 = 3;
 
 impl Controller {
@@ -302,6 +319,10 @@ impl Controller {
             consecutive_errors: 0,
             error: None,
             queue_version: 0,
+            source: None,
+            resume_at: None,
+            session_dirty: false,
+            session_saved: Instant::now(),
         }
     }
 
@@ -310,10 +331,13 @@ impl Controller {
             match self.rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(Command::Quit) => {
                     self.config.save(&self.data_dir);
+                    self.save_session();
                     std::process::exit(0);
                 }
                 Ok(cmd) => {
+                    let internal = matches!(cmd, Command::Prefetched { .. });
                     self.handle(cmd);
+                    self.session_dirty |= !internal;
                     self.publish();
                 }
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => self.tick(),
@@ -329,7 +353,9 @@ impl Controller {
             | Command::PlayNext(_)
             | Command::Jump(_)
             | Command::Remove(_)
-            | Command::ClearQueue) => self.handle_queue(cmd),
+            | Command::ClearQueue
+            | Command::Restore(_)
+            | Command::SetSource(_)) => self.handle_queue(cmd),
             cmd @ (Command::Toggle
             | Command::Play
             | Command::Pause
@@ -404,7 +430,22 @@ impl Controller {
                     }
                 }
             }
+            Command::Restore(session) => {
+                if !self.queue.is_empty() || session.tracks.is_empty() {
+                    return;
+                }
+                let position = session.position();
+                self.queue.restore(session.tracks, session.index);
+                self.queue_changed();
+                self.source = session.source;
+                self.playback = Playback::Idle { paused: true };
+                let Some(track) = self.queue.current() else { return };
+                self.duration = track.duration.map(Duration::from_secs);
+                self.resume_at = Some((track.video_id.clone(), position));
+            }
+            Command::SetSource(source) => self.source = source,
             Command::ClearQueue => {
+                self.source = None;
                 self.queue.clear();
                 self.queue_changed();
                 self.stop();
@@ -438,7 +479,7 @@ impl Controller {
             }
             Command::Seek(pos) => self.seek(pos),
             Command::SeekBy(delta) => {
-                let pos = self.player.get_pos().as_secs_f64() + delta;
+                let pos = self.position().as_secs_f64() + delta;
                 self.seek(Duration::from_secs_f64(pos.max(0.0)));
             }
             Command::SetVolume(v) => {
@@ -507,11 +548,39 @@ impl Controller {
     }
 
     fn seek(&mut self, pos: Duration) {
-        if self.playback.has_source()
-            && let Err(e) = self.player.try_seek(pos)
+        if self.playback.has_source() {
+            if let Err(e) = self.player.try_seek(pos) {
+                log::warn!("Seek impossible : {e}");
+            }
+        } else if let Some((id, at)) = &mut self.resume_at
+            && self.queue.current().is_some_and(|t| t.video_id == *id)
         {
-            log::warn!("Seek impossible : {e}");
+            // Titre restauré pas encore chargé : on déplace le point de reprise.
+            *at = pos;
         }
+    }
+
+    /// Position dans le titre courant, y compris un point de reprise.
+    fn position(&self) -> Duration {
+        if self.playback.has_source() {
+            return self.player.get_pos();
+        }
+        match (&self.resume_at, self.queue.current()) {
+            (Some((id, at)), Some(t)) if t.video_id == *id => *at,
+            _ => Duration::ZERO,
+        }
+    }
+
+    fn save_session(&mut self) {
+        let session = Session {
+            tracks: self.queue.tracks().to_vec(),
+            index: self.queue.current_index().unwrap_or(0),
+            position: self.position().as_secs_f64(),
+            source: self.source.clone(),
+        };
+        session.save(&self.data_dir);
+        self.session_dirty = false;
+        self.session_saved = Instant::now();
     }
 
     fn tick(&mut self) {
@@ -527,6 +596,10 @@ impl Controller {
         {
             self.config.save(&self.data_dir);
             self.config_dirty = None;
+        }
+        let playing = self.playback == Playback::Playing;
+        if (self.session_dirty || playing) && self.session_saved.elapsed() > SESSION_SAVE_EVERY {
+            self.save_session();
         }
     }
 
@@ -656,6 +729,13 @@ impl Controller {
             self.duration = Some(d);
         }
         self.player.append(decoder);
+        // Reprise d'une session : on se replace là où elle s'était arrêtée.
+        if let Some((id, at)) = self.resume_at.take()
+            && id == track.video_id
+            && let Err(e) = self.player.try_seek(at)
+        {
+            log::warn!("Reprise impossible à {at:?} : {e}");
+        }
         let paused = self.playback.paused();
         if paused {
             self.player.pause();
@@ -723,7 +803,7 @@ impl Controller {
     /// Publie l'état pour l'interface et les contrôles média.
     fn publish(&mut self) {
         let playing = self.playback == Playback::Playing;
-        let position = if self.playback.has_source() { self.player.get_pos() } else { Duration::ZERO };
+        let position = self.position();
         {
             let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if s.queue_version != self.queue_version {
@@ -740,6 +820,7 @@ impl Controller {
             s.config.repeat = self.queue.repeat;
             s.radio_loading = self.radio_pending;
             s.error = self.error.clone();
+            s.source = self.source.clone();
         }
         (self.notify)();
 
@@ -1021,6 +1102,70 @@ mod tests {
         h.handle(Command::Enqueue(tracks(&["a", "b"])));
         assert_eq!(current_id(&h), Some("a"));
         assert!(h.playback.is_loading());
+    }
+
+    fn session(ids: &[&str], index: usize, position: f64) -> Session {
+        Session { tracks: tracks(ids), index, position, source: None }
+    }
+
+    #[test]
+    fn restore_waits_paused_at_the_saved_position() {
+        let mut h = harness();
+        h.handle(Command::SetShuffle(true));
+        h.handle(Command::Restore(session(&["a", "b", "c"], 1, 42.0)));
+        // Ordre gardé malgré l'aléatoire, rien n'est téléchargé.
+        let ids: Vec<&str> = h.queue.tracks().iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(current_id(&h), Some("b"));
+        assert_eq!(h.playback, Playback::Idle { paused: true });
+        assert_eq!(h.position(), Duration::from_secs(42));
+        h.publish();
+        let s = h.state.lock().unwrap().clone();
+        assert!(!s.playing && !s.loading);
+        assert_eq!(s.position, Duration::from_secs(42));
+
+        // Déplacer le curseur avant la lecture déplace le point de reprise.
+        h.handle(Command::Seek(Duration::from_secs(10)));
+        assert_eq!(h.position(), Duration::from_secs(10));
+        h.handle(Command::Toggle);
+        assert!(matches!(h.playback, Playback::Loading { paused: false, .. }));
+        assert_eq!(current_id(&h), Some("b"));
+    }
+
+    #[test]
+    fn resume_point_is_dropped_for_another_track() {
+        let mut h = harness();
+        h.handle(Command::Restore(session(&["a", "b"], 0, 30.0)));
+        h.handle(Command::Next);
+        assert_eq!(current_id(&h), Some("b"));
+        assert_eq!(h.position(), Duration::ZERO);
+    }
+
+    #[test]
+    fn restore_never_replaces_a_queue() {
+        let mut h = harness();
+        play_list(&mut h, &["x"]);
+        h.handle(Command::Restore(session(&["a", "b"], 0, 0.0)));
+        assert_eq!(current_id(&h), Some("x"));
+        assert_eq!(h.queue.tracks().len(), 1);
+    }
+
+    #[test]
+    fn source_is_kept_until_the_queue_is_cleared() {
+        let mut h = harness();
+        let source = Collection::Playlist(crate::api::PlaylistInfo {
+            id: "PL".into(),
+            title: "Playlist".into(),
+            subtitle: String::new(),
+            thumbnail: None,
+        });
+        h.handle(Command::SetSource(Some(source.clone())));
+        play_list(&mut h, &["a"]);
+        h.publish();
+        assert_eq!(h.state.lock().unwrap().source, Some(source));
+        h.handle(Command::ClearQueue);
+        h.publish();
+        assert_eq!(h.state.lock().unwrap().source, None);
     }
 
     #[test]

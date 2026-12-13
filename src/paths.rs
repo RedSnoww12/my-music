@@ -48,6 +48,25 @@ fn resolve(exe_dir: Option<&Path>, standard: Option<PathBuf>) -> PathBuf {
     standard.or_else(|| exe_dir.map(|d| d.join("data"))).unwrap_or_else(|| PathBuf::from("data"))
 }
 
+/// Lit un fichier JSON ; `None` s'il manque ou s'il est illisible.
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).map_err(|e| log::warn!("{} ignoré : {e}", path.display())).ok()
+}
+
+/// Écrit un fichier JSON en passant par un fichier temporaire, pour ne jamais
+/// laisser un fichier à moitié écrit si l'application est coupée.
+pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) {
+    let tmp = path.with_extension("json.tmp");
+    let result = serde_json::to_vec(value)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&tmp, bytes))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(e) = result {
+        log::warn!("Impossible d'écrire {} : {e}", path.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

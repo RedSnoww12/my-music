@@ -55,6 +55,13 @@ impl Queue {
         }
     }
 
+    /// Remplace la file en gardant son ordre (même en aléatoire) et se place
+    /// sur `index` : reprise d'une session enregistrée.
+    pub fn restore(&mut self, tracks: Vec<Track>, index: usize) {
+        self.current = (!tracks.is_empty()).then(|| index.min(tracks.len() - 1));
+        self.tracks = tracks;
+    }
+
     /// Remplace la file et se place sur `start`.
     pub fn set(&mut self, tracks: Vec<Track>, start: usize) {
         self.tracks = tracks;

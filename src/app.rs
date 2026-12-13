@@ -5,6 +5,7 @@
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::config::Config;
 use crate::error::Error;
+use crate::history::History;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::{auth, ui};
@@ -16,21 +17,43 @@ use std::time::{Duration, Instant};
 /// Messages envoyés à l'interface par les tâches asynchrones et le système.
 pub enum UiMsg {
     ShowWindow,
-    Connected { result: Result<Api, Error>, cookie: String, save: bool },
+    Connected {
+        result: Result<Api, Error>,
+        cookie: String,
+        save: bool,
+    },
     Library(Result<Vec<PlaylistInfo>, Error>),
     Liked(Result<Vec<Track>, Error>),
     LibraryArtists(Result<Vec<ArtistInfo>, Error>),
-    Artist { id: String, result: Result<(ArtistInfo, ArtistPage), Error> },
-    List { view: View, result: Result<TrackList, Error> },
-    Search { query: String, result: Result<SearchResults, Error> },
-    Toast(String),
-    LikeChanged { video_id: String, liked: bool },
+    Artist {
+        id: String,
+        result: Result<(ArtistInfo, ArtistPage), Error>,
+    },
+    List {
+        view: View,
+        result: Result<TrackList, Error>,
+    },
+    Search {
+        query: String,
+        result: Result<SearchResults, Error>,
+    },
+    Toast(ToastKind, String),
+    LikeChanged {
+        video_id: String,
+        liked: bool,
+    },
+    /// Titres d'une collection lancée depuis sa carte (bouton ▶).
+    PlayTracks {
+        collection: Collection,
+        result: Result<Vec<Track>, Error>,
+    },
     UpdateAvailable(crate::update::Update),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum View {
     Login,
+    Home,
     Search,
     Library,
     Liked,
@@ -39,6 +62,8 @@ pub enum View {
     Artist(String),
     Queue,
     Settings,
+    /// « En lecture » : plein écran, sans barre latérale ni lecteur flottant.
+    NowPlaying,
 }
 
 /// Une liste de titres affichée (playlist, album).
@@ -50,6 +75,8 @@ pub struct TrackList {
     pub tracks: Vec<Track>,
 }
 
+pub use crate::api::Collection;
+
 /// Actions demandées par les vues ; appliquées après le dessin pour éviter
 /// les conflits d'emprunt.
 pub enum Action {
@@ -59,6 +86,7 @@ pub enum Action {
     OpenAlbum(AlbumInfo),
     OpenArtist(ArtistInfo),
     PlayList(Vec<Track>, usize),
+    PlayCollection(Collection),
     PlayShuffled(Vec<Track>),
     PlayNext(Track),
     Enqueue(Vec<Track>),
@@ -71,6 +99,7 @@ pub enum Action {
     Logout,
     SaveConfig(Config),
     DismissUpdate,
+    ReloadLibrary,
     Hide,
 }
 
@@ -87,6 +116,41 @@ pub struct SearchState {
     pub results: Option<SearchResults>,
     pub error: Option<String>,
     pub focus_search: bool,
+    /// Type de résultat affiché (puces sous le champ).
+    pub filter: SearchFilter,
+}
+
+/// Type de résultat affiché dans la recherche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchFilter {
+    All,
+    Songs,
+    Artists,
+    Albums,
+    Playlists,
+    Videos,
+}
+
+/// Onglet de la bibliothèque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryTab {
+    Playlists,
+    Artists,
+}
+
+/// Genre d'une notification : donne son icône et sa couleur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Success,
+    Info,
+    Error,
+}
+
+/// Notification affichée quelques secondes au-dessus du lecteur.
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub at: Instant,
 }
 
 pub struct ListState {
@@ -126,10 +190,24 @@ pub struct App {
     pub search: SearchState,
     pub list: ListState,
     pub settings_draft: Option<Config>,
-    pub toasts: Vec<(String, Instant)>,
+    pub toasts: Vec<Toast>,
+    /// Onglet de la bibliothèque.
+    pub library_tab: LibraryTab,
+    /// Section « Avancé » des réglages ouverte (`None` : ouverte seulement si yt-dlp manque).
+    pub settings_advanced: Option<bool>,
+    /// PO token affiché en clair.
+    pub show_po_token: bool,
     pub queue_cache: (u64, Vec<Track>),
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub update: Option<crate::update::Update>,
+    /// Playlists, albums et artistes ouverts récemment (accueil).
+    pub history: History,
+    /// Couleur dominante des pochettes (haut des pages teinté).
+    pub cover_colors: ui::cover_color::CoverColors,
+    /// Texte du champ « Filtrer » de la liste ouverte.
+    pub list_filter: String,
+    /// Vue à retrouver en quittant « En lecture ».
+    pub previous_view: View,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -160,6 +238,12 @@ impl App {
         let media =
             platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || show());
 
+        let history = History::load(&data_dir);
+        // Reprise de la dernière session, en pause.
+        if let Some(session) = crate::session::Session::load(&data_dir) {
+            player.send(Command::Restore(session));
+        }
+
         let mut app = Self {
             rt,
             data_dir,
@@ -184,12 +268,20 @@ impl App {
                 results: None,
                 error: None,
                 focus_search: false,
+                filter: SearchFilter::All,
             },
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
             toasts: Vec::new(),
+            library_tab: LibraryTab::Playlists,
+            settings_advanced: None,
+            show_po_token: false,
             queue_cache: (u64::MAX, Vec::new()),
             update: None,
+            history,
+            cover_colors: Default::default(),
+            list_filter: String::new(),
+            previous_view: View::Home,
             media,
             _tray: tray,
             hidden: false,
@@ -302,12 +394,76 @@ impl App {
         });
     }
 
-    pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toasts.push((msg.into(), Instant::now()));
+    /// Charge les titres d'une collection puis les lit, sans changer de vue.
+    fn play_collection(&mut self, c: Collection) {
+        if let Collection::Playlist(p) = &c
+            && p.id == api::LIKED_PLAYLIST_ID
+            && !self.liked.is_empty()
+        {
+            self.play(Some(c), self.liked.clone(), 0);
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.spawn(async move {
+            let result = match &c {
+                Collection::Playlist(p) => api.playlist_tracks(&p.id).await,
+                Collection::Album(a) => api.album_tracks(&a.id).await.map(|(_, t)| t),
+                Collection::Artist(a) => api.artist(&a.id).await.map(|(_, page)| page.tracks),
+            };
+            UiMsg::PlayTracks { collection: c, result }
+        });
+    }
+
+    /// Lance `tracks` à partir de `start`, en retenant d'où ils viennent.
+    fn play(&mut self, source: Option<Collection>, tracks: Vec<Track>, start: usize) {
+        if let Some(c) = &source {
+            self.remember(c.clone());
+        }
+        self.player.send(Command::SetSource(source));
+        self.player.send(Command::PlayList { tracks, start });
+    }
+
+    /// Ajoute `c` aux écoutes récentes (sauf les titres aimés, toujours en raccourci).
+    fn remember(&mut self, c: Collection) {
+        if !matches!(&c, Collection::Playlist(p) if p.id == api::LIKED_PLAYLIST_ID) {
+            self.history.push(c);
+        }
+    }
+
+    /// Collection affichée par la vue courante, d'où sont lancés les titres.
+    fn current_source(&self) -> Option<Collection> {
+        match &self.view {
+            View::Liked => Some(Collection::Playlist(liked_playlist())),
+            View::Playlist(id) => Some(Collection::Playlist(PlaylistInfo {
+                id: id.clone(),
+                title: self.list.list.title.clone(),
+                subtitle: self.list.list.subtitle.clone(),
+                thumbnail: self.list.list.thumbnail.clone(),
+            })),
+            View::Album(id) => Some(Collection::Album(AlbumInfo {
+                id: id.clone(),
+                title: self.list.list.title.clone(),
+                subtitle: self.list.list.subtitle.clone(),
+                thumbnail: self.list.list.thumbnail.clone(),
+            })),
+            View::Artist(_) => self.artist.as_ref().map(|a| Collection::Artist(a.info.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn toast(&mut self, kind: ToastKind, msg: impl Into<String>) {
+        self.toasts.push(Toast { kind, text: msg.into(), at: Instant::now() });
     }
 
     fn navigate(&mut self, view: View) {
-        if view != self.view {
+        // « En lecture » se pose par-dessus la vue ouverte : on garde celle-ci
+        // (filtre, pochettes) pour la retrouver telle quelle en revenant.
+        let overlay = view == View::NowPlaying || self.view == View::NowPlaying;
+        if view == View::NowPlaying && self.view != View::NowPlaying {
+            self.previous_view = self.view.clone();
+        }
+        if view != self.view && !overlay {
+            self.list_filter.clear();
             // Libère les pochettes de la vue précédente pour garder peu de RAM.
             self.ctx.forget_all_images();
         }
@@ -333,7 +489,7 @@ impl App {
                 match result {
                     Ok(api) => {
                         if save && let Err(e) = auth::save_cookie(&self.data_dir, &cookie) {
-                            self.toast(format!("Cookies non enregistrés : {e:#}"));
+                            self.toast(ToastKind::Error, format!("Cookies non enregistrés : {e:#}"));
                         }
                         self.login.input.clear();
                         self.api = Some(api.clone());
@@ -341,7 +497,7 @@ impl App {
                         self.reload_library();
                         self.reload_liked();
                         if self.view == View::Login {
-                            self.navigate(View::Search);
+                            self.navigate(View::Home);
                         }
                     }
                     Err(e) => {
@@ -381,6 +537,8 @@ impl App {
                         let thumbnail = info.thumbnail.or(state.info.thumbnail.take());
                         state.info = ArtistInfo { thumbnail, ..info };
                         state.page = page;
+                        let c = Collection::Artist(state.info.clone());
+                        self.remember(c);
                     }
                     Err(e) => state.error = Some(e.to_string()),
                 }
@@ -391,7 +549,12 @@ impl App {
                 }
                 self.list.loading = false;
                 match result {
-                    Ok(list) => self.list.list = list,
+                    Ok(list) => {
+                        self.list.list = list;
+                        if let Some(c) = self.current_source() {
+                            self.remember(c);
+                        }
+                    }
                     Err(e) => self.list.error = Some(e.to_string()),
                 }
             }
@@ -403,16 +566,24 @@ impl App {
                 match result {
                     Ok(r) => {
                         self.search.results = Some(r);
+                        self.search.filter = SearchFilter::All;
                         self.search.error = None;
                     }
                     Err(e) => self.search.error = Some(e.to_string()),
                 }
             }
-            UiMsg::Toast(msg) => self.toast(msg),
+            UiMsg::Toast(kind, msg) => self.toast(kind, msg),
             UiMsg::UpdateAvailable(update) => {
                 log::info!("Nouvelle version disponible : {}", update.version);
                 self.update = Some(update);
             }
+            UiMsg::PlayTracks { collection, result } => match result {
+                Ok(tracks) if !tracks.is_empty() => self.play(Some(collection), tracks, 0),
+                Ok(_) => {
+                    self.toast(ToastKind::Info, format!("« {} » ne contient aucun titre", collection.title()))
+                }
+                Err(e) => self.report_error(collection.title(), e),
+            },
             UiMsg::LikeChanged { video_id, liked } => {
                 if liked {
                     self.liked_ids.insert(video_id);
@@ -427,10 +598,10 @@ impl App {
     fn report_error(&mut self, what: &str, e: Error) {
         match e {
             Error::SessionExpired(_) => {
-                self.toast("Session expirée : reconnecte-toi.");
+                self.toast(ToastKind::Error, "Session expirée : reconnecte-toi.");
                 self.view = View::Login;
             }
-            Error::Other(e) => self.toast(format!("{what} : {e}")),
+            Error::Other(e) => self.toast(ToastKind::Error, format!("{what} : {e}")),
         }
     }
 
@@ -460,21 +631,25 @@ impl App {
                 self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail)
             }
             Action::OpenArtist(a) => self.open_artist(a),
-            Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
+            Action::PlayList(tracks, start) => self.play(self.current_source(), tracks, start),
+            Action::PlayCollection(c) => self.play_collection(c),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));
                 let start = rand::random_range(0..tracks.len().max(1));
-                self.player.send(Command::PlayList { tracks, start });
+                self.play(self.current_source(), tracks, start);
             }
             Action::PlayNext(t) => {
-                self.toast(format!("« {} » sera lu ensuite", t.title));
+                self.toast(ToastKind::Success, format!("« {} » sera lu ensuite", t.title));
                 self.player.send(Command::PlayNext(t));
             }
             Action::Enqueue(tracks) => {
-                self.toast(match tracks.len() {
-                    1 => format!("« {} » ajouté à la file", tracks[0].title),
-                    n => format!("{n} titres ajoutés à la file"),
-                });
+                self.toast(
+                    ToastKind::Success,
+                    match tracks.len() {
+                        1 => format!("« {} » ajouté à la file", tracks[0].title),
+                        n => format!("{n} titres ajoutés à la file"),
+                    },
+                );
                 self.player.send(Command::Enqueue(tracks));
             }
             Action::SetLiked(track, liked) => {
@@ -482,7 +657,7 @@ impl App {
                 self.spawn(async move {
                     match api.set_liked(&track.video_id, liked).await {
                         Ok(()) => UiMsg::LikeChanged { video_id: track.video_id, liked },
-                        Err(e) => UiMsg::Toast(format!("J'aime impossible : {e:#}")),
+                        Err(e) => UiMsg::Toast(ToastKind::Error, format!("J'aime impossible : {e:#}")),
                     }
                 });
             }
@@ -490,8 +665,10 @@ impl App {
                 let Some(api) = self.api.clone() else { return };
                 self.spawn(async move {
                     match api.add_to_playlist(&playlist.id, &track.video_id).await {
-                        Ok(()) => UiMsg::Toast(format!("Ajouté à « {} »", playlist.title)),
-                        Err(e) => UiMsg::Toast(format!("Ajout impossible : {e:#}")),
+                        Ok(()) => {
+                            UiMsg::Toast(ToastKind::Success, format!("Ajouté à « {} »", playlist.title))
+                        }
+                        Err(e) => UiMsg::Toast(ToastKind::Error, format!("Ajout impossible : {e:#}")),
                     }
                 });
             }
@@ -533,15 +710,19 @@ impl App {
                 self.artist = None;
                 self.liked.clear();
                 self.liked_ids.clear();
+                self.history.clear();
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
             }
             Action::DismissUpdate => self.update = None,
+            Action::ReloadLibrary => self.reload_library(),
             Action::SaveConfig(cfg) => {
+                // Le brouillon garde les nouvelles valeurs le temps que le lecteur
+                // les applique : sinon la page réafficherait un instant les anciennes.
+                self.settings_draft = Some(cfg.clone());
                 self.player.send(Command::SetConfig(cfg));
-                self.settings_draft = None;
-                self.toast("Réglages enregistrés");
+                self.toast(ToastKind::Success, "Réglages enregistrés");
             }
             Action::Hide => {
                 self.hidden = true;
@@ -552,6 +733,16 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// La playlist « J'aime » (titres aimés).
+pub fn liked_playlist() -> PlaylistInfo {
+    PlaylistInfo {
+        id: api::LIKED_PLAYLIST_ID.into(),
+        title: "Titres aimés".into(),
+        subtitle: "Ta playlist « J'aime »".into(),
+        thumbnail: None,
     }
 }
 
@@ -596,7 +787,7 @@ impl eframe::App for App {
                 self.player.send(Command::Quit);
             }
         }
-        self.toasts.retain(|(_, t)| t.elapsed() < Duration::from_secs(4));
+        self.toasts.retain(|t| t.at.elapsed() < Duration::from_secs(4));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
