@@ -1,4 +1,6 @@
 # Vérifications à chaque push sur main et sur chaque pull request.
+# Étapes partagées dans .github/actions/ ; vérification des dépendances dans
+# deps.yml (aussi lancée chaque semaine, à part).
 #
 # Vérifications obligatoires à déclarer dans la protection de main : « CI OK »,
 # qui résume tous les jobs ci-dessous, et « Titre de la PR » (pr-title.yml).
@@ -78,7 +80,8 @@ jobs:
           bad=$(git ls-files | grep -E '(^|/)(cookie\.txt|cookies\.txt|cookie\.enc|key\.bin|\.env)$|^data/' || true)
           if [ -n "$bad" ]; then echo "::error::Fichiers interdits : $bad"; exit 1; fi
 
-      # Le code compte : sources, dépendances, config Rust et ce workflow lui-même.
+      # Le code compte : sources, dépendances, config Rust, et la CI elle-même
+      # (ci.yml, deps.yml qu'il appelle, actions de .github/actions/).
       - name: Du code a-t-il changé ?
         id: changes
         env:
@@ -91,7 +94,7 @@ jobs:
           fi
           files=$(git diff --name-only "$DIFF")
           printf 'Fichiers modifiés :\n%s\n' "$files"
-          if printf '%s\n' "$files" | grep -qE '^(src/|vendor/|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(src/|vendor/|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|deny\.toml$|\.github/workflows/(ci|deps)\.yml$|\.github/actions/)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Aucun fichier de code modifié : lint et tests sautés."
@@ -106,14 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Dépendances système
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
-
-      # Installe Rust, met en cache et transforme les erreurs du compilateur et de
-      # clippy en annotations GitHub (visibles sans ouvrir les logs).
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: ./.github/actions/preparer-rust
         with:
           components: rustfmt, clippy
 
@@ -134,13 +130,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Dépendances système (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
-
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: ./.github/actions/preparer-rust
         with:
           components: clippy
 
@@ -153,10 +143,44 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+  # Compile avec la version minimale de Rust déclarée (rust-version dans Cargo.toml),
+  # pour que cette promesse reste vraie quand le code ou les dépendances changent.
+  msrv:
+    name: MSRV
+    needs: checks
+    if: needs.checks.outputs.code == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lecture de la MSRV
+        id: msrv
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ -z "$version" ]; then echo "::error::rust-version absent de Cargo.toml"; exit 1; fi
+          echo "MSRV : $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/preparer-rust
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Compilation avec la MSRV
+        run: cargo check --all-targets --locked
+
+  # Failles connues, licences, doublons et sources des dépendances : défini dans
+  # deps.yml, qui le lance aussi chaque semaine.
+  deny:
+    name: Dépendances
+    needs: checks
+    if: needs.checks.outputs.code == 'true'
+    uses: ./.github/workflows/deps.yml
+
   # Résumé : la seule vérification à rendre obligatoire dans la protection de main.
+  # Tout nouveau job doit être ajouté à ses needs.
   ci-ok:
     name: CI OK
-    needs: [checks, lint, test]
+    needs: [checks, lint, test, msrv, deny]
     if: always()
     runs-on: ubuntu-latest
     steps:

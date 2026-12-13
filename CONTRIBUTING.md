@@ -191,9 +191,9 @@ Exemples : `feat(player): ajouter le fondu enchaîné`, `fix(api): corriger la p
 | `src/stream.rs` | `domaine: audio` |
 | `src/api/`, `src/auth.rs`, `vendor/ytmapi-rs/` | `domaine: api` |
 | `src/platform/` | `domaine: système` |
-| `.github/workflows/`, `.githooks/` | `domaine: ci` |
+| `.github/workflows/`, `.github/actions/`, `.githooks/` | `domaine: ci` |
 | `assets/`, config de release | `domaine: packaging` |
-| `Cargo.toml`, `Cargo.lock` | `domaine: dépendances` |
+| `Cargo.toml`, `Cargo.lock`, `deny.toml` | `domaine: dépendances` |
 | uniquement des `.md` | `type: documentation` |
 
 > Les PR venant d'un **fork** ne peuvent pas être étiquetées automatiquement (GitHub ne donne
@@ -215,9 +215,17 @@ Jobs de la CI :
 1. **Vérifications** : fichiers interdits, détection des fichiers modifiés.
 2. **Format et lint** : `cargo fmt --check`, `cargo clippy -D warnings` (Linux).
 3. **Tests** : clippy et `cargo test` sur **Windows, Ubuntu et macOS**.
+4. **MSRV** : `cargo check` avec la version minimale de Rust (`rust-version` de `Cargo.toml`).
+5. **Dépendances** : `cargo deny check` (failles RustSec, licences, sources) selon
+   [`deny.toml`](deny.toml). En local : `cargo deny check` (après `cargo install cargo-deny`).
 
-Si ta PR ne touche **aucun fichier de code** (doc, modèles, labels…), les étapes 2 et 3 sont
+Si ta PR ne touche **aucun fichier de code** (doc, modèles, labels…), les étapes 2 à 5 sont
 sautées : la CI passe en une trentaine de secondes.
+
+La vérification des dépendances tourne aussi **chaque lundi** (workflow « Dépendances »,
+`.github/workflows/deps.yml`) pour repérer les failles publiées entre deux pushs ; on peut la
+lancer à la main depuis Actions → Dépendances → Run workflow. Son échec ne bloque pas la CI
+de `main` : il signale qu'une dépendance est à mettre à jour.
 
 Les erreurs de compilation et de clippy s'affichent en **annotations** directement dans l'onglet
 « Files changed » de la PR.

@@ -2,8 +2,9 @@
 //! résultats des tâches réseau. L'interface ne fait que lire l'état du
 //! lecteur et lui envoyer des commandes.
 
-use crate::api::{self, AlbumInfo, Api, PlaylistInfo, SearchResults, Track};
+use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::config::Config;
+use crate::error::Error;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::{auth, ui};
@@ -15,13 +16,16 @@ use std::time::{Duration, Instant};
 /// Messages envoyés à l'interface par les tâches asynchrones et le système.
 pub enum UiMsg {
     ShowWindow,
-    Connected { result: Result<Api, String>, cookie: String, save: bool },
-    Library(Result<Vec<PlaylistInfo>, String>),
-    Liked(Result<Vec<Track>, String>),
-    List { view: View, result: Result<TrackList, String> },
-    Search { query: String, result: Result<SearchResults, String> },
+    Connected { result: Result<Api, Error>, cookie: String, save: bool },
+    Library(Result<Vec<PlaylistInfo>, Error>),
+    Liked(Result<Vec<Track>, Error>),
+    LibraryArtists(Result<Vec<ArtistInfo>, Error>),
+    Artist { id: String, result: Result<(ArtistInfo, ArtistPage), Error> },
+    List { view: View, result: Result<TrackList, Error> },
+    Search { query: String, result: Result<SearchResults, Error> },
     Toast(String),
     LikeChanged { video_id: String, liked: bool },
+    UpdateAvailable(crate::update::Update),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +36,7 @@ pub enum View {
     Liked,
     Playlist(String),
     Album(String),
+    Artist(String),
     Queue,
     Settings,
 }
@@ -51,6 +56,7 @@ pub enum Action {
     Navigate(View),
     OpenPlaylist(PlaylistInfo),
     OpenAlbum(AlbumInfo),
+    OpenArtist(ArtistInfo),
     PlayList(Vec<Track>, usize),
     PlayShuffled(Vec<Track>),
     PlayNext(Track),
@@ -63,6 +69,7 @@ pub enum Action {
     ImportCookieFile,
     Logout,
     SaveConfig(Config),
+    DismissUpdate,
     Hide,
 }
 
@@ -87,6 +94,16 @@ pub struct ListState {
     pub list: TrackList,
 }
 
+/// Page d'artiste affichée.
+pub struct ArtistState {
+    pub info: ArtistInfo,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub page: ArtistPage,
+    /// Afficher tous les titres plutôt que les plus populaires.
+    pub show_all: bool,
+}
+
 pub struct App {
     pub rt: tokio::runtime::Handle,
     pub data_dir: PathBuf,
@@ -99,6 +116,8 @@ pub struct App {
     pub login: LoginState,
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
+    pub library_artists: Vec<ArtistInfo>,
+    pub artist: Option<ArtistState>,
     pub liked: Vec<Track>,
     pub liked_loading: bool,
     pub liked_ids: HashSet<String>,
@@ -107,6 +126,8 @@ pub struct App {
     pub settings_draft: Option<Config>,
     pub toasts: Vec<(String, Instant)>,
     pub queue_cache: (u64, Vec<Track>),
+    /// Nouvelle version disponible (bandeau dans le menu de gauche).
+    pub update: Option<crate::update::Update>,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -149,6 +170,8 @@ impl App {
             login: LoginState { input: String::new(), busy: false, error: None },
             library: Vec::new(),
             library_loading: false,
+            library_artists: Vec::new(),
+            artist: None,
             liked: Vec::new(),
             liked_loading: false,
             liked_ids: HashSet::new(),
@@ -163,12 +186,17 @@ impl App {
             settings_draft: None,
             toasts: Vec::new(),
             queue_cache: (u64::MAX, Vec::new()),
+            update: None,
             media,
             _tray: tray,
             hidden: false,
         };
         if let Some(cookie) = auth::load_cookie(&app.data_dir) {
             app.connect(cookie, false);
+        }
+        let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
+        if check_updates {
+            app.check_update();
         }
         app
     }
@@ -192,23 +220,56 @@ impl App {
         self.login.busy = true;
         self.login.error = None;
         self.spawn(async move {
-            let result = Api::connect(&cookie).await.map_err(|e| format!("{e:#}"));
+            let result = Api::connect(&cookie).await;
             UiMsg::Connected { result, cookie, save }
+        });
+    }
+
+    /// Demande à GitHub la dernière version publiée. Silencieux en cas d'erreur
+    /// (hors ligne, limite de l'API) : ce n'est qu'une information.
+    fn check_update(&self) {
+        let (tx, ctx) = (self.ui_tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            match crate::update::check().await {
+                Ok(Some(update)) => {
+                    let _ = tx.send(UiMsg::UpdateAvailable(update));
+                    ctx.request_repaint();
+                }
+                Ok(None) => log::debug!("My Music est à jour"),
+                Err(e) => log::debug!("Vérification des mises à jour impossible : {e:#}"),
+            }
         });
     }
 
     pub fn reload_library(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.library_loading = true;
-        self.spawn(
-            async move { UiMsg::Library(api.library_playlists().await.map_err(|e| format!("{e:#}"))) },
-        );
+        self.spawn(async move { UiMsg::Library(api.library_playlists().await) });
+        let Some(api) = self.api.clone() else { return };
+        self.spawn(async move { UiMsg::LibraryArtists(api.library_artists().await) });
+    }
+
+    fn open_artist(&mut self, info: ArtistInfo) {
+        let Some(api) = self.api.clone() else { return };
+        let id = info.id.clone();
+        self.artist = Some(ArtistState {
+            info,
+            loading: true,
+            error: None,
+            page: ArtistPage::default(),
+            show_all: false,
+        });
+        self.navigate(View::Artist(id.clone()));
+        self.spawn(async move {
+            let result = api.artist(&id).await;
+            UiMsg::Artist { id, result }
+        });
     }
 
     pub fn reload_liked(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.liked_loading = true;
-        self.spawn(async move { UiMsg::Liked(api.liked_tracks().await.map_err(|e| format!("{e:#}"))) });
+        self.spawn(async move { UiMsg::Liked(api.liked_tracks().await) });
     }
 
     fn open_list(&mut self, view: View, title: String, subtitle: String, thumbnail: Option<String>) {
@@ -234,7 +295,7 @@ impl App {
                 }),
                 _ => Ok(header),
             };
-            UiMsg::List { view, result: result.map_err(|e| format!("{e:#}")) }
+            UiMsg::List { view, result }
         });
     }
 
@@ -303,6 +364,24 @@ impl App {
                     Err(e) => self.report_error("Titres aimés", e),
                 }
             }
+            UiMsg::LibraryArtists(result) => match result {
+                Ok(list) => self.library_artists = list,
+                // Les playlists signalent déjà les erreurs de bibliothèque : pas de second toast.
+                Err(e) => log::warn!("Artistes suivis : {e}"),
+            },
+            UiMsg::Artist { id, result } => {
+                let Some(state) = self.artist.as_mut().filter(|s| s.info.id == id) else { return };
+                state.loading = false;
+                match result {
+                    Ok((info, page)) => {
+                        // Garde la miniature déjà affichée si la page n'en fournit pas.
+                        let thumbnail = info.thumbnail.or(state.info.thumbnail.take());
+                        state.info = ArtistInfo { thumbnail, ..info };
+                        state.page = page;
+                    }
+                    Err(e) => state.error = Some(e.to_string()),
+                }
+            }
             UiMsg::List { view, result } => {
                 if self.list.view != view {
                     return;
@@ -310,7 +389,7 @@ impl App {
                 self.list.loading = false;
                 match result {
                     Ok(list) => self.list.list = list,
-                    Err(e) => self.list.error = Some(e),
+                    Err(e) => self.list.error = Some(e.to_string()),
                 }
             }
             UiMsg::Search { query, result } => {
@@ -323,10 +402,14 @@ impl App {
                         self.search.results = Some(r);
                         self.search.error = None;
                     }
-                    Err(e) => self.search.error = Some(e),
+                    Err(e) => self.search.error = Some(e.to_string()),
                 }
             }
             UiMsg::Toast(msg) => self.toast(msg),
+            UiMsg::UpdateAvailable(update) => {
+                log::info!("Nouvelle version disponible : {}", update.version);
+                self.update = Some(update);
+            }
             UiMsg::LikeChanged { video_id, liked } => {
                 if liked {
                     self.liked_ids.insert(video_id);
@@ -338,12 +421,13 @@ impl App {
         }
     }
 
-    fn report_error(&mut self, what: &str, e: String) {
-        if api::is_auth_error(&anyhow::anyhow!(e.clone())) {
-            self.toast("Session expirée : reconnecte-toi.");
-            self.view = View::Login;
-        } else {
-            self.toast(format!("{what} : {e}"));
+    fn report_error(&mut self, what: &str, e: Error) {
+        match e {
+            Error::SessionExpired(_) => {
+                self.toast("Session expirée : reconnecte-toi.");
+                self.view = View::Login;
+            }
+            Error::Other(e) => self.toast(format!("{what} : {e}")),
         }
     }
 
@@ -365,6 +449,7 @@ impl App {
             Action::OpenAlbum(a) => {
                 self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail)
             }
+            Action::OpenArtist(a) => self.open_artist(a),
             Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));
@@ -410,7 +495,7 @@ impl App {
                 self.search.last_query = query.clone();
                 self.search.loading = true;
                 self.spawn(async move {
-                    let result = api.search(&query).await.map_err(|e| format!("{e:#}"));
+                    let result = api.search(&query).await;
                     UiMsg::Search { query, result }
                 });
             }
@@ -434,12 +519,15 @@ impl App {
                 auth::delete_cookie(&self.data_dir);
                 self.api = None;
                 self.library.clear();
+                self.library_artists.clear();
+                self.artist = None;
                 self.liked.clear();
                 self.liked_ids.clear();
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
             }
+            Action::DismissUpdate => self.update = None,
             Action::SaveConfig(cfg) => {
                 self.player.send(Command::SetConfig(cfg));
                 self.settings_draft = None;
@@ -457,11 +545,13 @@ impl App {
     }
 }
 
-fn friendly_login_error(e: &str) -> String {
-    if api::is_auth_error(&anyhow::anyhow!(e.to_string())) {
-        "Cookies refusés ou expirés. Reconnecte-toi à music.youtube.com puis exporte-les à nouveau.".into()
-    } else {
-        format!("Connexion impossible : {e}")
+fn friendly_login_error(e: &Error) -> String {
+    match e {
+        Error::SessionExpired(_) => "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à \
+                                     nouveau depuis une fenêtre de navigation privée, puis ferme-la tout de \
+                                     suite (étapes ci-dessus)."
+            .into(),
+        Error::Other(e) => format!("Connexion impossible : {e}"),
     }
 }
 

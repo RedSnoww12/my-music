@@ -10,6 +10,7 @@ pub mod queue;
 
 use crate::api::{Api, Track};
 use crate::config::Config;
+use crate::error::Error;
 use crate::stream::AudioFetcher;
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
@@ -59,13 +60,13 @@ pub enum Command {
     Loaded {
         generation: u64,
         video_id: String,
-        result: Result<Arc<Vec<u8>>, String>,
+        result: Result<Arc<Vec<u8>>, Error>,
     },
     Prefetched {
         video_id: String,
         data: Option<Arc<Vec<u8>>>,
     },
-    RadioLoaded(Result<Vec<Track>, String>),
+    RadioLoaded(Result<Vec<Track>, Error>),
 }
 
 /// État lu par l'interface.
@@ -141,6 +142,72 @@ pub fn spawn(args: SpawnArgs, media_subscribers: Vec<Sender<MediaUpdate>>) -> Pl
     handle
 }
 
+/// État de lecture du titre courant.
+///
+/// `paused` est l'intention de l'utilisateur : un titre chargé pendant une
+/// pause démarre en pause. Elle survit aux chargements et aux changements de
+/// titre ; les variantes sans source audio la portent dans leurs données.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Playback {
+    /// Aucune source audio : file vide, lecture arrêtée ou abandonnée.
+    Idle { paused: bool },
+    /// Téléchargement du titre courant : seule la réponse portant
+    /// `generation` sera prise en compte.
+    Loading { generation: u64, paused: bool },
+    /// Titre chargé dans la sortie audio, en cours de lecture.
+    Playing,
+    /// Titre chargé dans la sortie audio, en pause.
+    Paused,
+    /// La file est arrivée au bout et rien n'y a été ajouté depuis.
+    Ended { paused: bool },
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self::Idle { paused: false }
+    }
+}
+
+impl Playback {
+    /// État d'un titre qui vient d'être chargé dans la sortie audio.
+    fn loaded(paused: bool) -> Self {
+        if paused { Self::Paused } else { Self::Playing }
+    }
+
+    /// Intention de pause de l'utilisateur.
+    fn paused(self) -> bool {
+        match self {
+            Self::Idle { paused } | Self::Loading { paused, .. } | Self::Ended { paused } => paused,
+            Self::Playing => false,
+            Self::Paused => true,
+        }
+    }
+
+    /// Un titre est chargé dans la sortie audio.
+    fn has_source(self) -> bool {
+        matches!(self, Self::Playing | Self::Paused)
+    }
+
+    fn is_loading(self) -> bool {
+        matches!(self, Self::Loading { .. })
+    }
+
+    /// La réponse de chargement numéro `generation` est-elle attendue ?
+    fn awaits(self, generation: u64) -> bool {
+        matches!(self, Self::Loading { generation: g, .. } if g == generation)
+    }
+
+    /// Le même état, avec l'intention de pause `paused`.
+    fn with_paused(self, paused: bool) -> Self {
+        match self {
+            Self::Idle { .. } => Self::Idle { paused },
+            Self::Loading { generation, .. } => Self::Loading { generation, paused },
+            Self::Ended { .. } => Self::Ended { paused },
+            Self::Playing | Self::Paused => Self::loaded(paused),
+        }
+    }
+}
+
 struct Controller {
     rx: Receiver<Command>,
     tx: Sender<Command>,
@@ -159,13 +226,13 @@ struct Controller {
     fetcher: AudioFetcher,
     cache: Vec<(String, Arc<Vec<u8>>)>,
     prefetching: Option<String>,
+    /// Dernier numéro attribué à un chargement : invalide les réponses des
+    /// titres abandonnés.
     generation: u64,
-    loading: bool,
-    has_source: bool,
-    paused: bool,
+    playback: Playback,
     duration: Option<Duration>,
+    /// Une demande de radio est en cours (indépendant de l'état de lecture).
     radio_pending: bool,
-    queue_ended: bool,
     consecutive_errors: u32,
     error: Option<String>,
     queue_version: u64,
@@ -194,6 +261,18 @@ impl Controller {
                 (None, player, Some(format!("Aucune sortie audio disponible : {e}")))
             }
         };
+        Self { _device: device, error, ..Self::with_player(args, tx, rx, state, media, player) }
+    }
+
+    /// Contrôleur sans périphérique audio, sur la sortie `player`.
+    fn with_player(
+        args: SpawnArgs,
+        tx: Sender<Command>,
+        rx: Receiver<Command>,
+        state: SharedState,
+        media: Vec<Sender<MediaUpdate>>,
+        player: rodio::Player,
+    ) -> Self {
         player.set_volume(args.config.volume as _);
         let mut queue = Queue::default();
         queue.repeat = args.config.repeat;
@@ -202,7 +281,7 @@ impl Controller {
             rx,
             tx,
             rt: args.rt,
-            _device: device,
+            _device: None,
             player,
             queue,
             state,
@@ -217,14 +296,11 @@ impl Controller {
             cache: Vec::new(),
             prefetching: None,
             generation: 0,
-            loading: false,
-            has_source: false,
-            paused: false,
+            playback: Playback::default(),
             duration: None,
             radio_pending: false,
-            queue_ended: false,
             consecutive_errors: 0,
-            error,
+            error: None,
             queue_version: 0,
         }
     }
@@ -248,12 +324,50 @@ impl Controller {
 
     fn handle(&mut self, cmd: Command) {
         match cmd {
+            cmd @ (Command::PlayList { .. }
+            | Command::Enqueue(_)
+            | Command::PlayNext(_)
+            | Command::Jump(_)
+            | Command::Remove(_)
+            | Command::ClearQueue) => self.handle_queue(cmd),
+            cmd @ (Command::Toggle
+            | Command::Play
+            | Command::Pause
+            | Command::Next
+            | Command::Prev
+            | Command::Seek(_)
+            | Command::SeekBy(_)
+            | Command::SetVolume(_)) => self.handle_transport(&cmd),
+            cmd @ (Command::SetShuffle(_)
+            | Command::CycleRepeat
+            | Command::SetRadio(_)
+            | Command::SetConfig(_)
+            | Command::SetApi(_)) => self.handle_settings(cmd),
+            Command::Quit => {}
+            cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded(_)) => {
+                self.handle_results(cmd);
+            }
+        }
+    }
+
+    /// Résultats des tâches asynchrones (chargement, préchargement, radio).
+    fn handle_results(&mut self, cmd: Command) {
+        match cmd {
+            Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
+            Command::Prefetched { video_id, data } => self.on_prefetched(video_id, data),
+            Command::RadioLoaded(result) => self.on_radio_loaded(result),
+            _ => unreachable!("commande hors du groupe « résultats »"),
+        }
+    }
+
+    /// Commandes qui modifient la file d'attente.
+    fn handle_queue(&mut self, cmd: Command) {
+        match cmd {
             Command::PlayList { tracks, start } => {
                 self.queue.set(tracks, start);
                 self.queue_changed();
-                self.paused = false;
                 self.consecutive_errors = 0;
-                self.start_current();
+                self.start_current(false);
             }
             Command::Enqueue(tracks) => {
                 let was_empty = self.queue.is_empty();
@@ -261,9 +375,7 @@ impl Controller {
                 self.queue_changed();
                 if was_empty {
                     self.queue.jump(0);
-                    self.start_current();
-                } else if self.queue_ended {
-                    self.advance(false);
+                    self.start_current(self.playback.paused());
                 }
             }
             Command::PlayNext(track) => {
@@ -272,61 +384,13 @@ impl Controller {
                 self.queue_changed();
                 if was_empty {
                     self.queue.jump(0);
-                    self.start_current();
+                    self.start_current(self.playback.paused());
                 }
-            }
-            Command::Toggle => {
-                if self.paused || !self.has_source {
-                    self.handle(Command::Play)
-                } else {
-                    self.handle(Command::Pause)
-                }
-            }
-            Command::Play => {
-                self.paused = false;
-                if self.has_source {
-                    self.player.play();
-                } else if !self.loading && self.queue.current().is_some() {
-                    self.start_current();
-                }
-            }
-            Command::Pause => {
-                self.paused = true;
-                self.player.pause();
-            }
-            Command::Next => {
-                self.consecutive_errors = 0;
-                self.advance(true);
-            }
-            Command::Prev => {
-                if self.player.get_pos() > Duration::from_secs(3) && self.has_source {
-                    let _ = self.player.try_seek(Duration::ZERO);
-                } else if self.queue.prev().is_some() {
-                    self.start_current();
-                }
-            }
-            Command::Seek(pos) => {
-                if self.has_source
-                    && let Err(e) = self.player.try_seek(pos)
-                {
-                    log::warn!("Seek impossible : {e}");
-                }
-            }
-            Command::SeekBy(delta) => {
-                let pos = self.player.get_pos().as_secs_f64() + delta;
-                self.handle(Command::Seek(Duration::from_secs_f64(pos.max(0.0))));
-            }
-            Command::SetVolume(v) => {
-                let v = v.clamp(0.0, 1.0);
-                self.player.set_volume(v as _);
-                self.config.volume = v;
-                self.mark_config_dirty();
             }
             Command::Jump(i) => {
                 if self.queue.jump(i).is_some() {
-                    self.paused = false;
                     self.consecutive_errors = 0;
-                    self.start_current();
+                    self.start_current(false);
                 }
             }
             Command::Remove(i) => {
@@ -334,7 +398,7 @@ impl Controller {
                 self.queue_changed();
                 if was_current {
                     if self.queue.current().is_some() {
-                        self.start_current();
+                        self.start_current(self.playback.paused());
                     } else {
                         self.stop();
                     }
@@ -345,6 +409,51 @@ impl Controller {
                 self.queue_changed();
                 self.stop();
             }
+            _ => unreachable!("commande hors du groupe « file d'attente »"),
+        }
+    }
+
+    /// Commandes de transport : lecture, pause, déplacement, volume.
+    fn handle_transport(&mut self, cmd: &Command) {
+        match *cmd {
+            Command::Toggle => {
+                if self.playback == Playback::Playing {
+                    self.pause();
+                } else {
+                    self.play();
+                }
+            }
+            Command::Play => self.play(),
+            Command::Pause => self.pause(),
+            Command::Next => {
+                self.consecutive_errors = 0;
+                self.advance(true);
+            }
+            Command::Prev => {
+                if self.player.get_pos() > Duration::from_secs(3) && self.playback.has_source() {
+                    let _ = self.player.try_seek(Duration::ZERO);
+                } else if self.queue.prev().is_some() {
+                    self.start_current(self.playback.paused());
+                }
+            }
+            Command::Seek(pos) => self.seek(pos),
+            Command::SeekBy(delta) => {
+                let pos = self.player.get_pos().as_secs_f64() + delta;
+                self.seek(Duration::from_secs_f64(pos.max(0.0)));
+            }
+            Command::SetVolume(v) => {
+                let v = v.clamp(0.0, 1.0);
+                self.player.set_volume(v as _);
+                self.config.volume = v;
+                self.mark_config_dirty();
+            }
+            _ => unreachable!("commande hors du groupe « transport »"),
+        }
+    }
+
+    /// Commandes de réglages : aléatoire, répétition, radio, config, session.
+    fn handle_settings(&mut self, cmd: Command) {
+        match cmd {
             Command::SetShuffle(on) => {
                 self.queue.set_shuffle(on);
                 self.config.shuffle = on;
@@ -375,47 +484,42 @@ impl Controller {
                 self.api = api;
                 self.maybe_load_radio();
             }
-            Command::Quit => {}
-            Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
-            Command::Prefetched { video_id, data } => {
-                if self.prefetching.as_deref() == Some(video_id.as_str()) {
-                    self.prefetching = None;
-                }
-                if let Some(data) = data {
-                    self.cache_insert(video_id, data);
-                }
+            _ => unreachable!("commande hors du groupe « réglages »"),
+        }
+    }
+
+    fn play(&mut self) {
+        match self.playback {
+            p if p.has_source() => {
+                self.playback = Playback::Playing;
+                self.player.play();
             }
-            Command::RadioLoaded(result) => {
-                self.radio_pending = false;
-                match result {
-                    Ok(tracks) => {
-                        let known: std::collections::HashSet<String> =
-                            self.queue.tracks().iter().map(|t| t.video_id.clone()).collect();
-                        let fresh: Vec<Track> =
-                            tracks.into_iter().filter(|t| !known.contains(&t.video_id)).collect();
-                        if !fresh.is_empty() {
-                            self.queue.append(fresh);
-                            self.queue_changed();
-                            if self.queue_ended {
-                                self.advance(false);
-                            } else {
-                                self.prefetch_next();
-                            }
-                        }
-                    }
-                    Err(e) => log::warn!("Radio indisponible : {e}"),
-                }
+            Playback::Idle { .. } | Playback::Ended { .. } if self.queue.current().is_some() => {
+                self.start_current(false);
             }
+            p => self.playback = p.with_paused(false),
+        }
+    }
+
+    fn pause(&mut self) {
+        self.playback = self.playback.with_paused(true);
+        self.player.pause();
+    }
+
+    fn seek(&mut self, pos: Duration) {
+        if self.playback.has_source()
+            && let Err(e) = self.player.try_seek(pos)
+        {
+            log::warn!("Seek impossible : {e}");
         }
     }
 
     fn tick(&mut self) {
-        if self.has_source && self.player.empty() {
+        if self.playback.has_source() && self.player.empty() {
             // Fin du titre.
-            self.has_source = false;
             self.advance(false);
             self.publish();
-        } else if self.has_source && !self.paused {
+        } else if self.playback == Playback::Playing {
             self.publish();
         }
         if let Some(t) = self.config_dirty
@@ -432,36 +536,37 @@ impl Controller {
 
     fn queue_changed(&mut self) {
         self.queue_version += 1;
-        self.queue_ended = false;
+        if let Playback::Ended { paused } = self.playback {
+            self.playback = Playback::Idle { paused };
+        }
     }
 
     fn advance(&mut self, manual: bool) {
         if self.queue.next(manual).is_some() {
-            self.queue_ended = false;
-            self.start_current();
+            self.start_current(self.playback.paused());
         } else {
             // Plus rien à jouer : la radio peut encore compléter la file.
-            self.queue_ended = true;
             self.stop();
+            self.playback = Playback::Ended { paused: self.playback.paused() };
             self.maybe_load_radio();
         }
     }
 
+    /// Vide la sortie audio et abandonne le chargement en cours.
     fn stop(&mut self) {
         self.generation += 1;
         self.player.clear();
-        self.has_source = false;
-        self.loading = false;
+        self.playback = Playback::Idle { paused: self.playback.paused() };
         self.duration = None;
     }
 
-    fn start_current(&mut self) {
+    /// Lance le titre courant, en pause si `paused`.
+    fn start_current(&mut self, paused: bool) {
         self.generation += 1;
         self.player.clear();
-        self.has_source = false;
+        self.playback = Playback::Idle { paused };
         self.error = None;
         let Some(track) = self.queue.current().cloned() else {
-            self.loading = false;
             return;
         };
         self.duration = track.duration.map(Duration::from_secs);
@@ -469,24 +574,24 @@ impl Controller {
             self.play_bytes(&track, data);
             return;
         }
-        self.loading = true;
+        self.playback = Playback::Loading { generation: self.generation, paused };
         let (tx, fetcher, generation, notify_id) =
             (self.tx.clone(), self.fetcher.clone(), self.generation, track.video_id.clone());
         self.rt.spawn(async move {
-            let result = fetcher.fetch(&notify_id).await.map(Arc::new).map_err(|e| format!("{e:#}"));
+            let result = fetcher.fetch(&notify_id).await.map(Arc::new).map_err(Error::other);
             let _ = tx.send(Command::Loaded { generation, video_id: notify_id, result });
         });
     }
 
-    fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, String>) {
-        if generation != self.generation {
+    fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, Error>) {
+        if !self.playback.awaits(generation) {
             // Réponse d'un titre abandonné : on la garde quand même en cache.
             if let Ok(data) = result {
                 self.cache_insert(video_id, data);
             }
             return;
         }
-        self.loading = false;
+        self.playback = Playback::Idle { paused: self.playback.paused() };
         match result {
             Ok(data) => {
                 self.cache_insert(video_id, data.clone());
@@ -501,6 +606,32 @@ impl Controller {
         }
     }
 
+    fn on_prefetched(&mut self, video_id: String, data: Option<Arc<Vec<u8>>>) {
+        if self.prefetching.as_deref() == Some(video_id.as_str()) {
+            self.prefetching = None;
+        }
+        if let Some(data) = data {
+            self.cache_insert(video_id, data);
+        }
+    }
+
+    fn on_radio_loaded(&mut self, result: Result<Vec<Track>, Error>) {
+        self.radio_pending = false;
+        match result {
+            Ok(tracks) => {
+                let known: std::collections::HashSet<String> =
+                    self.queue.tracks().iter().map(|t| t.video_id.clone()).collect();
+                let fresh: Vec<Track> = tracks.into_iter().filter(|t| !known.contains(&t.video_id)).collect();
+                if !fresh.is_empty() {
+                    self.queue.append(fresh);
+                    self.queue_changed();
+                    self.prefetch_next();
+                }
+            }
+            Err(e) => log::warn!("Radio indisponible : {e}"),
+        }
+    }
+
     fn fail(&mut self, msg: String) {
         self.error = Some(msg);
         self.consecutive_errors += 1;
@@ -508,10 +639,11 @@ impl Controller {
             self.advance(true);
         } else {
             self.stop();
-            self.paused = true;
+            self.playback = Playback::Idle { paused: true };
         }
     }
 
+    /// Joue `data` (titre `track`) ; la sortie audio doit être vide.
     fn play_bytes(&mut self, track: &Track, data: Arc<Vec<u8>>) {
         let decoder = match rodio::Decoder::try_from(Cursor::new(AudioBytes(data))) {
             Ok(d) => d,
@@ -524,13 +656,13 @@ impl Controller {
             self.duration = Some(d);
         }
         self.player.append(decoder);
-        if self.paused {
+        let paused = self.playback.paused();
+        if paused {
             self.player.pause();
         } else {
             self.player.play();
         }
-        self.has_source = true;
-        self.loading = false;
+        self.playback = Playback::loaded(paused);
         self.consecutive_errors = 0;
         self.prefetch_next();
         self.maybe_load_radio();
@@ -571,7 +703,7 @@ impl Controller {
         self.radio_pending = true;
         let tx = self.tx.clone();
         self.rt.spawn(async move {
-            let r = api.radio(&seed.video_id).await.map_err(|e| format!("{e:#}"));
+            let r = api.radio(&seed.video_id).await;
             let _ = tx.send(Command::RadioLoaded(r));
         });
     }
@@ -590,8 +722,8 @@ impl Controller {
 
     /// Publie l'état pour l'interface et les contrôles média.
     fn publish(&mut self) {
-        let playing = self.has_source && !self.paused;
-        let position = if self.has_source { self.player.get_pos() } else { Duration::ZERO };
+        let playing = self.playback == Playback::Playing;
+        let position = if self.playback.has_source() { self.player.get_pos() } else { Duration::ZERO };
         {
             let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if s.queue_version != self.queue_version {
@@ -600,7 +732,7 @@ impl Controller {
             }
             s.current = self.queue.current_index();
             s.playing = playing;
-            s.loading = self.loading;
+            s.loading = self.playback.is_loading();
             s.position = position;
             s.duration = self.duration;
             s.config = self.config.clone();
@@ -650,5 +782,255 @@ fn fetcher_from(cfg: &Config, cookies: Option<String>) -> AudioFetcher {
         cookies,
         po_token: Some(cfg.po_token.clone()).filter(|t| !t.is_empty()),
         use_ytdlp: cfg.use_ytdlp,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Contrôleur sans audio ni réseau : les tâches lancées sur `rt` ne
+    /// s'exécutent jamais (le runtime n'est jamais piloté).
+    struct Harness {
+        c: Controller,
+        _rt: tokio::runtime::Runtime,
+    }
+
+    impl std::ops::Deref for Harness {
+        type Target = Controller;
+        fn deref(&self) -> &Controller {
+            &self.c
+        }
+    }
+
+    impl std::ops::DerefMut for Harness {
+        fn deref_mut(&mut self) -> &mut Controller {
+            &mut self.c
+        }
+    }
+
+    fn harness() -> Harness {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let args = SpawnArgs {
+            rt: rt.handle().clone(),
+            config: Config::default(),
+            data_dir: std::env::temp_dir(),
+            notify: Box::new(|| {}),
+        };
+        let (player, _out) = rodio::Player::new();
+        let state = Arc::new(Mutex::new(PlayerState::default()));
+        Harness { c: Controller::with_player(args, tx, rx, state, Vec::new(), player), _rt: rt }
+    }
+
+    fn t(id: &str) -> Track {
+        Track {
+            video_id: id.into(),
+            title: id.into(),
+            artist: String::new(),
+            album: None,
+            duration: None,
+            thumbnail: None,
+        }
+    }
+
+    fn tracks(ids: &[&str]) -> Vec<Track> {
+        ids.iter().map(|id| t(id)).collect()
+    }
+
+    fn play_list(h: &mut Harness, ids: &[&str]) {
+        h.handle(Command::PlayList { tracks: tracks(ids), start: 0 });
+    }
+
+    /// Simule la réponse du téléchargement en cours.
+    fn load_result(h: &mut Harness, result: Result<Arc<Vec<u8>>, Error>) {
+        let Playback::Loading { generation, .. } = h.playback else {
+            panic!("aucun chargement en cours : {:?}", h.playback);
+        };
+        let video_id = h.queue.current().unwrap().video_id.clone();
+        h.handle(Command::Loaded { generation, video_id, result });
+    }
+
+    fn current_id(h: &Harness) -> Option<&str> {
+        h.queue.current().map(|t| t.video_id.as_str())
+    }
+
+    #[test]
+    fn playback_helpers() {
+        let loading = Playback::Loading { generation: 4, paused: false };
+        assert!(loading.awaits(4));
+        assert!(!loading.awaits(3));
+        assert!(!Playback::Playing.awaits(4));
+        assert!(loading.is_loading());
+        assert_eq!(loading.with_paused(true), Playback::Loading { generation: 4, paused: true });
+        assert_eq!(Playback::Playing.with_paused(true), Playback::Paused);
+        assert_eq!(Playback::Paused.with_paused(false), Playback::Playing);
+        assert_eq!(Playback::Ended { paused: false }.with_paused(true), Playback::Ended { paused: true });
+        assert!(Playback::Paused.paused() && !Playback::Playing.paused());
+        assert!(Playback::Playing.has_source() && Playback::Paused.has_source());
+        assert!(!Playback::Idle { paused: false }.has_source() && !loading.has_source());
+        assert_eq!(Playback::loaded(true), Playback::Paused);
+        assert_eq!(Playback::loaded(false), Playback::Playing);
+    }
+
+    #[test]
+    fn play_list_starts_loading() {
+        let mut h = harness();
+        assert_eq!(h.playback, Playback::Idle { paused: false });
+        play_list(&mut h, &["a", "b"]);
+        assert_eq!(h.playback, Playback::Loading { generation: h.generation, paused: false });
+        assert_eq!(current_id(&h), Some("a"));
+        h.publish();
+        let s = h.state.lock().unwrap().clone();
+        assert!(s.loading && !s.playing);
+        assert_eq!(s.queue.len(), 2);
+    }
+
+    #[test]
+    fn pause_while_loading_is_kept_then_toggled() {
+        let mut h = harness();
+        play_list(&mut h, &["a"]);
+        h.handle(Command::Pause);
+        assert!(matches!(h.playback, Playback::Loading { paused: true, .. }));
+        h.handle(Command::Toggle);
+        assert!(matches!(h.playback, Playback::Loading { paused: false, .. }));
+    }
+
+    #[test]
+    fn next_keeps_pause_but_play_list_resets_it() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b"]);
+        h.handle(Command::Pause);
+        h.handle(Command::Next);
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(matches!(h.playback, Playback::Loading { paused: true, .. }));
+        play_list(&mut h, &["c"]);
+        assert!(matches!(h.playback, Playback::Loading { paused: false, .. }));
+    }
+
+    #[test]
+    fn toggle_after_end_restarts_last_track() {
+        let mut h = harness();
+        play_list(&mut h, &["a"]);
+        h.handle(Command::Next);
+        assert_eq!(h.playback, Playback::Ended { paused: false });
+        assert_eq!(current_id(&h), Some("a"));
+        h.handle(Command::Toggle);
+        assert!(matches!(h.playback, Playback::Loading { paused: false, .. }));
+    }
+
+    #[test]
+    fn play_with_empty_queue_only_clears_pause() {
+        let mut h = harness();
+        h.handle(Command::Pause);
+        assert_eq!(h.playback, Playback::Idle { paused: true });
+        h.handle(Command::Play);
+        assert_eq!(h.playback, Playback::Idle { paused: false });
+    }
+
+    #[test]
+    fn stale_load_is_ignored_but_cached() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b"]);
+        let stale = h.generation;
+        h.handle(Command::Next);
+        let expected = Playback::Loading { generation: h.generation, paused: false };
+        assert_eq!(h.playback, expected);
+        h.handle(Command::Loaded { generation: stale, video_id: "a".into(), result: Ok(Arc::new(vec![1])) });
+        assert_eq!(h.playback, expected);
+        assert!(h.cache.iter().any(|(k, _)| k == "a"));
+        // Une erreur périmée ne compte pas non plus.
+        h.handle(Command::Loaded { generation: stale, video_id: "a".into(), result: Err(Error::other("x")) });
+        assert_eq!(h.playback, expected);
+        assert_eq!(h.consecutive_errors, 0);
+    }
+
+    #[test]
+    fn load_error_skips_to_next_track() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b", "c"]);
+        load_result(&mut h, Err(Error::other("indisponible")));
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(h.playback.is_loading());
+        assert_eq!(h.consecutive_errors, 1);
+    }
+
+    #[test]
+    fn undecodable_audio_counts_as_error() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b"]);
+        load_result(&mut h, Ok(Arc::new(vec![0; 64])));
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(h.playback.is_loading());
+        assert_eq!(h.consecutive_errors, 1);
+    }
+
+    #[test]
+    fn gives_up_after_max_consecutive_errors() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b", "c", "d"]);
+        for _ in 0..MAX_CONSECUTIVE_ERRORS {
+            load_result(&mut h, Err(Error::other("indisponible")));
+        }
+        assert_eq!(h.playback, Playback::Idle { paused: true });
+        assert_eq!(current_id(&h), Some("c"));
+        assert!(h.error.is_some());
+        // « Suivant » repart, en gardant la pause.
+        h.handle(Command::Next);
+        assert_eq!(h.consecutive_errors, 0);
+        assert!(matches!(h.playback, Playback::Loading { paused: true, .. }));
+    }
+
+    #[test]
+    fn end_of_queue_then_queue_change() {
+        let mut h = harness();
+        play_list(&mut h, &["a"]);
+        h.handle(Command::Next);
+        assert_eq!(h.playback, Playback::Ended { paused: false });
+        h.handle(Command::Enqueue(tracks(&["b"])));
+        assert_eq!(h.playback, Playback::Idle { paused: false });
+    }
+
+    #[test]
+    fn clear_queue_abandons_loading() {
+        let mut h = harness();
+        play_list(&mut h, &["a"]);
+        let generation = h.generation;
+        h.handle(Command::ClearQueue);
+        assert_eq!(h.playback, Playback::Idle { paused: false });
+        h.handle(Command::Loaded { generation, video_id: "a".into(), result: Err(Error::other("x")) });
+        assert_eq!(h.playback, Playback::Idle { paused: false });
+        assert_eq!(h.consecutive_errors, 0);
+    }
+
+    #[test]
+    fn removing_current_track_loads_the_next_one() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b"]);
+        h.handle(Command::Pause);
+        h.handle(Command::Remove(0));
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(matches!(h.playback, Playback::Loading { paused: true, .. }));
+        h.handle(Command::Remove(0));
+        assert_eq!(h.playback, Playback::Idle { paused: true });
+    }
+
+    #[test]
+    fn enqueue_into_empty_queue_starts_playback() {
+        let mut h = harness();
+        h.handle(Command::Enqueue(tracks(&["a", "b"])));
+        assert_eq!(current_id(&h), Some("a"));
+        assert!(h.playback.is_loading());
+    }
+
+    #[test]
+    fn cache_keeps_the_most_recent_tracks() {
+        let mut h = harness();
+        for id in ["a", "b", "c", "d"] {
+            h.handle(Command::Prefetched { video_id: id.into(), data: Some(Arc::new(vec![])) });
+        }
+        let ids: Vec<&str> = h.cache.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "d"]);
+        assert_eq!(h.cache.len(), CACHE_SIZE);
     }
 }

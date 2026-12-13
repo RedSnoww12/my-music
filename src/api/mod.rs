@@ -3,12 +3,12 @@
 
 pub mod models;
 
-use anyhow::{Context, Result};
+pub use crate::error::{Error, Result};
 use futures::StreamExt;
 use std::sync::Arc;
 use ytmapi_rs::auth::BrowserToken;
-use ytmapi_rs::common::{AlbumID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
-use ytmapi_rs::parse::{PlaylistItem, SearchResultVideo};
+use ytmapi_rs::common::{AlbumID, ArtistChannelID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
+use ytmapi_rs::parse::{AlbumResult, PlaylistItem, SearchResultVideo};
 use ytmapi_rs::query::{GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
 use ytmapi_rs::{YtMusic, YtMusicBuilder};
 
@@ -34,10 +34,16 @@ impl Api {
         // YouTube indique la chaîne active dans la page (DATASYNC_ID = "page||user").
         // Chaque requête doit agir « au nom de » cette chaîne, sinon on voit la
         // bibliothèque du compte principal (souvent vide).
-        let page_id = detect_brand_page_id(cookie).await.unwrap_or_else(|e| {
-            log::warn!("Détection de la chaîne active impossible : {e:#}");
-            None
+        let session = detect_session(cookie).await.unwrap_or_else(|e| {
+            log::warn!("Lecture de la session impossible : {e:#}");
+            Session::default()
         });
+        // Cookies refusés : la recherche et l'audio marcheraient encore (sans compte),
+        // mais pas la bibliothèque. Mieux vaut renvoyer tout de suite vers la connexion.
+        if session.logged_in == Some(false) {
+            return Err(Error::SessionExpired("YouTube ne reconnaît plus ces cookies".into()));
+        }
+        let page_id = session.page_id;
         if page_id.is_some() {
             log::info!("Compte de marque détecté");
         }
@@ -47,7 +53,7 @@ impl Api {
             .with_browser_token_cookie(cookie.to_string())
             .build()
             .await
-            .context("connexion à YouTube Music")?;
+            .map_err(|e| Error::from(e).context("connexion à YouTube Music"))?;
         Ok(Self { yt: Arc::new(yt) })
     }
 
@@ -109,6 +115,46 @@ impl Api {
         self.playlist_tracks(LIKED_PLAYLIST_ID).await
     }
 
+    /// Artistes auxquels le compte est abonné.
+    pub async fn library_artists(&self) -> Result<Vec<ArtistInfo>> {
+        let artists = self.yt.get_library_artist_subscriptions().await?;
+        Ok(artists
+            .into_iter()
+            .map(|a| ArtistInfo {
+                id: a.channel_id.get_raw().to_string(),
+                name: a.name,
+                subtitle: a.subscribers,
+                thumbnail: thumb(&a.thumbnails),
+            })
+            .collect())
+    }
+
+    /// Page d'un artiste. La liste complète de ses titres est une playlist : on la
+    /// charge pour avoir durées et pochettes, absentes des « titres populaires ».
+    pub async fn artist(&self, artist_id: &str) -> Result<(ArtistInfo, ArtistPage)> {
+        let artist = self.yt.get_artist(ArtistChannelID::from_raw(artist_id.to_string())).await?;
+        let info = ArtistInfo {
+            id: artist_id.to_string(),
+            name: artist.name.clone(),
+            subtitle: artist.subscribers.clone().unwrap_or_default(),
+            thumbnail: thumb(&artist.thumbnails),
+        };
+        let releases = artist.top_releases;
+        let tracks = match releases.songs {
+            Some(songs) => self
+                .playlist_tracks(songs.browse_id.get_raw())
+                .await
+                .map_err(|e| e.context("titres de l'artiste"))?,
+            None => Vec::new(),
+        };
+        let albums = |list: Option<ytmapi_rs::parse::GetArtistAlbums>| -> Vec<AlbumInfo> {
+            list.map(|l| l.results.into_iter().map(|a| album_result(a, &artist.name)).collect())
+                .unwrap_or_default()
+        };
+        let page = ArtistPage { tracks, albums: albums(releases.albums), singles: albums(releases.singles) };
+        Ok((info, page))
+    }
+
     pub async fn album_tracks(&self, album_id: &str) -> Result<(AlbumInfo, Vec<Track>)> {
         let album = self.yt.get_album(AlbumID::from_raw(album_id.to_string())).await?;
         let artist = album.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
@@ -139,7 +185,8 @@ impl Api {
     /// réponse actuelle de YouTube ; les recherches filtrées, si. Une catégorie
     /// en erreur n'empêche pas d'afficher les autres.
     pub async fn search(&self, text: &str) -> Result<SearchResults> {
-        let (songs, albums, featured, community, videos) = futures::join!(
+        let (artists, songs, albums, featured, community, videos) = futures::join!(
+            self.yt.search_artists(text),
             self.yt.search_songs(text),
             self.yt.search_albums(text),
             self.yt.search_featured_playlists(text),
@@ -147,13 +194,22 @@ impl Api {
             self.yt.search_videos(text),
         );
         let mut errors = Vec::new();
-        fn keep<T>(r: ytmapi_rs::Result<Vec<T>>, what: &str, errors: &mut Vec<String>) -> Vec<T> {
+        fn keep<T>(r: ytmapi_rs::Result<Vec<T>>, what: &str, errors: &mut Vec<Error>) -> Vec<T> {
             r.unwrap_or_else(|e| {
                 log::warn!("Recherche {what} : {e}");
-                errors.push(format!("{what} : {e}"));
+                errors.push(Error::from(e).context(what));
                 Vec::new()
             })
         }
+        let artists: Vec<ArtistInfo> = keep(artists, "artistes", &mut errors)
+            .into_iter()
+            .map(|a: ytmapi_rs::parse::SearchResultArtist| ArtistInfo {
+                id: a.browse_id.get_raw().to_string(),
+                name: a.artist,
+                subtitle: a.subscribers.unwrap_or_default(),
+                thumbnail: thumb(&a.thumbnails),
+            })
+            .collect();
         let songs: Vec<Track> = keep(songs, "titres", &mut errors)
             .into_iter()
             .map(|s: ytmapi_rs::parse::SearchResultSong| Track {
@@ -214,10 +270,10 @@ impl Api {
                 _ => None,
             })
             .collect();
-        if errors.len() == 5 {
-            anyhow::bail!("{}", errors.join(" ; "));
+        if errors.len() == 6 {
+            return Err(search_failed(errors));
         }
-        Ok(SearchResults { songs, videos, albums, playlists })
+        Ok(SearchResults { artists, songs, videos, albums, playlists })
     }
 
     /// Titres similaires (« radio ») à partir d'un titre.
@@ -261,10 +317,44 @@ impl Api {
     }
 }
 
+/// Album ou single de la page d'un artiste.
+fn album_result(a: AlbumResult, artist: &str) -> AlbumInfo {
+    AlbumInfo {
+        id: a.album_id.get_raw().to_string(),
+        subtitle: join_non_empty([artist, &a.year]),
+        title: a.title,
+        thumbnail: thumb(&a.thumbnails),
+    }
+}
+
+/// Assemble les morceaux non vides avec « • ».
+fn join_non_empty<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ")
+}
+
+#[cfg(test)]
+mod join_tests {
+    #[test]
+    fn join_skips_empty_parts() {
+        assert_eq!(super::join_non_empty(["PNL", "2019"]), "PNL • 2019");
+        assert_eq!(super::join_non_empty(["PNL", ""]), "PNL");
+        assert_eq!(super::join_non_empty(["", ""]), "");
+    }
+}
+
 pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
-/// Lit l'identifiant de la chaîne active dans la page d'accueil de YouTube Music.
-pub(crate) async fn detect_brand_page_id(cookie: &str) -> Result<Option<String>> {
+/// État de la session lu dans la page d'accueil de YouTube Music.
+#[derive(Debug, Default)]
+pub(crate) struct Session {
+    /// `Some(false)` : YouTube voit un visiteur anonyme, les cookies sont refusés.
+    pub logged_in: Option<bool>,
+    /// Chaîne active (compte de marque), si ce n'est pas le compte principal.
+    pub page_id: Option<String>,
+}
+
+/// Lit la session (connecté ou non, chaîne active) dans la page d'accueil de YouTube Music.
+pub(crate) async fn detect_session(cookie: &str) -> anyhow::Result<Session> {
     let html = reqwest::Client::builder()
         .http2_max_header_list_size(64 * 1024)
         .build()?
@@ -275,7 +365,19 @@ pub(crate) async fn detect_brand_page_id(cookie: &str) -> Result<Option<String>>
         .await?
         .text()
         .await?;
-    Ok(parse_datasync_page_id(&html))
+    Ok(Session { logged_in: parse_logged_in(&html), page_id: parse_datasync_page_id(&html) })
+}
+
+/// `"LOGGED_IN":true` / `"LOGGED_IN":false` → `Some(bool)` ; absent → `None`.
+fn parse_logged_in(html: &str) -> Option<bool> {
+    let rest = html.split_once("\"LOGGED_IN\":")?.1;
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// `"DATASYNC_ID":"123456||987654"` → `Some("123456")` ; vide avant `||` → compte principal.
@@ -285,9 +387,32 @@ fn parse_datasync_page_id(html: &str) -> Option<String> {
     (!page.is_empty() && page.chars().all(|c| c.is_ascii_digit())).then(|| page.to_string())
 }
 
-/// Heuristique : l'erreur vient-elle de cookies expirés / invalides ?
-pub fn is_auth_error(e: &anyhow::Error) -> bool {
-    let msg = format!("{e:#}").to_lowercase();
+/// Toutes les catégories de la recherche ont échoué : une seule erreur, qui
+/// reste « session expirée » si l'une d'elles l'était.
+fn search_failed(errors: Vec<Error>) -> Error {
+    let msg = errors.iter().map(Error::message).collect::<Vec<_>>().join(" ; ");
+    if errors.iter().any(Error::is_session_expired) { Error::SessionExpired(msg) } else { Error::Other(msg) }
+}
+
+/// Seul endroit où une erreur de ytmapi-rs est classée : code 401 renvoyé par
+/// InnerTube, jeton expiré, ou à défaut un message qui parle de connexion.
+impl From<ytmapi_rs::Error> for Error {
+    fn from(e: ytmapi_rs::Error) -> Self {
+        use ytmapi_rs::error::ErrorKind;
+        let msg = e.to_string();
+        let expired = match e.into_kind() {
+            ErrorKind::OtherErrorCodeInResponse { code: 401, .. } | ErrorKind::OAuthTokenExpired { .. } => {
+                true
+            }
+            _ => mentions_auth_failure(&msg),
+        };
+        if expired { Error::SessionExpired(msg) } else { Error::Other(msg) }
+    }
+}
+
+/// Heuristique sur le texte de l'erreur : cookies expirés / invalides ?
+fn mentions_auth_failure(msg: &str) -> bool {
+    let msg = msg.to_lowercase();
     ["401", "unauthenticated", "sign in", "sapisid", "login required"].iter().any(|k| msg.contains(k))
 }
 
@@ -300,5 +425,46 @@ mod brand_tests {
         assert_eq!(p(r#""DATASYNC_ID":"||5678""#), None);
         assert_eq!(p(r#""DATASYNC_ID":"5678""#), None);
         assert_eq!(p("rien"), None);
+    }
+
+    #[test]
+    fn logged_in_parsing() {
+        use super::parse_logged_in as p;
+        assert_eq!(p(r#"x "LOGGED_IN":true, y"#), Some(true));
+        assert_eq!(p(r#"x "LOGGED_IN":false, y"#), Some(false));
+        assert_eq!(p("rien"), None);
+    }
+}
+
+#[cfg(test)]
+mod session_expired_tests {
+    use super::{Error, mentions_auth_failure, search_failed};
+
+    #[test]
+    fn auth_failure_messages_are_detected() {
+        for msg in [
+            "Error code 401 in response: Request is missing required authentication credential",
+            "UNAUTHENTICATED",
+            "Please sign in to continue",
+            "SAPISID cookie not found",
+            "Login required",
+        ] {
+            assert!(mentions_auth_failure(msg), "{msg}");
+        }
+    }
+
+    #[test]
+    fn other_messages_are_not_auth_failures() {
+        for msg in ["Error code 500 in response: internal error", "Web error <timeout> received.", ""] {
+            assert!(!mentions_auth_failure(msg), "{msg}");
+        }
+    }
+
+    #[test]
+    fn search_keeps_session_expired() {
+        let errors = vec![Error::Other("titres : 500".into()), Error::SessionExpired("albums : 401".into())];
+        assert_eq!(search_failed(errors), Error::SessionExpired("titres : 500 ; albums : 401".into()));
+        let errors = vec![Error::Other("titres : 500".into()), Error::Other("albums : 503".into())];
+        assert_eq!(search_failed(errors), Error::Other("titres : 500 ; albums : 503".into()));
     }
 }

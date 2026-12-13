@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.3.1](https://github.com/RedSnoww12/my-music/compare/v0.3.0...v0.3.1) (2026-12-13)
+
+
+### ⚡ Performances
+
+* **audio:** démarrer la lecture sans l'attente imposée par YouTube ([#45](https://github.com/RedSnoww12/my-music/issues/45)) ([c49ea39](https://github.com/RedSnoww12/my-music/commit/c49ea39266226b5faac45b5f8ae1cccf5c93e75f2019b8010d0764cbc9d24b18))
+
+## [0.3.0](https://github.com/RedSnoww12/my-music/compare/v0.2.0...v0.3.0) (2026-12-12)
+
+
+### ✨ Nouveautés
+
+* prévenir quand une nouvelle version est disponible ([#34](https://github.com/RedSnoww12/my-music/issues/34)) ([b800358](https://github.com/RedSnoww12/my-music/commit/b80035818431e3409b0c38fad70b06de089f9c4cfdaa0a44b17e3b52433baecf)), closes [#31](https://github.com/RedSnoww12/my-music/issues/31)
+
+## [0.2.0](https://github.com/RedSnoww12/my-music/compare/v0.1.0...v0.2.0) (2026-12-12)
+
+
+### ✨ Nouveautés
+
+* pages artistes, artistes suivis et lecture depuis l'artiste ([#29](https://github.com/RedSnoww12/my-music/issues/29)) ([b6e6c49](https://github.com/RedSnoww12/my-music/commit/b6e6c49b6e664d225ca87da50a2057509b74b5f8dacc923cb7f3f683c40af871)), closes [#27](https://github.com/RedSnoww12/my-music/issues/27)
+
+
+### 🐛 Corrections
+
+* **api:** détecter les cookies expirés et renvoyer vers la connexion ([#28](https://github.com/RedSnoww12/my-music/issues/28)) ([08a979a](https://github.com/RedSnoww12/my-music/commit/08a979aff45639e950b723679c2dd4e069ff4cd35322b39ee10c00d3a07041db)), closes [#26](https://github.com/RedSnoww12/my-music/issues/26)
+
 ## 0.1.0 (2026-12-12)
 
 

@@ -21,7 +21,7 @@
 
 "domaine: ci":
   - changed-files:
-      - any-glob-to-any-file: [".github/workflows/**", ".githooks/**", ".github/actionlint.yaml"]
+      - any-glob-to-any-file: [".github/workflows/**", ".github/actions/**", ".githooks/**", ".github/actionlint.yaml"]
 
 "domaine: packaging":
   - changed-files:
@@ -29,7 +29,7 @@
 
 "domaine: dépendances":
   - changed-files:
-      - any-glob-to-any-file: ["Cargo.toml", "Cargo.lock"]
+      - any-glob-to-any-file: ["Cargo.toml", "Cargo.lock", "deny.toml"]
 
 "type: documentation":
   - changed-files:

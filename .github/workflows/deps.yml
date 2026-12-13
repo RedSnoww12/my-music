@@ -1,0 +1,30 @@
+# Vérification des dépendances : failles connues (RustSec), licences, crates en
+# double et sources, selon deny.toml.
+#
+# Un seul endroit pour cette vérification, lancée de trois façons :
+# - chaque lundi (schedule), pour voir les failles publiées sans attendre un push.
+#   Séparé de ci.yml : une nouvelle faille n'est pas une régression du code et ne
+#   fait pas échouer la CI de main ;
+# - à la main : Actions → Dépendances → Run workflow ;
+# - depuis ci.yml (workflow_call), quand du code change : bloquant via « CI OK ».
+name: Dépendances
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # chaque lundi, 6 h UTC
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

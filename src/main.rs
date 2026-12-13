@@ -14,11 +14,13 @@ mod api;
 mod app;
 mod auth;
 mod config;
+mod error;
 mod paths;
 mod platform;
 mod player;
 mod stream;
 mod ui;
+mod update;
 
 use std::sync::Arc;
 
