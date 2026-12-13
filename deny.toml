@@ -9,7 +9,12 @@
 # Base RustSec : failles, crates non maintenues, versions retirées (yanked).
 # Toute exception doit être justifiée ici et dans la PR qui l'ajoute.
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono n'est plus maintenu (aucune faille connue). Il vient d'ytmapi-rs et de
+    # rusty_ytdl (via m3u8-rs), sans alternative à ce jour ; l'app ne s'en sert que
+    # pour l'heure locale du message d'accueil. À retirer quand ces crates en changent.
+    { id = "RUSTSEC-2026-0543", reason = "chrono non maintenu, imposé par ytmapi-rs et rusty_ytdl" },
+]
 
 [licenses]
 # Licences permissives compatibles avec la licence MIT du projet.
