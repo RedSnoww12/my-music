@@ -5,6 +5,11 @@
 //! Il envoie l'audio sur sa sortie standard (`-o -`) : l'adresse du flux est
 //! liée à son client, un téléchargement fait par nous est refusé (403).
 //!
+//! yt-dlp est d'abord lancé avec le client [`FAST_CLIENT`] : les clients
+//! choisis par défaut (TV) imposent une attente de 4 à 15 s avant le
+//! téléchargement et un défi JS résolu par Deno. En cas d'échec, on relance
+//! yt-dlp avec ses clients par défaut, puis avec le compte si YouTube l'exige.
+//!
 //! Secours : extraction 100 % Rust (`rusty_ytdl`), utilisée si yt-dlp est
 //! absent ou désactivé. Elle est souvent bloquée par YouTube (403) fin 2026.
 //!
@@ -20,6 +25,9 @@ use std::sync::{Arc, OnceLock};
 
 const CHUNK_SIZE: u64 = 1024 * 1024;
 const YTDLP_FORMAT: &str = "bestaudio[ext=m4a]/140";
+/// Client YouTube demandé en premier à yt-dlp : ses flux se téléchargent
+/// sans attente imposée ni défi JS (≈ 3,5 s pour démarrer au lieu de ≈ 10 s).
+const FAST_CLIENT: &str = "visionos";
 
 #[derive(Clone, Default)]
 pub struct AudioFetcher {
@@ -48,14 +56,26 @@ impl AudioFetcher {
     }
 
     async fn fetch_with_ytdlp(&self, exe: &PathBuf, video_id: &str) -> Result<Vec<u8>> {
-        match run_ytdlp(exe, video_id, None).await {
-            Ok(bytes) => Ok(bytes),
-            Err(e) if needs_login(&e) && self.cookies.is_some() => {
+        let mut err = match run_ytdlp(exe, video_id, Some(FAST_CLIENT), None).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => e,
+        };
+        // Si YouTube réclame une session, les clients par défaut la réclameront
+        // aussi : on passe directement au compte.
+        if !(needs_login(&err) && self.cookies.is_some()) {
+            log::info!("client {FAST_CLIENT} refusé ({err:#}), essai avec les clients par défaut");
+            err = match run_ytdlp(exe, video_id, None, None).await {
+                Ok(bytes) => return Ok(bytes),
+                Err(e) => e,
+            };
+        }
+        match &self.cookies {
+            Some(cookies) if needs_login(&err) => {
                 log::info!("YouTube exige une session, nouvel essai avec le compte");
-                let file = CookieFile::write(self.cookies.as_deref().unwrap_or_default())?;
-                run_ytdlp(exe, video_id, Some(&file.0)).await
+                let file = CookieFile::write(cookies)?;
+                run_ytdlp(exe, video_id, None, Some(&file.0)).await
             }
-            Err(e) => Err(e),
+            _ => Err(err),
         }
     }
 
@@ -134,24 +154,35 @@ pub fn ytdlp_path() -> Option<PathBuf> {
         .clone()
 }
 
-/// Lance yt-dlp et récupère l'audio sur sa sortie standard.
-async fn run_ytdlp(exe: &PathBuf, video_id: &str, cookies: Option<&PathBuf>) -> Result<Vec<u8>> {
-    let url = format!("https://music.youtube.com/watch?v={video_id}");
-    let mut cmd = tokio::process::Command::new(exe);
-    cmd.env("PATH", child_path()).args([
-        "-f",
-        YTDLP_FORMAT,
-        "-o",
-        "-",
-        "--no-playlist",
-        "--no-part",
-        "--quiet",
-        "--no-warnings",
-    ]);
-    if let Some(file) = cookies {
-        cmd.arg("--cookies").arg(file);
+/// Arguments de yt-dlp. `client` force le client YouTube (sinon ceux par
+/// défaut de yt-dlp) ; `cookies` est le chemin d'un fichier cookies.txt.
+fn ytdlp_args(video_id: &str, client: Option<&str>, cookies: Option<&PathBuf>) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> =
+        ["-f", YTDLP_FORMAT, "-o", "-", "--no-playlist", "--no-part", "--quiet", "--no-warnings"]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+    if let Some(client) = client {
+        args.push("--extractor-args".into());
+        args.push(format!("youtube:player_client={client}").into());
     }
-    cmd.arg(&url).kill_on_drop(true);
+    if let Some(file) = cookies {
+        args.push("--cookies".into());
+        args.push(file.into());
+    }
+    args.push(format!("https://music.youtube.com/watch?v={video_id}").into());
+    args
+}
+
+/// Lance yt-dlp et récupère l'audio sur sa sortie standard.
+async fn run_ytdlp(
+    exe: &PathBuf,
+    video_id: &str,
+    client: Option<&str>,
+    cookies: Option<&PathBuf>,
+) -> Result<Vec<u8>> {
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.env("PATH", child_path()).args(ytdlp_args(video_id, client, cookies)).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW : pas de console qui s'ouvre
     let out = cmd.output().await.context("impossible de lancer yt-dlp")?;
@@ -213,6 +244,24 @@ mod tests {
         assert_eq!(s.lines().count(), 3);
     }
 
+    #[test]
+    fn ytdlp_args_client_and_cookies() {
+        let strs =
+            |a: Vec<std::ffi::OsString>| a.into_iter().map(|s| s.into_string().unwrap()).collect::<Vec<_>>();
+
+        let fast = strs(ytdlp_args("abc", Some(FAST_CLIENT), None));
+        let i = fast.iter().position(|a| a == "--extractor-args").expect("client forcé");
+        assert_eq!(fast[i + 1], "youtube:player_client=visionos");
+        assert!(!fast.contains(&"--cookies".to_string()));
+        assert_eq!(fast.last().unwrap(), "https://music.youtube.com/watch?v=abc");
+
+        let account = strs(ytdlp_args("abc", None, Some(&PathBuf::from("c.txt"))));
+        assert!(!account.contains(&"--extractor-args".to_string()));
+        let i = account.iter().position(|a| a == "--cookies").expect("cookies");
+        assert_eq!(account[i + 1], "c.txt");
+        assert_eq!(account.last().unwrap(), "https://music.youtube.com/watch?v=abc");
+    }
+
     /// Test réseau réel : `cargo test real_fetch -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
@@ -225,6 +274,17 @@ mod tests {
         println!("{} octets en {:?}", data.len(), t.elapsed());
         let dec = rodio::Decoder::try_from(std::io::Cursor::new(data)).expect("décodage");
         println!("durée : {:?}", dec.total_duration());
+
+        // Compare le client rapide aux clients par défaut de yt-dlp.
+        let exe = ytdlp_path().expect("yt-dlp absent");
+        for client in [Some(FAST_CLIENT), None] {
+            let t = std::time::Instant::now();
+            let r = run_ytdlp(&exe, "sOS9aOIXPEk", client, None).await;
+            let ok = r
+                .map(|d| rodio::Decoder::try_from(std::io::Cursor::new(d)).is_ok())
+                .map_err(|e| format!("{e:#}"));
+            println!("client {:?} : décodable {ok:?} en {:?}", client.unwrap_or("par défaut"), t.elapsed());
+        }
     }
 
     /// Test réel avec le compte : lit `cookie.txt` à la racine du projet
@@ -286,7 +346,7 @@ mod tests {
         // Force le passage par les cookies pour vérifier ce chemin aussi.
         let exe = ytdlp_path().expect("yt-dlp absent");
         let file = CookieFile::write(&cookie).expect("fichier cookies");
-        match run_ytdlp(&exe, "sOS9aOIXPEk", Some(&file.0)).await {
+        match run_ytdlp(&exe, "sOS9aOIXPEk", None, Some(&file.0)).await {
             Ok(data) => {
                 let ok = rodio::Decoder::try_from(std::io::Cursor::new(data.clone())).is_ok();
                 println!("AUDIO (compte) : {} octets, décodable : {ok}", data.len());
