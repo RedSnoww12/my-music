@@ -3509,6 +3509,7 @@ dependencies = [
  "serde",
  "serde_json",
  "souvlaki",
+ "thiserror 2.0.21",
  "tokio",
  "tray-icon",
  "youtui-vendored-rusty_ytdl",

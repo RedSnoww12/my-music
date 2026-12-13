@@ -10,6 +10,7 @@ pub mod queue;
 
 use crate::api::{Api, Track};
 use crate::config::Config;
+use crate::error::Error;
 use crate::stream::AudioFetcher;
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
@@ -59,13 +60,13 @@ pub enum Command {
     Loaded {
         generation: u64,
         video_id: String,
-        result: Result<Arc<Vec<u8>>, String>,
+        result: Result<Arc<Vec<u8>>, Error>,
     },
     Prefetched {
         video_id: String,
         data: Option<Arc<Vec<u8>>>,
     },
-    RadioLoaded(Result<Vec<Track>, String>),
+    RadioLoaded(Result<Vec<Track>, Error>),
 }
 
 /// État lu par l'interface.
@@ -473,12 +474,12 @@ impl Controller {
         let (tx, fetcher, generation, notify_id) =
             (self.tx.clone(), self.fetcher.clone(), self.generation, track.video_id.clone());
         self.rt.spawn(async move {
-            let result = fetcher.fetch(&notify_id).await.map(Arc::new).map_err(|e| format!("{e:#}"));
+            let result = fetcher.fetch(&notify_id).await.map(Arc::new).map_err(Error::other);
             let _ = tx.send(Command::Loaded { generation, video_id: notify_id, result });
         });
     }
 
-    fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, String>) {
+    fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, Error>) {
         if generation != self.generation {
             // Réponse d'un titre abandonné : on la garde quand même en cache.
             if let Ok(data) = result {
@@ -571,7 +572,7 @@ impl Controller {
         self.radio_pending = true;
         let tx = self.tx.clone();
         self.rt.spawn(async move {
-            let r = api.radio(&seed.video_id).await.map_err(|e| format!("{e:#}"));
+            let r = api.radio(&seed.video_id).await;
             let _ = tx.send(Command::RadioLoaded(r));
         });
     }

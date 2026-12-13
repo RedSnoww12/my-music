@@ -3,7 +3,7 @@
 
 pub mod models;
 
-use anyhow::{Context, Result};
+pub use crate::error::{Error, Result};
 use futures::StreamExt;
 use std::sync::Arc;
 use ytmapi_rs::auth::BrowserToken;
@@ -41,7 +41,7 @@ impl Api {
         // Cookies refusés : la recherche et l'audio marcheraient encore (sans compte),
         // mais pas la bibliothèque. Mieux vaut renvoyer tout de suite vers la connexion.
         if session.logged_in == Some(false) {
-            anyhow::bail!("{SESSION_EXPIRED} (unauthenticated) : YouTube ne reconnaît plus ces cookies");
+            return Err(Error::SessionExpired("YouTube ne reconnaît plus ces cookies".into()));
         }
         let page_id = session.page_id;
         if page_id.is_some() {
@@ -53,7 +53,7 @@ impl Api {
             .with_browser_token_cookie(cookie.to_string())
             .build()
             .await
-            .context("connexion à YouTube Music")?;
+            .map_err(|e| Error::from(e).context("connexion à YouTube Music"))?;
         Ok(Self { yt: Arc::new(yt) })
     }
 
@@ -141,9 +141,10 @@ impl Api {
         };
         let releases = artist.top_releases;
         let tracks = match releases.songs {
-            Some(songs) => {
-                self.playlist_tracks(songs.browse_id.get_raw()).await.context("titres de l'artiste")?
-            }
+            Some(songs) => self
+                .playlist_tracks(songs.browse_id.get_raw())
+                .await
+                .map_err(|e| e.context("titres de l'artiste"))?,
             None => Vec::new(),
         };
         let albums = |list: Option<ytmapi_rs::parse::GetArtistAlbums>| -> Vec<AlbumInfo> {
@@ -193,10 +194,10 @@ impl Api {
             self.yt.search_videos(text),
         );
         let mut errors = Vec::new();
-        fn keep<T>(r: ytmapi_rs::Result<Vec<T>>, what: &str, errors: &mut Vec<String>) -> Vec<T> {
+        fn keep<T>(r: ytmapi_rs::Result<Vec<T>>, what: &str, errors: &mut Vec<Error>) -> Vec<T> {
             r.unwrap_or_else(|e| {
                 log::warn!("Recherche {what} : {e}");
-                errors.push(format!("{what} : {e}"));
+                errors.push(Error::from(e).context(what));
                 Vec::new()
             })
         }
@@ -270,7 +271,7 @@ impl Api {
             })
             .collect();
         if errors.len() == 6 {
-            anyhow::bail!("{}", errors.join(" ; "));
+            return Err(search_failed(errors));
         }
         Ok(SearchResults { artists, songs, videos, albums, playlists })
     }
@@ -343,9 +344,6 @@ mod join_tests {
 
 pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
-/// Début du message d'erreur quand YouTube ne reconnaît plus les cookies.
-pub const SESSION_EXPIRED: &str = "Session expirée";
-
 /// État de la session lu dans la page d'accueil de YouTube Music.
 #[derive(Debug, Default)]
 pub(crate) struct Session {
@@ -356,7 +354,7 @@ pub(crate) struct Session {
 }
 
 /// Lit la session (connecté ou non, chaîne active) dans la page d'accueil de YouTube Music.
-pub(crate) async fn detect_session(cookie: &str) -> Result<Session> {
+pub(crate) async fn detect_session(cookie: &str) -> anyhow::Result<Session> {
     let html = reqwest::Client::builder()
         .http2_max_header_list_size(64 * 1024)
         .build()?
@@ -389,12 +387,33 @@ fn parse_datasync_page_id(html: &str) -> Option<String> {
     (!page.is_empty() && page.chars().all(|c| c.is_ascii_digit())).then(|| page.to_string())
 }
 
-/// Heuristique : l'erreur vient-elle de cookies expirés / invalides ?
-pub fn is_auth_error(e: &anyhow::Error) -> bool {
-    let msg = format!("{e:#}").to_lowercase();
-    ["401", "unauthenticated", "sign in", "sapisid", "login required", "session expirée"]
-        .iter()
-        .any(|k| msg.contains(k))
+/// Toutes les catégories de la recherche ont échoué : une seule erreur, qui
+/// reste « session expirée » si l'une d'elles l'était.
+fn search_failed(errors: Vec<Error>) -> Error {
+    let msg = errors.iter().map(Error::message).collect::<Vec<_>>().join(" ; ");
+    if errors.iter().any(Error::is_session_expired) { Error::SessionExpired(msg) } else { Error::Other(msg) }
+}
+
+/// Seul endroit où une erreur de ytmapi-rs est classée : code 401 renvoyé par
+/// InnerTube, jeton expiré, ou à défaut un message qui parle de connexion.
+impl From<ytmapi_rs::Error> for Error {
+    fn from(e: ytmapi_rs::Error) -> Self {
+        use ytmapi_rs::error::ErrorKind;
+        let msg = e.to_string();
+        let expired = match e.into_kind() {
+            ErrorKind::OtherErrorCodeInResponse { code: 401, .. } | ErrorKind::OAuthTokenExpired { .. } => {
+                true
+            }
+            _ => mentions_auth_failure(&msg),
+        };
+        if expired { Error::SessionExpired(msg) } else { Error::Other(msg) }
+    }
+}
+
+/// Heuristique sur le texte de l'erreur : cookies expirés / invalides ?
+fn mentions_auth_failure(msg: &str) -> bool {
+    let msg = msg.to_lowercase();
+    ["401", "unauthenticated", "sign in", "sapisid", "login required"].iter().any(|k| msg.contains(k))
 }
 
 #[cfg(test)]
@@ -415,10 +434,37 @@ mod brand_tests {
         assert_eq!(p(r#"x "LOGGED_IN":false, y"#), Some(false));
         assert_eq!(p("rien"), None);
     }
+}
+
+#[cfg(test)]
+mod session_expired_tests {
+    use super::{Error, mentions_auth_failure, search_failed};
 
     #[test]
-    fn expired_session_is_auth_error() {
-        let e = anyhow::anyhow!("{} : test", super::SESSION_EXPIRED);
-        assert!(super::is_auth_error(&e));
+    fn auth_failure_messages_are_detected() {
+        for msg in [
+            "Error code 401 in response: Request is missing required authentication credential",
+            "UNAUTHENTICATED",
+            "Please sign in to continue",
+            "SAPISID cookie not found",
+            "Login required",
+        ] {
+            assert!(mentions_auth_failure(msg), "{msg}");
+        }
+    }
+
+    #[test]
+    fn other_messages_are_not_auth_failures() {
+        for msg in ["Error code 500 in response: internal error", "Web error <timeout> received.", ""] {
+            assert!(!mentions_auth_failure(msg), "{msg}");
+        }
+    }
+
+    #[test]
+    fn search_keeps_session_expired() {
+        let errors = vec![Error::Other("titres : 500".into()), Error::SessionExpired("albums : 401".into())];
+        assert_eq!(search_failed(errors), Error::SessionExpired("titres : 500 ; albums : 401".into()));
+        let errors = vec![Error::Other("titres : 500".into()), Error::Other("albums : 503".into())];
+        assert_eq!(search_failed(errors), Error::Other("titres : 500 ; albums : 503".into()));
     }
 }

@@ -4,6 +4,7 @@
 
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::config::Config;
+use crate::error::Error;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::{auth, ui};
@@ -15,13 +16,13 @@ use std::time::{Duration, Instant};
 /// Messages envoyés à l'interface par les tâches asynchrones et le système.
 pub enum UiMsg {
     ShowWindow,
-    Connected { result: Result<Api, String>, cookie: String, save: bool },
-    Library(Result<Vec<PlaylistInfo>, String>),
-    Liked(Result<Vec<Track>, String>),
-    LibraryArtists(Result<Vec<ArtistInfo>, String>),
-    Artist { id: String, result: Result<(ArtistInfo, ArtistPage), String> },
-    List { view: View, result: Result<TrackList, String> },
-    Search { query: String, result: Result<SearchResults, String> },
+    Connected { result: Result<Api, Error>, cookie: String, save: bool },
+    Library(Result<Vec<PlaylistInfo>, Error>),
+    Liked(Result<Vec<Track>, Error>),
+    LibraryArtists(Result<Vec<ArtistInfo>, Error>),
+    Artist { id: String, result: Result<(ArtistInfo, ArtistPage), Error> },
+    List { view: View, result: Result<TrackList, Error> },
+    Search { query: String, result: Result<SearchResults, Error> },
     Toast(String),
     LikeChanged { video_id: String, liked: bool },
     UpdateAvailable(crate::update::Update),
@@ -219,7 +220,7 @@ impl App {
         self.login.busy = true;
         self.login.error = None;
         self.spawn(async move {
-            let result = Api::connect(&cookie).await.map_err(|e| format!("{e:#}"));
+            let result = Api::connect(&cookie).await;
             UiMsg::Connected { result, cookie, save }
         });
     }
@@ -243,13 +244,9 @@ impl App {
     pub fn reload_library(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.library_loading = true;
-        self.spawn(
-            async move { UiMsg::Library(api.library_playlists().await.map_err(|e| format!("{e:#}"))) },
-        );
+        self.spawn(async move { UiMsg::Library(api.library_playlists().await) });
         let Some(api) = self.api.clone() else { return };
-        self.spawn(async move {
-            UiMsg::LibraryArtists(api.library_artists().await.map_err(|e| format!("{e:#}")))
-        });
+        self.spawn(async move { UiMsg::LibraryArtists(api.library_artists().await) });
     }
 
     fn open_artist(&mut self, info: ArtistInfo) {
@@ -264,7 +261,7 @@ impl App {
         });
         self.navigate(View::Artist(id.clone()));
         self.spawn(async move {
-            let result = api.artist(&id).await.map_err(|e| format!("{e:#}"));
+            let result = api.artist(&id).await;
             UiMsg::Artist { id, result }
         });
     }
@@ -272,7 +269,7 @@ impl App {
     pub fn reload_liked(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.liked_loading = true;
-        self.spawn(async move { UiMsg::Liked(api.liked_tracks().await.map_err(|e| format!("{e:#}"))) });
+        self.spawn(async move { UiMsg::Liked(api.liked_tracks().await) });
     }
 
     fn open_list(&mut self, view: View, title: String, subtitle: String, thumbnail: Option<String>) {
@@ -298,7 +295,7 @@ impl App {
                 }),
                 _ => Ok(header),
             };
-            UiMsg::List { view, result: result.map_err(|e| format!("{e:#}")) }
+            UiMsg::List { view, result }
         });
     }
 
@@ -382,7 +379,7 @@ impl App {
                         state.info = ArtistInfo { thumbnail, ..info };
                         state.page = page;
                     }
-                    Err(e) => state.error = Some(e),
+                    Err(e) => state.error = Some(e.to_string()),
                 }
             }
             UiMsg::List { view, result } => {
@@ -392,7 +389,7 @@ impl App {
                 self.list.loading = false;
                 match result {
                     Ok(list) => self.list.list = list,
-                    Err(e) => self.list.error = Some(e),
+                    Err(e) => self.list.error = Some(e.to_string()),
                 }
             }
             UiMsg::Search { query, result } => {
@@ -405,7 +402,7 @@ impl App {
                         self.search.results = Some(r);
                         self.search.error = None;
                     }
-                    Err(e) => self.search.error = Some(e),
+                    Err(e) => self.search.error = Some(e.to_string()),
                 }
             }
             UiMsg::Toast(msg) => self.toast(msg),
@@ -424,12 +421,13 @@ impl App {
         }
     }
 
-    fn report_error(&mut self, what: &str, e: String) {
-        if api::is_auth_error(&anyhow::anyhow!(e.clone())) {
-            self.toast("Session expirée : reconnecte-toi.");
-            self.view = View::Login;
-        } else {
-            self.toast(format!("{what} : {e}"));
+    fn report_error(&mut self, what: &str, e: Error) {
+        match e {
+            Error::SessionExpired(_) => {
+                self.toast("Session expirée : reconnecte-toi.");
+                self.view = View::Login;
+            }
+            Error::Other(e) => self.toast(format!("{what} : {e}")),
         }
     }
 
@@ -497,7 +495,7 @@ impl App {
                 self.search.last_query = query.clone();
                 self.search.loading = true;
                 self.spawn(async move {
-                    let result = api.search(&query).await.map_err(|e| format!("{e:#}"));
+                    let result = api.search(&query).await;
                     UiMsg::Search { query, result }
                 });
             }
@@ -547,13 +545,13 @@ impl App {
     }
 }
 
-fn friendly_login_error(e: &str) -> String {
-    if api::is_auth_error(&anyhow::anyhow!(e.to_string())) {
-        "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à nouveau depuis une \
-         fenêtre de navigation privée, puis ferme-la tout de suite (étapes ci-dessus)."
-            .into()
-    } else {
-        format!("Connexion impossible : {e}")
+fn friendly_login_error(e: &Error) -> String {
+    match e {
+        Error::SessionExpired(_) => "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à \
+                                     nouveau depuis une fenêtre de navigation privée, puis ferme-la tout de \
+                                     suite (étapes ci-dessus)."
+            .into(),
+        Error::Other(e) => format!("Connexion impossible : {e}"),
     }
 }
 
