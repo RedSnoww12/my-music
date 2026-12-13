@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/RedSnoww12/my-music/compare/v0.3.0...v0.3.1) (2026-12-13)
+
+
+### ⚡ Performances
+
+* **audio:** démarrer la lecture sans l'attente imposée par YouTube ([#45](https://github.com/RedSnoww12/my-music/issues/45)) ([c49ea39](https://github.com/RedSnoww12/my-music/commit/c49ea39266226b5faac45b5f8ae1cccf5c93e75f2019b8010d0764cbc9d24b18))
+
 ## [0.3.0](https://github.com/RedSnoww12/my-music/compare/v0.2.0...v0.3.0) (2026-12-12)
 
 
