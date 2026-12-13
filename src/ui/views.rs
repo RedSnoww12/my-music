@@ -4,7 +4,7 @@ use super::{PlayerView, ROW_HEIGHT, RowCtx, rounded_cover, section_title, theme,
 use crate::api::{AlbumInfo, ArtistInfo, PlaylistInfo, Track, resize_google_thumb};
 use crate::app::{Action, App, Collection, View};
 use crate::player::Command;
-use egui::{RichText, Ui, vec2};
+use egui::{Color32, RichText, Ui, vec2};
 use widgets::Kind;
 
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -14,29 +14,37 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         View::Library => library(app, ui, actions),
         View::Liked => {
             let header = Header {
+                kind: "Playlist",
                 title: "Titres aimés",
                 subtitle: "Ta playlist « J'aime » de YouTube Music",
-                thumbnail: None,
+                cover: HeaderCover::Liked,
                 loading: app.liked_loading,
                 error: None,
-                round: false,
+                stats: true,
             };
-            let refresh = list_view(app, ui, pv, header, &app.liked, actions);
-            if refresh || ui.input(|i| i.key_pressed(egui::Key::F5)) {
+            let mut filter = std::mem::take(&mut app.list_filter);
+            let refresh = list_view(app, ui, pv, header, &app.liked, &mut filter, actions);
+            app.list_filter = filter;
+            if refresh || refresh_key(ui) {
                 app.reload_liked();
             }
         }
         View::Playlist(_) | View::Album(_) => {
+            let mut filter = std::mem::take(&mut app.list_filter);
             let list = &app.list;
             let header = Header {
+                kind: if matches!(list.view, View::Album(_)) { "Album" } else { "Playlist" },
                 title: &list.list.title,
                 subtitle: &list.list.subtitle,
-                thumbnail: list.list.thumbnail.as_deref(),
+                cover: HeaderCover::Square(list_cover(list.list.thumbnail.as_deref(), &list.list.tracks)),
                 loading: list.loading,
                 error: list.error.as_deref(),
-                round: false,
+                stats: true,
             };
-            if list_view(app, ui, pv, header, &list.list.tracks, actions) {
+            let refresh = list_view(app, ui, pv, header, &list.list.tracks, &mut filter, actions);
+            app.list_filter = filter;
+            let list = &app.list;
+            if refresh || refresh_key(ui) {
                 let (title, subtitle, thumbnail) =
                     (list.list.title.clone(), list.list.subtitle.clone(), list.list.thumbnail.clone());
                 actions.push(match &list.view {
@@ -62,7 +70,36 @@ fn row_ctx<'a>(app: &'a App, pv: &'a PlayerView) -> RowCtx<'a> {
         library: &app.library,
         liked_ids: &app.liked_ids,
         current_id: pv.current.as_ref().map(|t| t.video_id.as_str()),
+        album_column: false,
     }
+}
+
+/// F5 : rafraîchir la page (sauf pendant une saisie).
+fn refresh_key(ui: &Ui) -> bool {
+    !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F5))
+}
+
+/// Pochette d'en-tête d'une liste : la sienne, sinon celle du premier titre.
+fn list_cover(thumbnail: Option<&str>, tracks: &[Track]) -> Option<String> {
+    thumbnail
+        .or_else(|| tracks.first().and_then(|t| t.thumbnail.as_deref()))
+        .map(|u| resize_google_thumb(u, 300))
+}
+
+/// Teinte du haut de la zone centrale : couleur dominante de la pochette de
+/// la page ouverte, une fois calculée.
+pub fn header_tint(app: &App) -> Option<Color32> {
+    let url = match &app.view {
+        View::Liked => return super::cover_color::background([165, 139, 255]),
+        View::Playlist(_) | View::Album(_) => {
+            list_cover(app.list.list.thumbnail.as_deref(), &app.list.list.tracks)
+        }
+        View::Artist(_) => {
+            app.artist.as_ref()?.info.thumbnail.as_deref().map(|u| resize_google_thumb(u, 300))
+        }
+        _ => None,
+    }?;
+    app.cover_colors.get(&app.ctx, &app.rt, &url)
 }
 
 // ---------------------------------------------------------------------------
@@ -181,26 +218,26 @@ fn artist(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
     let Some(state) = &app.artist else { return };
     let subtitle = subscribers_label(&state.info.subtitle);
     let header = Header {
+        kind: "Artiste",
         title: &state.info.name,
         subtitle: &subtitle,
-        thumbnail: state.info.thumbnail.as_deref(),
+        cover: HeaderCover::Round(state.info.thumbnail.as_deref().map(|u| resize_google_thumb(u, 300))),
         loading: state.loading,
         error: state.error.as_deref(),
-        round: true,
+        stats: false,
     };
     let page = &state.page;
     let tracks = &page.tracks;
-    let refresh = list_header(ui, header, tracks, actions);
-    ui.add_space(8.0);
-    ui.separator();
 
-    let ctx = row_ctx(app, pv);
+    let ctx = RowCtx { album_column: true, ..row_ctx(app, pv) };
     let mut toggle_all = false;
+    let mut refresh = false;
     egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
         ui,
         |ui| {
+            refresh = list_header(ui, header, tracks, None, actions);
             if !tracks.is_empty() {
-                section_title(ui, "Titres");
+                section_title(ui, "Populaires");
                 let shown = if state.show_all { tracks.len() } else { tracks.len().min(TOP_TRACKS) };
                 for (i, t) in tracks.iter().enumerate().take(shown) {
                     if track_row(ui, &ctx, t, Some(i + 1), actions, |_, _| {}) {
@@ -230,7 +267,7 @@ fn artist(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
             }
         },
     );
-    if refresh || ui.input(|i| i.key_pressed(egui::Key::F5)) {
+    if refresh || refresh_key(ui) {
         actions.push(Action::OpenArtist(state.info.clone()));
     }
     if toggle_all && let Some(state) = &mut app.artist {
@@ -302,17 +339,36 @@ fn playlist_cards(ui: &mut Ui, playlists: &[PlaylistInfo], actions: &mut Vec<Act
 
 // ---------------------------------------------------------------------------
 
-struct Header<'a> {
-    title: &'a str,
-    subtitle: &'a str,
-    thumbnail: Option<&'a str>,
-    loading: bool,
-    error: Option<&'a str>,
-    /// Image ronde (artiste).
-    round: bool,
+/// Image de l'en-tête d'une page.
+enum HeaderCover {
+    /// Pochette carrée (playlist, album).
+    Square(Option<String>),
+    /// Photo ronde (artiste).
+    Round(Option<String>),
+    /// Carré violet au cœur (titres aimés).
+    Liked,
 }
 
-/// Vue d'une liste de titres (playlist, album, titres aimés).
+struct Header<'a> {
+    /// « Playlist », « Album », « Artiste ».
+    kind: &'a str,
+    title: &'a str,
+    subtitle: &'a str,
+    cover: HeaderCover,
+    loading: bool,
+    error: Option<&'a str>,
+    /// Nombre de titres et durée totale dans les infos (pas pour un artiste).
+    stats: bool,
+}
+
+/// Côté de l'image d'en-tête.
+const HEADER_COVER: f32 = 200.0;
+
+/// Largeur du champ « Filtrer ».
+const FILTER_W: f32 = 250.0;
+
+/// Vue d'une liste de titres (playlist, album, titres aimés) : en-tête,
+/// colonnes, titres filtrés par `filter`. Tout défile ensemble.
 /// Renvoie `true` si l'utilisateur a demandé à rafraîchir.
 fn list_view(
     app: &App,
@@ -320,88 +376,228 @@ fn list_view(
     pv: &PlayerView,
     header: Header,
     tracks: &[Track],
+    filter: &mut String,
     actions: &mut Vec<Action>,
 ) -> bool {
-    let refresh = list_header(ui, header, tracks, actions);
-    ui.add_space(8.0);
-    ui.separator();
-
-    let ctx = row_ctx(app, pv);
-    let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .content_margin(super::scroll_margin())
-        .show_rows(ui, row_h, tracks.len(), |ui, range| {
-            for i in range {
+    let ctx = RowCtx { album_column: true, ..row_ctx(app, pv) };
+    let mut refresh = false;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
+        ui,
+        |ui| {
+            let loading = header.loading;
+            refresh = list_header(ui, header, tracks, Some(filter), actions);
+            super::column_header(ui, ctx.album_column);
+            let shown = filtered(tracks, filter);
+            for &i in &shown {
                 if track_row(ui, &ctx, &tracks[i], Some(i + 1), actions, |_, _| {}) {
                     actions.push(Action::PlayList(tracks.to_vec(), i));
                 }
             }
-        });
+            if shown.is_empty() && !loading {
+                ui.add_space(24.0);
+                let msg = if tracks.is_empty() {
+                    "Cette liste est vide.".to_string()
+                } else {
+                    format!("Aucun titre ne correspond à « {} ».", filter.trim())
+                };
+                ui.vertical_centered(|ui| ui.label(RichText::new(msg).color(theme::MUTED)));
+            }
+        },
+    );
     refresh
 }
 
-/// En-tête d'une liste : image, titre, boutons de lecture.
+/// Indices des titres qui contiennent `filter` (titre, artiste ou album,
+/// sans tenir compte de la casse). Filtre vide : tous les titres.
+fn filtered(tracks: &[Track], filter: &str) -> Vec<usize> {
+    let needle = filter.trim().to_lowercase();
+    if needle.is_empty() {
+        return (0..tracks.len()).collect();
+    }
+    let matches = |s: &str| s.to_lowercase().contains(&needle);
+    (0..tracks.len())
+        .filter(|&i| {
+            let t = &tracks[i];
+            matches(&t.title) || matches(&t.artist) || t.album.as_deref().is_some_and(matches)
+        })
+        .collect()
+}
+
+/// Ligne d'infos sous le titre : sous-titre de YouTube Music (sans son
+/// propre décompte, souvent en anglais), nombre de titres, durée totale.
+fn meta_line(subtitle: &str, tracks: &[Track]) -> String {
+    let is_count = |part: &str| {
+        let lower = part.to_lowercase();
+        part.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && ["track", "song", "titre", "morceau", "chanson"].iter().any(|w| lower.contains(w))
+    };
+    let mut parts: Vec<String> = subtitle
+        .split(['•', '·'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && !is_count(p))
+        .map(str::to_owned)
+        .collect();
+    match tracks.len() {
+        0 => {}
+        1 => parts.push("1 titre".into()),
+        n => parts.push(format!("{n} titres")),
+    }
+    parts.extend(total_duration(tracks));
+    parts.join(" · ")
+}
+
+/// Durée totale lisible : « 42 min », « 1 h 05 min ». `None` si inconnue.
+fn total_duration(tracks: &[Track]) -> Option<String> {
+    let secs: u64 = tracks.iter().filter_map(|t| t.duration).sum();
+    if secs == 0 {
+        return None;
+    }
+    let mins = secs.div_ceil(60);
+    Some(if mins >= 60 { format!("{} h {:02} min", mins / 60, mins % 60) } else { format!("{mins} min") })
+}
+
+/// En-tête d'une page : grande image, type, titre, infos, puis boutons
+/// (lecture, aléatoire, file, « ⋯ ») et, pour les listes, le champ « Filtrer ».
 /// Renvoie `true` si l'utilisateur a demandé à rafraîchir.
-fn list_header(ui: &mut Ui, header: Header, tracks: &[Track], actions: &mut Vec<Action>) -> bool {
-    const COVER: f32 = 132.0;
+fn list_header(
+    ui: &mut Ui,
+    header: Header,
+    tracks: &[Track],
+    filter: Option<&mut String>,
+    actions: &mut Vec<Action>,
+) -> bool {
     let mut refresh = false;
     ui.horizontal(|ui| {
-        let thumb = header
-            .thumbnail
-            .or_else(|| tracks.first().and_then(|t| t.thumbnail.as_deref()))
-            .map(|u| resize_google_thumb(u, 300));
-        let radius = if header.round { COVER / 2.0 } else { 4.0 };
-        rounded_cover(ui, thumb.as_deref(), COVER, radius);
-        ui.vertical(|ui| {
+        let radius = theme::RADIUS_L;
+        match &header.cover {
+            HeaderCover::Square(url) => {
+                rounded_cover(ui, url.as_deref(), HEADER_COVER, radius);
+            }
+            HeaderCover::Round(url) => {
+                rounded_cover(ui, url.as_deref(), HEADER_COVER, HEADER_COVER / 2.0);
+            }
+            HeaderCover::Liked => super::home::liked_tile(ui, HEADER_COVER, radius),
+        }
+        ui.add_space(12.0);
+        // Texte aligné en bas de l'image (ordre inversé : on part du bas).
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            vec2(width, HEADER_COVER),
+            egui::Layout::bottom_up(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let meta = meta_line(header.subtitle, if header.stats { tracks } else { &[] });
+                ui.add(
+                    egui::Label::new(
+                        theme::text(meta, theme::size::BODY, theme::weight::MEDIUM).color(theme::MUTED),
+                    )
+                    .truncate(),
+                );
+                ui.add_space(4.0);
+                let size = title_size(ui, header.title, width);
+                ui.add(
+                    egui::Label::new(theme::text(header.title, size, theme::weight::EXTRABOLD)).truncate(),
+                );
+                ui.label(
+                    theme::text(header.kind, theme::size::SMALL, theme::weight::SEMIBOLD).color(theme::TEXT),
+                );
+            },
+        );
+    });
+    if let Some(err) = header.error {
+        ui.add_space(8.0);
+        ui.colored_label(theme::DANGER, err);
+    }
+    ui.add_space(20.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let enabled = !tracks.is_empty();
+        let tip = if enabled { "Tout lire" } else { "Rien à lire" };
+        let play = widgets::round_button(ui, theme::icon::PLAY, theme::ACCENT, theme::ON_ACCENT, 56.0, tip);
+        if play.clicked() && enabled {
+            actions.push(Action::Player(Command::SetShuffle(false)));
+            actions.push(Action::PlayList(tracks.to_vec(), 0));
+        }
+        ui.add_space(6.0);
+        if widgets::icon_button(ui, theme::icon::SHUFFLE, false, false, "Lecture aléatoire").clicked()
+            && enabled
+        {
+            actions.push(Action::PlayShuffled(tracks.to_vec()));
+        }
+        if widgets::icon_button(ui, theme::icon::LIST_PLUS, false, false, "Ajouter à la file").clicked()
+            && enabled
+        {
+            actions.push(Action::Enqueue(tracks.to_vec()));
+        }
+        let more = widgets::icon_button(ui, theme::icon::DOTS_THREE, false, false, "Plus d'options");
+        egui::Popup::menu(&more).show(|ui| {
+            if ui
+                .button((theme::ic(theme::icon::ARROW_CLOCKWISE, theme::size::BODY), "Rafraîchir (F5)"))
+                .clicked()
+            {
+                refresh = true;
+                ui.close();
+            }
+        });
+        if header.loading {
             ui.add_space(6.0);
-            ui.label(theme::text(header.title, theme::size::HEADING, theme::weight::EXTRABOLD));
-            ui.label(RichText::new(header.subtitle).color(theme::MUTED));
-            ui.label(RichText::new(format!("{} titres", tracks.len())).color(theme::MUTED).small());
-            ui.add_space(6.0);
+            ui.spinner();
+        }
+        if let Some(filter) = filter {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let size = vec2(FILTER_W, 36.0);
+                ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    filter_field(ui, filter);
+                });
+            });
+        }
+    });
+    ui.add_space(12.0);
+    refresh
+}
+
+/// Taille du titre de l'en-tête : grande s'il tient sur la largeur.
+fn title_size(ui: &Ui, title: &str, width: f32) -> f32 {
+    const BIG: f32 = 44.0;
+    let galley =
+        widgets::line(ui.painter(), title, BIG, theme::weight::EXTRABOLD, theme::TEXT, f32::INFINITY);
+    if galley.size().x <= width { BIG } else { theme::size::HEADING }
+}
+
+/// Champ « Filtrer » : loupe, saisie, croix pour vider. Ctrl+F y place le
+/// curseur, Échap le vide.
+fn filter_field(ui: &mut Ui, filter: &mut String) {
+    egui::Frame::new()
+        .fill(Color32::from_white_alpha(16))
+        .corner_radius(theme::RADIUS_PILL)
+        .inner_margin(egui::Margin::symmetric(12, 4))
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let enabled = !tracks.is_empty();
-                if widgets::button(ui, Kind::Primary, Some(theme::icon::PLAY), "Tout lire", enabled).clicked()
-                {
-                    actions.push(Action::Player(Command::SetShuffle(false)));
-                    actions.push(Action::PlayList(tracks.to_vec(), 0));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(theme::ic(theme::icon::MAGNIFYING_GLASS, 16.0).color(theme::MUTED));
+                let edit = ui.add(
+                    egui::TextEdit::singleline(filter)
+                        .hint_text("Filtrer")
+                        .frame(egui::Frame::NONE)
+                        .desired_width(180.0),
+                );
+                if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+                    edit.request_focus();
                 }
-                if widgets::button(ui, Kind::Secondary, Some(theme::icon::SHUFFLE), "Aléatoire", enabled)
-                    .clicked()
-                {
-                    actions.push(Action::PlayShuffled(tracks.to_vec()));
+                if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    filter.clear();
+                    edit.surrender_focus();
                 }
-                if widgets::button(
-                    ui,
-                    Kind::Secondary,
-                    Some(theme::icon::LIST_PLUS),
-                    "Ajouter à la file",
-                    enabled,
-                )
-                .clicked()
-                {
-                    actions.push(Action::Enqueue(tracks.to_vec()));
-                }
-                if header.loading {
-                    ui.spinner();
-                } else if widgets::icon_button(
-                    ui,
-                    theme::icon::ARROW_CLOCKWISE,
-                    false,
-                    false,
-                    "Rafraîchir (F5)",
-                )
-                .clicked()
-                {
-                    refresh = true;
+                let clear = ui.add_visible(
+                    !filter.is_empty(),
+                    egui::Button::new(theme::ic(theme::icon::X, 14.0).color(theme::MUTED)).frame(false),
+                );
+                if clear.on_hover_text("Effacer").clicked() {
+                    filter.clear();
                 }
             });
         });
-    });
-    if let Some(err) = header.error {
-        ui.colored_label(theme::DANGER, err);
-    }
-    refresh
 }
 
 fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -429,6 +625,7 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
         liked_ids: &app.liked_ids,
         // Dans la file, on surligne par position (un titre peut apparaître deux fois).
         current_id: None,
+        album_column: false,
     };
     let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
     egui::ScrollArea::vertical()
@@ -560,5 +757,58 @@ mod tests {
         assert_eq!(l("1,2\u{a0}M"), "1,2\u{a0}M abonnés");
         assert_eq!(l("7.24M subscribers"), "7.24M subscribers");
         assert_eq!(l(""), "Artiste");
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::{filtered, meta_line, total_duration};
+
+    #[test]
+    fn meta_line_replaces_the_api_count() {
+        let one = [track("a", "b", None, Some(125))];
+        assert_eq!(meta_line("RedSnoww • 14 tracks", &one), "RedSnoww · 1 titre · 3 min");
+        assert_eq!(meta_line("Album • 2015", &[]), "Album · 2015");
+        assert_eq!(meta_line("", &[one[0].clone(), one[0].clone()]), "2 titres · 5 min");
+        // Un nom qui commence par un chiffre n'est pas un décompte.
+        assert_eq!(meta_line("50 Cent", &[]), "50 Cent");
+    }
+    use crate::api::Track;
+
+    fn track(title: &str, artist: &str, album: Option<&str>, duration: Option<u64>) -> Track {
+        Track {
+            video_id: title.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: album.map(Into::into),
+            duration,
+            thumbnail: None,
+        }
+    }
+
+    #[test]
+    fn filter_matches_title_artist_and_album() {
+        let tracks = [
+            track("Let It Happen", "Tame Impala", Some("Currents"), None),
+            track("Nightcall", "Kavinsky", Some("OutRun"), None),
+            track("Intro", "The xx", None, None),
+        ];
+        assert_eq!(filtered(&tracks, ""), [0, 1, 2]);
+        assert_eq!(filtered(&tracks, "  "), [0, 1, 2]);
+        assert_eq!(filtered(&tracks, "HAPPEN"), [0]);
+        assert_eq!(filtered(&tracks, "kavinsky"), [1]);
+        assert_eq!(filtered(&tracks, "currents "), [0]);
+        assert_eq!(filtered(&tracks, "t"), [0, 1, 2]);
+        assert!(filtered(&tracks, "zzz").is_empty());
+    }
+
+    #[test]
+    fn total_duration_is_readable() {
+        let t = |d| track("a", "b", None, d);
+        assert_eq!(total_duration(&[]), None);
+        assert_eq!(total_duration(&[t(None)]), None);
+        assert_eq!(total_duration(&[t(Some(30))]).as_deref(), Some("1 min"));
+        assert_eq!(total_duration(&[t(Some(200)), t(None), t(Some(400))]).as_deref(), Some("10 min"));
+        assert_eq!(total_duration(&[t(Some(3600)), t(Some(300))]).as_deref(), Some("1 h 05 min"));
     }
 }

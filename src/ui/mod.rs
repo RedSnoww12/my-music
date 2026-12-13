@@ -1,6 +1,7 @@
 //! Dessin de l'interface. Chaque vue reçoit l'application en lecture et
 //! pousse des [`Action`] que `App` applique ensuite.
 
+pub mod cover_color;
 pub mod home;
 pub mod login;
 pub mod player_bar;
@@ -13,7 +14,7 @@ use crate::api::{PlaylistInfo, Track, format_duration};
 use crate::app::{Action, App, View};
 use crate::config::Config;
 use crate::player::Command;
-use egui::{Align2, Color32, RichText, Sense, Ui, Vec2, vec2};
+use egui::{Align2, Color32, FontId, RichText, Sense, Ui, Vec2, vec2};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -59,6 +60,13 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     }
     handle_shortcuts(ui, &pv, actions);
 
+    // Haut de la zone centrale teinté par la pochette de la page ouverte,
+    // avec un fondu quand la couleur arrive ou change.
+    let target = views::header_tint(app).unwrap_or(theme::TINT);
+    let tint = animate_color(ui.ctx(), egui::Id::unique("content_tint"), target);
+    let collection = matches!(app.view, View::Liked | View::Playlist(_) | View::Album(_) | View::Artist(_));
+    let fade = if collection { 420.0 } else { 260.0 };
+
     let gap = theme::GAP as i8;
     egui::Panel::left("sidebar")
         .exact_size(SIDEBAR_W)
@@ -78,7 +86,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(gap)))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            paint_content_background(ui.painter(), rect);
+            paint_content_background(ui.painter(), rect, tint, fade);
             let inner = egui::Rect::from_min_max(
                 rect.min + vec2(28.0, 22.0),
                 egui::pos2(rect.right() - 20.0, rect.bottom()),
@@ -107,24 +115,30 @@ pub fn scroll_margin() -> egui::Margin {
     egui::Margin { bottom: PLAYER_SPACE, right: 8, ..Default::default() }
 }
 
-/// Fond de la zone centrale : panneau arrondi, violet en haut qui s'efface
-/// sur 260 px.
-fn paint_content_background(painter: &egui::Painter, rect: egui::Rect) {
+/// Fond de la zone centrale : panneau arrondi, teinté (`tint`) en haut et
+/// qui s'efface sur `height` px.
+fn paint_content_background(painter: &egui::Painter, rect: egui::Rect, tint: Color32, height: f32) {
     let r = theme::RADIUS_XL;
     painter.rect_filled(rect, r, theme::CONTENT);
     let top = egui::Rect::from_min_size(rect.min, vec2(rect.width(), f32::from(r)));
-    painter.rect_filled(top, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::TINT);
+    painter.rect_filled(top, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, tint);
     let fade = egui::Rect::from_min_max(
         egui::pos2(rect.left(), top.bottom()),
-        egui::pos2(rect.right(), (rect.top() + 260.0).min(rect.bottom())),
+        egui::pos2(rect.right(), (rect.top() + height).min(rect.bottom())),
     );
     if fade.height() > 0.0 {
         painter.add(egui::Shape::gradient_rect(
             fade,
             egui::epaint::Direction::TopDown,
-            [theme::TINT, theme::CONTENT],
+            [tint, theme::CONTENT],
         ));
     }
+}
+
+/// Couleur qui glisse vers `target` en 0,4 s (un canal animé par composante).
+fn animate_color(ctx: &egui::Context, id: egui::Id, target: Color32) -> Color32 {
+    let ch = |i: usize, v: u8| ctx.animate_value_with_time(id.with(i), f32::from(v), 0.4).round() as u8;
+    Color32::from_rgb(ch(0, target.r()), ch(1, target.g()), ch(2, target.b()))
 }
 
 fn handle_shortcuts(ui: &Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -241,9 +255,52 @@ pub struct RowCtx<'a> {
     pub library: &'a [PlaylistInfo],
     pub liked_ids: &'a HashSet<String>,
     pub current_id: Option<&'a str>,
+    /// Album dans sa propre colonne (pages de listes) plutôt que sous le titre.
+    pub album_column: bool,
 }
 
 pub const ROW_HEIGHT: f32 = 54.0;
+
+/// Marge intérieure gauche et droite d'une ligne de titre.
+const ROW_PAD: f32 = 8.0;
+/// Case du numéro.
+const NUM_W: f32 = 28.0;
+/// Bloc de droite (♥, durée, ⋯).
+const RIGHT_W: f32 = 170.0;
+/// Distance entre le bord droit intérieur et le centre de la durée.
+const DURATION_CENTER: f32 = 36.0 + 2.0 + 22.0;
+
+/// Largeur de la colonne « Album » pour une ligne de `width` px, ou `None`
+/// si la place manque (fenêtre étroite) : l'album repasse sous le titre.
+pub fn album_column(width: f32) -> Option<f32> {
+    (width >= 700.0).then(|| (width * 0.28).clamp(140.0, 320.0))
+}
+
+/// En-têtes des colonnes (#, Titre, Album, durée), alignés sur [`track_row`].
+pub fn column_header(ui: &mut Ui, with_album: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let painter = ui.painter();
+    let font = FontId::proportional(theme::size::SMALL);
+    let y = rect.center().y - 2.0;
+    let left = rect.left() + ROW_PAD;
+    let label = |x: f32, text: &str, align: Align2| {
+        painter.text(egui::pos2(x, y), align, text, font.clone(), theme::MUTED);
+    };
+    label(left + NUM_W / 2.0, "#", Align2::CENTER_CENTER);
+    label(left + NUM_W + 8.0, "Titre", Align2::LEFT_CENTER);
+    if with_album && let Some(w) = album_column(rect.width()) {
+        label(rect.right() - ROW_PAD - RIGHT_W - w, "Album", Align2::LEFT_CENTER);
+    }
+    painter.text(
+        egui::pos2(rect.right() - ROW_PAD - DURATION_CENTER, y),
+        Align2::CENTER_CENTER,
+        theme::icon::CLOCK,
+        FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+        theme::MUTED,
+    );
+    let line_y = rect.bottom() - 4.0;
+    painter.hline(rect.x_range(), line_y, egui::Stroke::new(1.0, theme::BORDER));
+}
 
 /// Une ligne de titre cliquable : renvoie `true` si on a cliqué dessus.
 /// Au survol apparaissent ▶ (à la place du numéro), ♥ et ⋯ ; le clic droit
@@ -269,14 +326,15 @@ pub fn track_row(
     let base = if is_current { theme::SELECTED } else { Color32::TRANSPARENT };
     ui.painter().rect_filled(rect, theme::RADIUS_M, widgets::mix(base, theme::SELECTED, t));
 
+    let album_w = if ctx.album_column { album_column(width) } else { None };
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(8.0, 5.0)))
+            .max_rect(rect.shrink2(vec2(ROW_PAD, 5.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let mut play = false;
     if let Some(n) = number {
-        let (cell, _) = child.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+        let (cell, _) = child.allocate_exact_size(vec2(NUM_W, 28.0), Sense::hover());
         let painter = child.painter();
         let icon_font = |family: &str| egui::FontId::new(16.0, egui::FontFamily::Name(family.into()));
         if hovered {
@@ -309,8 +367,7 @@ pub fn track_row(
         }
     }
     cover(&mut child, track.thumbnail.as_deref(), 42.0);
-    let right_width = 170.0;
-    let text_width = (child.available_width() - right_width).max(80.0);
+    let text_width = (child.available_width() - RIGHT_W - album_w.unwrap_or(0.0)).max(80.0);
     child.allocate_ui_with_layout(vec2(text_width, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(text_width);
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -318,11 +375,20 @@ pub fn track_row(
             .color(if is_current { theme::ACCENT } else { theme::TEXT });
         ui.add(egui::Label::new(title).truncate());
         let sub = match &track.album {
-            Some(a) if !a.is_empty() => format!("{} • {}", track.artist, a),
+            Some(a) if !a.is_empty() && album_w.is_none() => format!("{} • {}", track.artist, a),
             _ => track.artist.clone(),
         };
         ui.add(egui::Label::new(RichText::new(sub).color(theme::MUTED)).truncate());
     });
+    if let Some(w) = album_w
+        && let Some(album) = track.album.as_deref()
+    {
+        let painter = ui.painter();
+        let x = rect.right() - ROW_PAD - RIGHT_W - w;
+        let galley =
+            widgets::line(painter, album, theme::size::BODY, theme::weight::REGULAR, theme::MUTED, w - 16.0);
+        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::MUTED);
+    }
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         // Identifiant fixe : le menu reste ouvert quand la souris quitte la ligne.
@@ -419,8 +485,15 @@ pub fn section_title(ui: &mut Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::square_crop;
+    use super::{album_column, square_crop};
     use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn album_column_only_when_wide() {
+        assert_eq!(album_column(600.0), None);
+        assert_eq!(album_column(700.0), Some(196.0));
+        assert_eq!(album_column(2000.0), Some(320.0));
+    }
 
     #[test]
     fn crop_keeps_the_center_square() {

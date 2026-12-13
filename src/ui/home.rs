@@ -144,7 +144,7 @@ fn resume_card(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action
 }
 
 /// Carré violet avec un cœur : la playlist « Titres aimés ».
-fn liked_tile(ui: &mut Ui, side: f32, radius: impl Into<CornerRadius>) {
+pub fn liked_tile(ui: &mut Ui, side: f32, radius: impl Into<CornerRadius>) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, radius, theme::ACCENT);

@@ -3,7 +3,7 @@
 //! que pendant l'animation, donc rien ne tourne au repos.
 
 use super::theme::{self, size, weight};
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 /// Durée des fondus de survol, en secondes.
 const FADE: f32 = 0.12;
@@ -30,8 +30,6 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 pub enum Kind {
     /// Pilule violette : l'action principale de l'écran.
     Primary,
-    /// Contour fin : actions secondaires.
-    Secondary,
     /// Sans fond, fond léger au survol.
     Ghost,
 }
@@ -59,11 +57,6 @@ pub fn button(ui: &mut Ui, kind: Kind, icon: Option<&str>, label: &str, enabled:
         Kind::Primary => {
             let fill = mix(theme::ACCENT, Color32::WHITE, 0.18 * t);
             painter.rect_filled(rect, radius, fill);
-        }
-        Kind::Secondary => {
-            painter.rect_filled(rect, radius, mix(Color32::TRANSPARENT, theme::HOVER, t));
-            let stroke = Stroke::new(1.0, mix(theme::BORDER, theme::MUTED, t));
-            painter.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
         }
         Kind::Ghost => {
             painter.rect_filled(rect, radius, mix(Color32::TRANSPARENT, theme::HOVER, t));

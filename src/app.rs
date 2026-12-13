@@ -158,6 +158,10 @@ pub struct App {
     pub update: Option<crate::update::Update>,
     /// Playlists, albums et artistes ouverts récemment (accueil).
     pub history: History,
+    /// Couleur dominante des pochettes (haut des pages teinté).
+    pub cover_colors: ui::cover_color::CoverColors,
+    /// Texte du champ « Filtrer » de la liste ouverte.
+    pub list_filter: String,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -225,6 +229,8 @@ impl App {
             queue_cache: (u64::MAX, Vec::new()),
             update: None,
             history,
+            cover_colors: Default::default(),
+            list_filter: String::new(),
             media,
             _tray: tray,
             hidden: false,
@@ -400,6 +406,7 @@ impl App {
 
     fn navigate(&mut self, view: View) {
         if view != self.view {
+            self.list_filter.clear();
             // Libère les pochettes de la vue précédente pour garder peu de RAM.
             self.ctx.forget_all_images();
         }
