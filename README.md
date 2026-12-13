@@ -38,13 +38,10 @@ Ta musique, tes playlists, tes titres aimés, sans garder un navigateur de 1 Go 
 [Installation](#-installation) ·
 [Connexion](#-connexion) ·
 [Fonctionnalités](#-fonctionnalités) ·
+[Aperçu](#-aperçu) ·
 [Compiler](#%EF%B8%8F-compiler) ·
 [Architecture](#-architecture) ·
 [FAQ](#-faq)
-
-<br><br>
-
-<img src="assets/screenshots/accueil.jpg" alt="Accueil de My Music : reprise de la lecture, raccourcis et écoutés récemment" width="900">
 
 </div>
 
@@ -79,13 +76,11 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 
 ## 📸 Aperçu
 
-| Album ou playlist | En lecture |
+| Accueil | Album ou playlist |
 |---|---|
-| ![Page d'un album avec sa pochette, ses boutons de lecture et la liste des titres](assets/screenshots/album.jpg) | ![Vue « En lecture » en plein écran avec la pochette et les titres à suivre](assets/screenshots/en-lecture.jpg) |
-
-| Le menu « ⋯ » du lecteur |
-|---|
-| ![Menu du lecteur flottant : aléatoire, répéter, radio, volume, file d'attente](assets/screenshots/menu.jpg) |
+| ![Accueil : reprise de la lecture, raccourcis et écoutés récemment](assets/screenshots/accueil.jpg) | ![Page d'un album avec sa pochette, ses boutons de lecture et la liste des titres](assets/screenshots/album.jpg) |
+| **En lecture** | **Le menu « ⋯ » du lecteur** |
+| ![Vue « En lecture » en plein écran avec la pochette et les titres à suivre](assets/screenshots/en-lecture.jpg) | ![Menu du lecteur flottant : aléatoire, répéter, radio, volume, file d'attente](assets/screenshots/menu.jpg) |
 
 ## 📦 Installation
 
