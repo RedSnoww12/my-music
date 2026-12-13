@@ -272,6 +272,8 @@ s'en charge à partir des titres de PR.
   qui utilisent le réseau sont marqués `#[ignore]`.
 - **Données personnelles** : n'affiche jamais de cookies, de jetons ou d'identifiants dans les logs.
 - **Langue** : l'interface, la doc et les commentaires sont en français.
+- **Captures du README** : si ton changement modifie un écran montré dans `assets/screenshots/`,
+  refais la capture (fenêtre 1280 × 800, JPEG qualité 90, < 500 Ko, **aucune donnée personnelle**).
 
 ---
 

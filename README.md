@@ -19,7 +19,7 @@ Ta musique, tes playlists, tes titres aimés, sans garder un navigateur de 1 Go 
 [![egui](https://img.shields.io/badge/UI-egui%200.38-ff6b6b?style=flat-square)](https://github.com/emilk/egui)
 [![rodio](https://img.shields.io/badge/audio-rodio%20%2B%20symphonia-f59e0b?style=flat-square)](https://github.com/RustAudio/rodio)
 [![tokio](https://img.shields.io/badge/async-tokio-463f3f?style=flat-square)](https://tokio.rs)
-[![RAM](https://img.shields.io/badge/RAM-~130%20Mo-10b981?style=flat-square)](#-pourquoi)
+[![RAM](https://img.shields.io/badge/RAM-~120%20Mo-10b981?style=flat-square)](#-pourquoi)
 [![Unsafe](https://img.shields.io/badge/rustls-no%20OpenSSL-informational?style=flat-square)](https://github.com/rustls/rustls)
 
 <!-- Plateformes -->
@@ -42,6 +42,10 @@ Ta musique, tes playlists, tes titres aimés, sans garder un navigateur de 1 Go 
 [Architecture](#-architecture) ·
 [FAQ](#-faq)
 
+<br><br>
+
+<img src="assets/screenshots/accueil.jpg" alt="Accueil de My Music : reprise de la lecture, raccourcis et écoutés récemment" width="900">
+
 </div>
 
 ---
@@ -54,7 +58,7 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 
 | | Navigateur + music.youtube.com | **My Music** |
 |---|---|---|
-| RAM | ~1 Go | **~130 Mo** (objectif < 100 Mo) |
+| RAM | ~1 Go | **~90 à 125 Mo** selon l'écran (budget < 150 Mo) |
 | CPU au repos | onglet actif, animations | **~0 %** (redessin seulement quand il se passe quelque chose) |
 | Démarrage | navigateur + page web | **instantané** |
 | Touches média / barre système | selon le navigateur | **natif** sur les 3 systèmes |
@@ -72,6 +76,16 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 - 🧷 **Icône dans la barre système** : fermer la fenêtre ne coupe pas la musique
 - 🔐 **Cookies chiffrés** (ChaCha20-Poly1305, clé dans le trousseau du système)
 - 💼 **Mode portable** : un dossier `data/` à côté de l'exécutable et tout reste sur la clé USB
+
+## 📸 Aperçu
+
+| Album ou playlist | En lecture |
+|---|---|
+| ![Page d'un album avec sa pochette, ses boutons de lecture et la liste des titres](assets/screenshots/album.jpg) | ![Vue « En lecture » en plein écran avec la pochette et les titres à suivre](assets/screenshots/en-lecture.jpg) |
+
+| Le menu « ⋯ » du lecteur |
+|---|
+| ![Menu du lecteur flottant : aléatoire, répéter, radio, volume, file d'attente](assets/screenshots/menu.jpg) |
 
 ## 📦 Installation
 
