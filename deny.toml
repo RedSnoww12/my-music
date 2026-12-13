@@ -1,0 +1,54 @@
+# Configuration de cargo-deny (https://embarkstudios.github.io/cargo-deny/).
+# Lancé en CI (.github/workflows/ci.yml) à chaque changement de code et une fois
+# par semaine ; en local : `cargo deny check`.
+
+# Pas de [graph] targets : les dépendances propres à un système (tray-icon, ksni…)
+# sont toutes vérifiées, quel que soit le système qui lance la commande.
+
+[advisories]
+# Base RustSec : failles, crates non maintenues, versions retirées (yanked).
+# Toute exception doit être justifiée ici et dans la PR qui l'ajoute.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licences permissives compatibles avec la licence MIT du projet.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    # Domaine public (ksni, barre système Linux).
+    "Unlicense",
+    # Copyleft faible par fichier : seuls les fichiers de la crate elle-même
+    # doivent rester sous MPL ; on les utilise sans les modifier (symphonia pour
+    # le décodage audio, cssparser/selectors, option-ext).
+    "MPL-2.0",
+    # Données (liste des autorités de certification de Mozilla) : webpki-roots.
+    "CDLA-Permissive-2.0",
+    # Polices embarquées par egui (epaint_default_fonts).
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Plusieurs versions d'une même crate : signalé, mais pas bloquant (fréquent avec
+# l'écosystème egui/winit).
+multiple-versions = "warn"
+wildcards = "deny"
+# La copie de ytmapi-rs dans vendor/ est une dépendance par chemin, autorisée.
+allow-wildcard-paths = true
+
+[sources]
+# Seul crates.io est autorisé ; la copie de ytmapi-rs (vendor/, via
+# [patch.crates-io]) est une dépendance par chemin, toujours acceptée.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
