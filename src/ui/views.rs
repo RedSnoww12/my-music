@@ -67,14 +67,24 @@ fn row_ctx<'a>(app: &'a App, pv: &'a PlayerView) -> RowCtx<'a> {
 
 fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut app.search.query)
-                .hint_text("Titres, artistes, albums, playlists…")
-                .desired_width(420.0)
-                .font(egui::TextStyle::Heading),
-        );
-        if app.search.results.is_none() && !app.search.loading && app.search.query.is_empty() {
+        let mut output = egui::TextEdit::singleline(&mut app.search.query)
+            .hint_text("Titres, artistes, albums, playlists…")
+            .desired_width(420.0)
+            .font(egui::TextStyle::Heading)
+            .show(ui);
+        let edit = output.response;
+        if app.search.focus_search {
+            app.search.focus_search = false;
             edit.request_focus();
+            let char_len = app.search.query.chars().count();
+            output.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(char_len),
+            )));
+            output.state.store(ui.ctx(), edit.id);
+        }
+        if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            edit.surrender_focus();
         }
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button(RichText::new("Rechercher").size(15.0)).clicked() || enter {
@@ -515,7 +525,7 @@ fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         ui.label(RichText::new(format!("Données : {}", app.data_dir.display())).color(theme::MUTED));
         ui.label(
             RichText::new(
-                "Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl+F = recherche, Ctrl+←/> = titre précédent/suivant",
+                "Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl/Cmd+F = recherche, Ctrl+←/> = titre précédent/suivant",
             )
             .color(theme::MUTED),
         );
