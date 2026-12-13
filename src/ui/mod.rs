@@ -58,21 +58,72 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     }
     handle_shortcuts(ui, &pv, actions);
 
-    egui::Panel::bottom("player_bar")
-        .exact_size(88.0)
-        .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(14, 10)))
-        .show(ui, |ui| player_bar::draw(app, ui, &pv, actions));
-
+    let gap = theme::GAP as i8;
     egui::Panel::left("sidebar")
-        .exact_size(230.0)
-        .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(12)))
+        .exact_size(SIDEBAR_W)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin {
+            left: gap,
+            right: 0,
+            top: gap,
+            bottom: gap,
+        }))
         .show(ui, |ui| sidebar::draw(app, ui, actions));
 
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(20, 14)))
-        .show(ui, |ui| views::draw(app, ui, &pv, actions));
+    // Zone centrale : panneau arrondi au haut teinté violet. Le lecteur
+    // flotte par-dessus, en bas ; les listes gardent une marge pour lui.
+    let content = egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(gap)))
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            paint_content_background(ui.painter(), rect);
+            let inner = egui::Rect::from_min_max(
+                rect.min + vec2(28.0, 22.0),
+                egui::pos2(rect.right() - 20.0, rect.bottom()),
+            );
+            let mut child = ui.new_child(
+                egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            views::draw(app, &mut child, &pv, actions);
+            rect
+        })
+        .inner;
 
+    player_bar::draw(app, ui.ctx(), content, &pv, actions);
     draw_toasts(app, ui);
+}
+
+/// Largeur de la barre latérale, marge comprise.
+const SIDEBAR_W: f32 = 264.0;
+
+/// Place laissée sous les listes pour que le lecteur flottant ne cache
+/// pas la dernière ligne.
+pub const PLAYER_SPACE: i8 = 110;
+
+/// Marge à donner aux `ScrollArea` de la zone centrale.
+pub fn scroll_margin() -> egui::Margin {
+    egui::Margin { bottom: PLAYER_SPACE, right: 8, ..Default::default() }
+}
+
+/// Fond de la zone centrale : panneau arrondi, violet en haut qui s'efface
+/// sur 260 px.
+fn paint_content_background(painter: &egui::Painter, rect: egui::Rect) {
+    let r = theme::RADIUS_XL;
+    painter.rect_filled(rect, r, theme::CONTENT);
+    let top = egui::Rect::from_min_size(rect.min, vec2(rect.width(), f32::from(r)));
+    painter.rect_filled(top, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::TINT);
+    let fade = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), top.bottom()),
+        egui::pos2(rect.right(), (rect.top() + 260.0).min(rect.bottom())),
+    );
+    if fade.height() > 0.0 {
+        painter.add(egui::Shape::gradient_rect(
+            fade,
+            egui::epaint::Direction::TopDown,
+            [theme::TINT, theme::CONTENT],
+        ));
+    }
 }
 
 fn handle_shortcuts(ui: &Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -108,7 +159,7 @@ fn draw_toasts(app: &App, ui: &Ui) {
         return;
     }
     egui::Area::new(egui::Id::unique("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -100.0))
+        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -116.0))
         .interactable(false)
         .show(ui.ctx(), |ui| {
             for (msg, _) in app.toasts.iter().rev().take(4) {

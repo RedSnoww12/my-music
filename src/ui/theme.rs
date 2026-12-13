@@ -26,6 +26,12 @@ pub const BORDER: Color32 = Color32::from_rgb(58, 51, 80);
 pub const TRACK: Color32 = Color32::from_rgb(58, 53, 80);
 /// Pochette absente.
 pub const PLACEHOLDER: Color32 = Color32::from_rgb(42, 37, 58);
+/// Zone centrale, sous le dégradé violet du haut.
+pub const CONTENT: Color32 = Color32::from_rgb(20, 17, 29);
+/// Haut teinté de la zone centrale.
+pub const TINT: Color32 = Color32::from_rgb(42, 31, 74);
+/// Lecteur flottant et menu posé dessus.
+pub const FLOATING: Color32 = Color32::from_rgb(35, 30, 49);
 
 /// Texte principal.
 pub const TEXT: Color32 = Color32::from_rgb(244, 242, 248);
@@ -48,6 +54,11 @@ pub const RADIUS_S: u8 = 8;
 pub const RADIUS_M: u8 = 10;
 pub const RADIUS_L: u8 = 12;
 pub const RADIUS_XL: u8 = 16;
+/// Lecteur flottant.
+pub const RADIUS_PILL: u8 = 20;
+
+/// Marge autour des panneaux et entre eux.
+pub const GAP: f32 = 8.0;
 
 // ---------------------------------------------------------------------------
 // Texte
@@ -93,11 +104,6 @@ pub fn text(s: impl Into<String>, size: f32, weight: f32) -> RichText {
 /// couple `(theme::ic(…), "texte")`.
 pub fn ic(icon: &str, size: f32) -> RichText {
     RichText::new(icon).size(size).family(FontFamily::Name(ICON_FAMILY.into()))
-}
-
-/// Icône pleine (Phosphor « fill »).
-pub fn filled(icon: &str, size: f32) -> RichText {
-    RichText::new(icon).size(size).family(FontFamily::Name(ICON_FILL_FAMILY.into()))
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +235,9 @@ mod tests {
             (MUTED, SELECTED),
             (MUTED, SURFACE),
             (TEXT, SELECTED),
+            (MUTED, CONTENT),
+            (MUTED, TINT),
+            (MUTED, FLOATING),
             (ACCENT, PANEL),
             (ON_ACCENT, ACCENT),
             (DANGER, PANEL),

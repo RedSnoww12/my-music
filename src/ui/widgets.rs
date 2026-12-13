@@ -171,20 +171,29 @@ pub fn nav_item(ui: &mut Ui, icon: Option<&str>, label: &str, selected: bool) ->
             );
             x += size::ICON + 14.0;
         }
-        // Une seule ligne : les noms trop longs sont coupés avec « … ».
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            label.to_owned(),
-            FontId::proportional(size::LABEL),
-            color,
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.right() - x - 10.0);
-        for s in &mut job.sections {
-            s.format.coords = egui::epaint::text::VariationCoords::new([("wght", weight::MEDIUM)]);
-        }
-        let galley = painter.layout_job(job);
+        let galley = line(painter, label, size::LABEL, weight::MEDIUM, color, rect.right() - x - 10.0);
         painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
     }
     response
+}
+
+/// Texte sur une seule ligne, coupé avec « … » au-delà de `max_width`,
+/// pour le dessiner soi-même avec `painter.galley`.
+pub fn line(
+    painter: &egui::Painter,
+    text: &str,
+    size: f32,
+    wght: f32,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(0.0));
+    for s in &mut job.sections {
+        s.format.coords = egui::epaint::text::VariationCoords::new([("wght", wght)]);
+    }
+    painter.layout_job(job)
 }
 
 // ---------------------------------------------------------------------------
