@@ -62,6 +62,8 @@ pub enum View {
     Artist(String),
     Queue,
     Settings,
+    /// « En lecture » : plein écran, sans barre latérale ni lecteur flottant.
+    NowPlaying,
 }
 
 /// Une liste de titres affichée (playlist, album).
@@ -162,6 +164,8 @@ pub struct App {
     pub cover_colors: ui::cover_color::CoverColors,
     /// Texte du champ « Filtrer » de la liste ouverte.
     pub list_filter: String,
+    /// Vue à retrouver en quittant « En lecture ».
+    pub previous_view: View,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -231,6 +235,7 @@ impl App {
             history,
             cover_colors: Default::default(),
             list_filter: String::new(),
+            previous_view: View::Home,
             media,
             _tray: tray,
             hidden: false,
@@ -405,7 +410,13 @@ impl App {
     }
 
     fn navigate(&mut self, view: View) {
-        if view != self.view {
+        // « En lecture » se pose par-dessus la vue ouverte : on garde celle-ci
+        // (filtre, pochettes) pour la retrouver telle quelle en revenant.
+        let overlay = view == View::NowPlaying || self.view == View::NowPlaying;
+        if view == View::NowPlaying && self.view != View::NowPlaying {
+            self.previous_view = self.view.clone();
+        }
+        if view != self.view && !overlay {
             self.list_filter.clear();
             // Libère les pochettes de la vue précédente pour garder peu de RAM.
             self.ctx.forget_all_images();

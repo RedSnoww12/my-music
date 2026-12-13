@@ -26,6 +26,17 @@ pub fn draw(app: &App, ctx: &egui::Context, content: Rect, pv: &PlayerView, acti
     let width = (content.width() - 40.0).min(760.0);
     let pos = pos2(content.center().x - width / 2.0, content.bottom() - BOTTOM - HEIGHT);
     egui::Area::new(egui::Id::unique("player_pill")).fixed_pos(pos).show(ctx, |ui| {
+        // Clic sur la pilule (hors boutons et curseur, ajoutés après et donc
+        // prioritaires) : ouvre « En lecture ».
+        if pv.current.is_some() {
+            let whole = Rect::from_min_size(pos, vec2(width, HEIGHT - 2.0));
+            let open = ui
+                .interact(whole, ui.scope_id().with("open_now_playing"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if open.clicked() {
+                actions.push(Action::Navigate(View::NowPlaying));
+            }
+        }
         egui::Frame::new()
             .fill(theme::FLOATING)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))

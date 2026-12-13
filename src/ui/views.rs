@@ -61,7 +61,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         View::Artist(_) => artist(app, ui, pv, actions),
         View::Queue => queue(app, ui, pv, actions),
         View::Settings => settings(app, ui, pv, actions),
-        View::Login => {}
+        View::Login | View::NowPlaying => {}
     }
 }
 

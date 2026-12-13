@@ -4,6 +4,7 @@
 pub mod cover_color;
 pub mod home;
 pub mod login;
+pub mod now_playing;
 pub mod player_bar;
 pub mod sidebar;
 pub mod theme;
@@ -29,6 +30,8 @@ pub struct PlayerView {
     pub config: Config,
     pub radio_loading: bool,
     pub error: Option<String>,
+    /// Playlist, album ou artiste d'où vient la lecture.
+    pub source: Option<String>,
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -52,6 +55,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
             config: s.config.clone(),
             radio_loading: s.radio_loading,
             error: s.error.clone(),
+            source: s.source.as_ref().map(|c| c.title().to_owned()),
         }
     };
     if pv.playing {
@@ -59,6 +63,14 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
     handle_shortcuts(ui, &pv, actions);
+
+    if app.view == View::NowPlaying {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BG))
+            .show(ui, |ui| now_playing::draw(app, ui, &pv, actions));
+        draw_toasts(app, ui);
+        return;
+    }
 
     // Haut de la zone centrale teinté par la pochette de la page ouverte,
     // avec un fondu quand la couleur arrive ou change.
