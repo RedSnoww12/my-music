@@ -83,10 +83,9 @@ jobs:
 
       - name: Dépendances système (Ubuntu)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev \
-            libfuse2 file desktop-file-utils
+        uses: ./.github/actions/paquets-linux
+        with:
+          extra: libfuse2 file desktop-file-utils
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

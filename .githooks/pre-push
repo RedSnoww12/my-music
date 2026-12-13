@@ -5,7 +5,7 @@
 set -eu
 
 # Mêmes fichiers « de code » que la CI (.github/workflows/ci.yml).
-code_pattern='^(src/|vendor/|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|deny\.toml$|\.github/workflows/ci\.yml$)'
+code_pattern='^(src/|vendor/|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|deny\.toml$|\.github/workflows/(ci|deps)\.yml$|\.github/actions/)'
 
 is_zero() {
     case "$1" in

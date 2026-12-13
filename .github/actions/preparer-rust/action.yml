@@ -1,0 +1,29 @@
+# Préparation commune des jobs Rust de la CI (lint, tests, MSRV) : paquets système
+# sous Linux, puis Rust avec cache. Équivalent d'un « template » de job GitLab.
+# À appeler après actions/checkout (l'action est lue depuis le dépôt).
+name: Préparer Rust
+description: Paquets système (Linux) et installation de Rust avec cache.
+
+inputs:
+  toolchain:
+    description: Version de Rust (vide = celle par défaut du runner / stable).
+    required: false
+    default: ""
+  components:
+    description: Composants rustup supplémentaires (ex. « rustfmt, clippy »).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Dépendances système (Linux)
+      if: runner.os == 'Linux'
+      uses: ./.github/actions/paquets-linux
+
+    # Installe Rust, met en cache et transforme les erreurs du compilateur et de
+    # clippy en annotations GitHub (visibles sans ouvrir les logs).
+    - uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
