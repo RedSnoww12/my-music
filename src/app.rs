@@ -37,7 +37,7 @@ pub enum UiMsg {
         query: String,
         result: Result<SearchResults, Error>,
     },
-    Toast(String),
+    Toast(ToastKind, String),
     LikeChanged {
         video_id: String,
         liked: bool,
@@ -99,6 +99,7 @@ pub enum Action {
     Logout,
     SaveConfig(Config),
     DismissUpdate,
+    ReloadLibrary,
     Hide,
 }
 
@@ -115,6 +116,41 @@ pub struct SearchState {
     pub results: Option<SearchResults>,
     pub error: Option<String>,
     pub focus_search: bool,
+    /// Type de résultat affiché (puces sous le champ).
+    pub filter: SearchFilter,
+}
+
+/// Type de résultat affiché dans la recherche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchFilter {
+    All,
+    Songs,
+    Artists,
+    Albums,
+    Playlists,
+    Videos,
+}
+
+/// Onglet de la bibliothèque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryTab {
+    Playlists,
+    Artists,
+}
+
+/// Genre d'une notification : donne son icône et sa couleur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Success,
+    Info,
+    Error,
+}
+
+/// Notification affichée quelques secondes au-dessus du lecteur.
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub at: Instant,
 }
 
 pub struct ListState {
@@ -154,7 +190,13 @@ pub struct App {
     pub search: SearchState,
     pub list: ListState,
     pub settings_draft: Option<Config>,
-    pub toasts: Vec<(String, Instant)>,
+    pub toasts: Vec<Toast>,
+    /// Onglet de la bibliothèque.
+    pub library_tab: LibraryTab,
+    /// Section « Avancé » des réglages ouverte (`None` : ouverte seulement si yt-dlp manque).
+    pub settings_advanced: Option<bool>,
+    /// PO token affiché en clair.
+    pub show_po_token: bool,
     pub queue_cache: (u64, Vec<Track>),
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub update: Option<crate::update::Update>,
@@ -226,10 +268,14 @@ impl App {
                 results: None,
                 error: None,
                 focus_search: false,
+                filter: SearchFilter::All,
             },
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
             toasts: Vec::new(),
+            library_tab: LibraryTab::Playlists,
+            settings_advanced: None,
+            show_po_token: false,
             queue_cache: (u64::MAX, Vec::new()),
             update: None,
             history,
@@ -405,8 +451,8 @@ impl App {
         }
     }
 
-    pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toasts.push((msg.into(), Instant::now()));
+    pub fn toast(&mut self, kind: ToastKind, msg: impl Into<String>) {
+        self.toasts.push(Toast { kind, text: msg.into(), at: Instant::now() });
     }
 
     fn navigate(&mut self, view: View) {
@@ -443,7 +489,7 @@ impl App {
                 match result {
                     Ok(api) => {
                         if save && let Err(e) = auth::save_cookie(&self.data_dir, &cookie) {
-                            self.toast(format!("Cookies non enregistrés : {e:#}"));
+                            self.toast(ToastKind::Error, format!("Cookies non enregistrés : {e:#}"));
                         }
                         self.login.input.clear();
                         self.api = Some(api.clone());
@@ -520,19 +566,22 @@ impl App {
                 match result {
                     Ok(r) => {
                         self.search.results = Some(r);
+                        self.search.filter = SearchFilter::All;
                         self.search.error = None;
                     }
                     Err(e) => self.search.error = Some(e.to_string()),
                 }
             }
-            UiMsg::Toast(msg) => self.toast(msg),
+            UiMsg::Toast(kind, msg) => self.toast(kind, msg),
             UiMsg::UpdateAvailable(update) => {
                 log::info!("Nouvelle version disponible : {}", update.version);
                 self.update = Some(update);
             }
             UiMsg::PlayTracks { collection, result } => match result {
                 Ok(tracks) if !tracks.is_empty() => self.play(Some(collection), tracks, 0),
-                Ok(_) => self.toast(format!("« {} » ne contient aucun titre", collection.title())),
+                Ok(_) => {
+                    self.toast(ToastKind::Info, format!("« {} » ne contient aucun titre", collection.title()))
+                }
                 Err(e) => self.report_error(collection.title(), e),
             },
             UiMsg::LikeChanged { video_id, liked } => {
@@ -549,10 +598,10 @@ impl App {
     fn report_error(&mut self, what: &str, e: Error) {
         match e {
             Error::SessionExpired(_) => {
-                self.toast("Session expirée : reconnecte-toi.");
+                self.toast(ToastKind::Error, "Session expirée : reconnecte-toi.");
                 self.view = View::Login;
             }
-            Error::Other(e) => self.toast(format!("{what} : {e}")),
+            Error::Other(e) => self.toast(ToastKind::Error, format!("{what} : {e}")),
         }
     }
 
@@ -590,14 +639,17 @@ impl App {
                 self.play(self.current_source(), tracks, start);
             }
             Action::PlayNext(t) => {
-                self.toast(format!("« {} » sera lu ensuite", t.title));
+                self.toast(ToastKind::Success, format!("« {} » sera lu ensuite", t.title));
                 self.player.send(Command::PlayNext(t));
             }
             Action::Enqueue(tracks) => {
-                self.toast(match tracks.len() {
-                    1 => format!("« {} » ajouté à la file", tracks[0].title),
-                    n => format!("{n} titres ajoutés à la file"),
-                });
+                self.toast(
+                    ToastKind::Success,
+                    match tracks.len() {
+                        1 => format!("« {} » ajouté à la file", tracks[0].title),
+                        n => format!("{n} titres ajoutés à la file"),
+                    },
+                );
                 self.player.send(Command::Enqueue(tracks));
             }
             Action::SetLiked(track, liked) => {
@@ -605,7 +657,7 @@ impl App {
                 self.spawn(async move {
                     match api.set_liked(&track.video_id, liked).await {
                         Ok(()) => UiMsg::LikeChanged { video_id: track.video_id, liked },
-                        Err(e) => UiMsg::Toast(format!("J'aime impossible : {e:#}")),
+                        Err(e) => UiMsg::Toast(ToastKind::Error, format!("J'aime impossible : {e:#}")),
                     }
                 });
             }
@@ -613,8 +665,10 @@ impl App {
                 let Some(api) = self.api.clone() else { return };
                 self.spawn(async move {
                     match api.add_to_playlist(&playlist.id, &track.video_id).await {
-                        Ok(()) => UiMsg::Toast(format!("Ajouté à « {} »", playlist.title)),
-                        Err(e) => UiMsg::Toast(format!("Ajout impossible : {e:#}")),
+                        Ok(()) => {
+                            UiMsg::Toast(ToastKind::Success, format!("Ajouté à « {} »", playlist.title))
+                        }
+                        Err(e) => UiMsg::Toast(ToastKind::Error, format!("Ajout impossible : {e:#}")),
                     }
                 });
             }
@@ -662,10 +716,13 @@ impl App {
                 self.view = View::Login;
             }
             Action::DismissUpdate => self.update = None,
+            Action::ReloadLibrary => self.reload_library(),
             Action::SaveConfig(cfg) => {
+                // Le brouillon garde les nouvelles valeurs le temps que le lecteur
+                // les applique : sinon la page réafficherait un instant les anciennes.
+                self.settings_draft = Some(cfg.clone());
                 self.player.send(Command::SetConfig(cfg));
-                self.settings_draft = None;
-                self.toast("Réglages enregistrés");
+                self.toast(ToastKind::Success, "Réglages enregistrés");
             }
             Action::Hide => {
                 self.hidden = true;
@@ -730,7 +787,7 @@ impl eframe::App for App {
                 self.player.send(Command::Quit);
             }
         }
-        self.toasts.retain(|(_, t)| t.elapsed() < Duration::from_secs(4));
+        self.toasts.retain(|t| t.at.elapsed() < Duration::from_secs(4));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

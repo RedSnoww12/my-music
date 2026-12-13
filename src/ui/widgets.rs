@@ -3,7 +3,9 @@
 //! que pendant l'animation, donc rien ne tourne au repos.
 
 use super::theme::{self, size, weight};
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
 
 /// Durée des fondus de survol, en secondes.
 const FADE: f32 = 0.12;
@@ -32,19 +34,37 @@ pub enum Kind {
     Primary,
     /// Sans fond, fond léger au survol.
     Ghost,
+    /// Contour fin, fond léger au survol.
+    Outline,
+    /// Contour rouge : action à conséquence (se déconnecter).
+    Danger,
 }
 
 /// Bouton pilule avec une icône facultative. Grisé si `enabled` est faux.
 pub fn button(ui: &mut Ui, kind: Kind, icon: Option<&str>, label: &str, enabled: bool) -> Response {
+    button_sized(ui, kind, icon, label, enabled, None)
+}
+
+/// [`button`] de largeur `width` (contenu centré), ou ajusté au texte si `None`.
+pub fn button_sized(
+    ui: &mut Ui,
+    kind: Kind,
+    icon: Option<&str>,
+    label: &str,
+    enabled: bool,
+    width: Option<f32>,
+) -> Response {
     let height = 40.0;
     let font = FontId::proportional(size::BODY);
     let text_color = match kind {
         Kind::Primary => theme::ON_ACCENT,
+        Kind::Danger => theme::DANGER,
         _ => theme::TEXT,
     };
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, text_color);
     let icon_w = if icon.is_some() { size::ICON - 2.0 + 8.0 } else { 0.0 };
-    let width = galley.size().x + icon_w + 36.0;
+    let content_w = galley.size().x + icon_w;
+    let width = width.unwrap_or(content_w + 36.0).max(content_w + 36.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
     if !ui.is_rect_visible(rect) {
@@ -61,8 +81,13 @@ pub fn button(ui: &mut Ui, kind: Kind, icon: Option<&str>, label: &str, enabled:
         Kind::Ghost => {
             painter.rect_filled(rect, radius, mix(Color32::TRANSPARENT, theme::HOVER, t));
         }
+        Kind::Outline | Kind::Danger => {
+            let line = if kind == Kind::Danger { theme::DANGER.gamma_multiply(0.5) } else { theme::BORDER };
+            painter.rect_filled(rect, radius, mix(Color32::TRANSPARENT, theme::HOVER, t));
+            painter.rect_stroke(rect.shrink(0.5), radius, Stroke::new(1.0, line), StrokeKind::Inside);
+        }
     }
-    let mut x = rect.left() + 18.0;
+    let mut x = rect.center().x - content_w / 2.0;
     if let Some(icon) = icon {
         let family = if kind == Kind::Primary { theme::ICON_FILL_FAMILY } else { theme::ICON_FAMILY };
         painter.text(
@@ -211,21 +236,6 @@ pub fn toggle(ui: &mut Ui, value: &mut bool) -> Response {
     response
 }
 
-/// Ligne de réglage : texte à gauche, interrupteur à droite.
-pub fn toggle_row(ui: &mut Ui, value: &mut bool, label: &str, hint: Option<&str>) -> Response {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(theme::text(label, size::BODY_L, weight::MEDIUM));
-            if let Some(hint) = hint {
-                ui.label(theme::text(hint, size::SMALL, weight::REGULAR).color(theme::MUTED));
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| toggle(ui, value)).inner
-    })
-    .inner
-}
-
 // ---------------------------------------------------------------------------
 // Curseur
 
@@ -347,6 +357,163 @@ pub fn card(
     out.play = play_clicked;
     out.open = response.clicked() && !play_clicked;
     out
+}
+
+// ---------------------------------------------------------------------------
+// Puces, touches, états vides et blocs de chargement
+
+/// Puce cliquable (filtre, onglet) : violette si `selected`.
+pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let color = if selected { theme::ON_ACCENT } else { theme::TEXT };
+    let galley = line(ui.painter(), label, size::BODY, weight::SEMIBOLD, color, 400.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 36.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let t = hover_t(ui, &response);
+        let fill = if selected {
+            mix(theme::ACCENT, Color32::WHITE, 0.15 * t)
+        } else {
+            mix(Color32::from_white_alpha(20), Color32::from_white_alpha(36), t)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(18), fill);
+        let pos = rect.center() - galley.size() / 2.0;
+        painter.galley(pos, galley, color);
+    }
+    response
+}
+
+/// Touche de clavier dessinée (« Ctrl », « Espace »…).
+pub fn keycap(ui: &mut Ui, key: &str) -> Response {
+    let galley = line(ui.painter(), key, size::CAPTION, weight::SEMIBOLD, theme::TEXT, 200.0);
+    let w = (galley.size().x + 16.0).max(26.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let radius = CornerRadius::same(6);
+        // Bord bas plus épais, comme une vraie touche.
+        painter.rect_filled(rect, radius, theme::BORDER);
+        painter.rect_filled(
+            Rect::from_min_max(rect.min + vec2(1.0, 1.0), rect.max - vec2(1.0, 2.0)),
+            radius,
+            theme::SELECTED,
+        );
+        painter.galley(rect.center() - galley.size() / 2.0 - vec2(0.0, 0.5), galley, theme::TEXT);
+    }
+    response
+}
+
+/// État vide centré : icône dans un rond violet, titre, texte et un bouton
+/// facultatif `(icône, libellé)`. Renvoie `true` si on a cliqué le bouton.
+pub fn empty_state(ui: &mut Ui, icon: &str, title: &str, text: &str, action: Option<(&str, &str)>) -> bool {
+    let width = ui.available_width();
+    let text_w = width.min(360.0);
+    let painter = ui.painter();
+    let title_g = line(painter, title, size::TITLE - 2.0, weight::BOLD, theme::TEXT, width);
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(FontId::proportional(size::BODY), theme::MUTED),
+    );
+    job.wrap.max_width = text_w;
+    job.halign = egui::Align::Center;
+    let text_g = painter.layout_job(job);
+    let (circle, button_h) = (72.0, if action.is_some() { 40.0 + 16.0 } else { 0.0 });
+    let height = 48.0 + circle + 18.0 + title_g.size().y + 6.0 + text_g.size().y + button_h + 24.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let cx = rect.center().x;
+    let mut y = rect.top() + 48.0;
+    let painter = ui.painter();
+    painter.circle_filled(pos2(cx, y + circle / 2.0), circle / 2.0, theme::ACCENT.gamma_multiply(0.16));
+    painter.text(
+        pos2(cx, y + circle / 2.0),
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::new(32.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+        theme::ACCENT,
+    );
+    y += circle + 18.0;
+    let title_h = title_g.size().y;
+    painter.galley(pos2(cx - title_g.size().x / 2.0, y), title_g, theme::TEXT);
+    y += title_h + 6.0;
+    // Le texte est centré dans sa boîte de largeur `text_w`.
+    let text_h = text_g.size().y;
+    painter.galley(pos2(cx, y), text_g, theme::MUTED);
+    y += text_h + 16.0;
+    let Some((icon, label)) = action else { return false };
+    let mut clicked = false;
+    let area = Rect::from_min_max(pos2(rect.left(), y), pos2(rect.right(), y + 40.0));
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
+            clicked = button(ui, Kind::Primary, Some(icon), label, true).clicked();
+        },
+    );
+    clicked
+}
+
+/// Largeurs des barres des blocs de chargement, pour varier les lignes.
+const SKELETON_WIDTHS: [f32; 5] = [0.62, 0.45, 0.7, 0.52, 0.38];
+
+/// `count` lignes de titres en cours de chargement (formes grises fixes,
+/// sans animation : rien ne tourne pendant l'attente).
+pub fn skeleton_rows(ui: &mut Ui, count: usize) {
+    for i in 0..count {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), super::ROW_HEIGHT), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let painter = ui.painter();
+        let left = rect.left() + 44.0;
+        let cover = Rect::from_min_size(pos2(left, rect.center().y - 21.0), Vec2::splat(42.0));
+        painter.rect_filled(cover, CornerRadius::same(6), theme::HOVER);
+        let text_w = (rect.right() - cover.right() - 200.0).clamp(60.0, 420.0);
+        let w = SKELETON_WIDTHS[i % SKELETON_WIDTHS.len()];
+        let x = cover.right() + 12.0;
+        let bar = |y: f32, w: f32, h: f32, c: Color32| {
+            painter.rect_filled(
+                Rect::from_min_size(pos2(x, y), vec2(w, h)),
+                CornerRadius::same((h / 2.0) as u8),
+                c,
+            );
+        };
+        bar(rect.center().y - 12.0, text_w * w, 11.0, theme::SKELETON);
+        bar(rect.center().y + 4.0, text_w * w * 0.6, 9.0, theme::HOVER);
+        let dur = Rect::from_min_size(pos2(rect.right() - 70.0, rect.center().y - 4.5), vec2(34.0, 9.0));
+        painter.rect_filled(dur, CornerRadius::same(4), theme::HOVER);
+    }
+}
+
+/// `count` cartes en cours de chargement, de la taille des [`card`].
+pub fn skeleton_cards(ui: &mut Ui, count: usize, round: bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        for i in 0..count {
+            let pad = 10.0;
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(CARD_W + 2.0 * pad, CARD_W + 2.0 * pad + 46.0), Sense::hover());
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let painter = ui.painter();
+            let cover = Rect::from_min_size(rect.min + vec2(pad, pad), Vec2::splat(CARD_W));
+            let radius = if round { CARD_W / 2.0 } else { f32::from(theme::RADIUS_M) };
+            painter.rect_filled(cover, CornerRadius::same(radius as u8), theme::HOVER);
+            let w = CARD_W * SKELETON_WIDTHS[i % SKELETON_WIDTHS.len()];
+            let x = if round { cover.center().x - w / 2.0 } else { cover.left() };
+            let y = cover.bottom() + 12.0;
+            painter.rect_filled(
+                Rect::from_min_size(pos2(x, y), vec2(w, 11.0)),
+                CornerRadius::same(5),
+                theme::SKELETON,
+            );
+            let w2 = w * 0.6;
+            let x2 = if round { cover.center().x - w2 / 2.0 } else { cover.left() };
+            painter.rect_filled(
+                Rect::from_min_size(pos2(x2, y + 19.0), vec2(w2, 9.0)),
+                CornerRadius::same(4),
+                theme::HOVER,
+            );
+        }
+    });
 }
 
 #[cfg(test)]

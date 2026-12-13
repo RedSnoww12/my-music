@@ -1,10 +1,10 @@
 //! Vues centrales : recherche, bibliothèque, listes de titres, file, réglages.
 
 use super::{PlayerView, ROW_HEIGHT, RowCtx, rounded_cover, section_title, theme, track_row, widgets};
-use crate::api::{AlbumInfo, ArtistInfo, PlaylistInfo, Track, resize_google_thumb};
-use crate::app::{Action, App, Collection, View};
+use crate::api::{AlbumInfo, ArtistInfo, PlaylistInfo, SearchResults, Track, resize_google_thumb};
+use crate::app::{Action, App, Collection, LibraryTab, SearchFilter, View};
 use crate::player::Command;
-use egui::{Color32, RichText, Ui, vec2};
+use egui::{Color32, RichText, Ui, Vec2, vec2};
 use widgets::Kind;
 
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -60,7 +60,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         }
         View::Artist(_) => artist(app, ui, pv, actions),
         View::Queue => queue(app, ui, pv, actions),
-        View::Settings => settings(app, ui, pv, actions),
+        View::Settings => super::settings::draw(app, ui, pv, actions),
         View::Login | View::NowPlaying => {}
     }
 }
@@ -106,49 +106,84 @@ pub fn header_tint(app: &App) -> Option<Color32> {
 
 fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut app.search.query)
-                .hint_text("Titres, artistes, albums, playlists…")
-                .desired_width(420.0)
-                .font(egui::TextStyle::Heading),
+        ui.spacing_mut().item_spacing.x = 14.0;
+        search_field(app, ui, actions);
+        ui.label(
+            theme::text(
+                "Entrée pour chercher · Échap pour effacer",
+                theme::size::SMALL,
+                theme::weight::REGULAR,
+            )
+            .color(theme::MUTED),
         );
-        if app.search.results.is_none() && !app.search.loading && app.search.query.is_empty() {
-            edit.request_focus();
-        }
-        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if ui.button(theme::text("Rechercher", theme::size::LABEL, theme::weight::SEMIBOLD)).clicked()
-            || enter
-        {
-            actions.push(Action::Search(app.search.query.clone()));
-        }
-        if app.search.loading {
-            ui.spinner();
-        }
     });
-    ui.add_space(8.0);
+    ui.add_space(16.0);
     if let Some(err) = &app.search.error {
-        ui.colored_label(theme::DANGER, err);
+        error_line(ui, err);
+        ui.add_space(8.0);
+    }
+    if app.search.loading {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
+            ui,
+            |ui| {
+                widgets::skeleton_cards(ui, 5, true);
+                ui.add_space(12.0);
+                widgets::skeleton_rows(ui, 6);
+            },
+        );
+        return;
     }
     let Some(results) = &app.search.results else {
-        ui.add_space(40.0);
-        ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new("Cherche un titre, un artiste ou un album.").color(theme::MUTED).size(16.0),
-            );
-        });
+        widgets::empty_state(
+            ui,
+            theme::icon::MAGNIFYING_GLASS,
+            "Que veux-tu écouter ?",
+            "Cherche un titre, un artiste, un album ou une playlist.",
+            None,
+        );
         return;
     };
+    let tabs = search_tabs(results);
+    if tabs.len() == 1 {
+        widgets::empty_state(
+            ui,
+            theme::icon::MAGNIFYING_GLASS,
+            "Aucun résultat",
+            &format!(
+                "Rien pour « {} ». Vérifie l'orthographe ou essaie d'autres mots.",
+                app.search.last_query
+            ),
+            None,
+        );
+        return;
+    }
+    let mut filter = app.search.filter;
+    if !tabs.iter().any(|(f, _)| *f == filter) {
+        filter = SearchFilter::All;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for (f, label) in &tabs {
+            if widgets::chip(ui, label, *f == filter).clicked() {
+                filter = *f;
+            }
+        }
+    });
+    app.search.filter = filter;
+    ui.add_space(10.0);
+    let results = app.search.results.as_ref().expect("résultats présents");
     let ctx = row_ctx(app, pv);
+    let show = |f: SearchFilter| filter == SearchFilter::All || filter == f;
     egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
         ui,
         |ui| {
-            if !results.artists.is_empty() {
+            if show(SearchFilter::Artists) && !results.artists.is_empty() {
                 section_title(ui, "Artistes");
                 // Les premiers résultats suffisent : la suite est surtout des chaînes « Topic ».
-                let shown = &results.artists[..results.artists.len().min(SEARCH_ARTISTS)];
-                artist_cards(ui, shown, actions);
+                let n = if filter == SearchFilter::All { SEARCH_ARTISTS } else { results.artists.len() };
+                artist_cards(ui, &results.artists[..results.artists.len().min(n)], actions);
             }
-            if !results.songs.is_empty() {
+            if show(SearchFilter::Songs) && !results.songs.is_empty() {
                 section_title(ui, "Titres");
                 for t in &results.songs {
                     // Comme YouTube Music : lancer un titre, puis la radio prend le relais.
@@ -157,15 +192,15 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
                     }
                 }
             }
-            if !results.albums.is_empty() {
+            if show(SearchFilter::Albums) && !results.albums.is_empty() {
                 section_title(ui, "Albums");
                 album_cards(ui, &results.albums, actions);
             }
-            if !results.playlists.is_empty() {
+            if show(SearchFilter::Playlists) && !results.playlists.is_empty() {
                 section_title(ui, "Playlists");
                 playlist_cards(ui, &results.playlists, actions);
             }
-            if !results.videos.is_empty() {
+            if show(SearchFilter::Videos) && !results.videos.is_empty() {
                 section_title(ui, "Vidéos");
                 for t in &results.videos {
                     if track_row(ui, &ctx, t, None, actions, |_, _| {}) {
@@ -173,37 +208,197 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
                     }
                 }
             }
-            if results.songs.is_empty()
-                && results.artists.is_empty()
-                && results.albums.is_empty()
-                && results.playlists.is_empty()
-                && results.videos.is_empty()
-            {
-                ui.label(RichText::new("Aucun résultat.").color(theme::MUTED));
-            }
         },
     );
 }
 
-fn library(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
-        section_title(ui, "Bibliothèque");
-        if app.library_loading {
-            ui.spinner();
+/// Champ de recherche : pilule blanche, loupe, bouton pour effacer.
+/// Entrée lance la recherche, Échap l'efface.
+fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let id = egui::Id::unique("search_field");
+    let focused = ui.memory(|m| m.has_focus(id));
+    let ink = Color32::from_rgb(74, 68, 98);
+    let width = ui.available_width().min(SEARCH_W);
+    egui::Frame::new()
+        .fill(Color32::WHITE)
+        .corner_radius(26)
+        // Bord toujours présent (transparent sans focus) : le champ ne bouge pas.
+        .stroke(egui::Stroke::new(
+            3.0,
+            if focused { theme::ACCENT.gamma_multiply(0.6) } else { Color32::TRANSPARENT },
+        ))
+        .inner_margin(egui::Margin { left: 18, right: 6, top: 6, bottom: 6 })
+        .show(ui, |ui| {
+            ui.set_width(width - 24.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(22.0, 40.0), egui::Sense::hover());
+                ui.painter().text(
+                    icon_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    theme::icon::MAGNIFYING_GLASS,
+                    egui::FontId::new(22.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                    ink,
+                );
+                ui.visuals_mut().text_cursor.stroke.color = theme::ON_ACCENT;
+                // egui peint le texte d'aide avec la couleur « faible » du thème, trop pâle sur blanc.
+                ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(98, 92, 118));
+                let clear_w = if app.search.query.is_empty() { 0.0 } else { 40.0 };
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut app.search.query)
+                        .id(id)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(
+                            theme::text("Titres, artistes, albums, playlists…", 17.0, theme::weight::REGULAR)
+                                .color(Color32::from_rgb(98, 92, 118)),
+                        )
+                        .text_color(theme::ON_ACCENT)
+                        .font(egui::FontId::proportional(17.0))
+                        .desired_width(ui.available_width() - clear_w - 10.0)
+                        .min_size(vec2(0.0, 40.0))
+                        .align(egui::Align2::LEFT_CENTER),
+                );
+                if app.search.results.is_none() && !app.search.loading && app.search.query.is_empty() {
+                    edit.request_focus();
+                }
+                // Ctrl+F : curseur dans le champ, texte déjà saisi sélectionné.
+                if std::mem::take(&mut app.search.focus_search) {
+                    edit.request_focus();
+                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                        let end = app.search.query.chars().count();
+                        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(end),
+                        )));
+                        state.store(ui.ctx(), id);
+                    }
+                }
+                let (enter, escape) =
+                    ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                if edit.lost_focus() && enter {
+                    actions.push(Action::Search(app.search.query.clone()));
+                }
+                let mut clear = edit.lost_focus() && escape;
+                if clear_w > 0.0 {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::click());
+                    let t = widgets::hover_t(ui, &resp);
+                    ui.painter().circle_filled(
+                        rect.center(),
+                        18.0,
+                        Color32::from_black_alpha((24.0 * t) as u8),
+                    );
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        theme::icon::X,
+                        egui::FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                        ink,
+                    );
+                    if resp.on_hover_text("Effacer").clicked() {
+                        clear = true;
+                    }
+                }
+                if clear {
+                    app.search.query.clear();
+                    app.search.results = None;
+                    app.search.error = None;
+                    app.search.last_query.clear();
+                    app.search.loading = false;
+                    edit.request_focus();
+                }
+            });
+        });
+}
+
+/// Largeur maximale du champ de recherche.
+const SEARCH_W: f32 = 560.0;
+
+/// Puces proposées pour des résultats : « Tout », puis chaque type présent.
+/// Une seule puce (« Tout ») : aucun résultat.
+fn search_tabs(r: &SearchResults) -> Vec<(SearchFilter, &'static str)> {
+    let mut tabs = vec![(SearchFilter::All, "Tout")];
+    for (f, label, any) in [
+        (SearchFilter::Songs, "Titres", !r.songs.is_empty()),
+        (SearchFilter::Artists, "Artistes", !r.artists.is_empty()),
+        (SearchFilter::Albums, "Albums", !r.albums.is_empty()),
+        (SearchFilter::Playlists, "Playlists", !r.playlists.is_empty()),
+        (SearchFilter::Videos, "Vidéos", !r.videos.is_empty()),
+    ] {
+        if any {
+            tabs.push((f, label));
         }
+    }
+    tabs
+}
+
+/// Message d'erreur avec une icône d'alerte.
+pub fn error_line(ui: &mut Ui, err: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::ic(theme::icon::WARNING, 18.0).color(theme::DANGER));
+        ui.label(RichText::new(err).color(theme::DANGER));
     });
+}
+
+/// Titre d'une page (Bibliothèque, File d'attente, Réglages).
+pub fn page_title(ui: &mut Ui, text: &str) {
+    ui.label(theme::text(text, theme::size::HEADING, theme::weight::EXTRABOLD));
+}
+
+fn library(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        page_title(ui, "Bibliothèque");
+        ui.add_space(10.0);
+        for (tab, label, n) in [
+            (LibraryTab::Playlists, "Playlists", app.library.len()),
+            (LibraryTab::Artists, "Artistes", app.library_artists.len()),
+        ] {
+            let text = if n > 0 { format!("{label} · {n}") } else { label.to_owned() };
+            if widgets::chip(ui, &text, app.library_tab == tab).clicked() {
+                app.library_tab = tab;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::icon_button(ui, theme::icon::ARROW_CLOCKWISE, false, false, "Actualiser (F5)")
+                .clicked()
+            {
+                actions.push(Action::ReloadLibrary);
+            }
+        });
+    });
+    if refresh_key(ui) {
+        actions.push(Action::ReloadLibrary);
+    }
+    ui.add_space(14.0);
     egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
         ui,
-        |ui| {
-            if app.library.is_empty() && !app.library_loading {
-                ui.label(RichText::new("Aucune playlist dans ta bibliothèque.").color(theme::MUTED));
+        |ui| match app.library_tab {
+            LibraryTab::Playlists if app.library.is_empty() && app.library_loading => {
+                widgets::skeleton_cards(ui, 10, false);
             }
-            playlist_cards(ui, &app.library, actions);
-            if !app.library_artists.is_empty() {
-                ui.add_space(12.0);
-                section_title(ui, "Artistes");
-                artist_cards(ui, &app.library_artists, actions);
+            LibraryTab::Playlists if app.library.is_empty() => {
+                widgets::empty_state(
+                    ui,
+                    theme::icon::PLAYLIST,
+                    "Aucune playlist",
+                    "Les playlists de ton compte YouTube Music apparaîtront ici.",
+                    None,
+                );
             }
+            LibraryTab::Playlists => playlist_cards(ui, &app.library, actions),
+            LibraryTab::Artists if app.library_artists.is_empty() && app.library_loading => {
+                widgets::skeleton_cards(ui, 10, true);
+            }
+            LibraryTab::Artists if app.library_artists.is_empty() => {
+                widgets::empty_state(
+                    ui,
+                    theme::icon::MICROPHONE_STAGE,
+                    "Aucun artiste",
+                    "Les artistes auxquels tu es abonné apparaîtront ici.",
+                    None,
+                );
+            }
+            LibraryTab::Artists => artist_cards(ui, &app.library_artists, actions),
         },
     );
 }
@@ -262,8 +457,17 @@ fn artist(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
                 album_cards(ui, &page.singles, actions);
             }
             let empty = tracks.is_empty() && page.albums.is_empty() && page.singles.is_empty();
-            if empty && !state.loading && state.error.is_none() {
-                ui.label(RichText::new("Rien à afficher pour cet artiste.").color(theme::MUTED));
+            if empty && state.loading {
+                widgets::skeleton_rows(ui, 6);
+                widgets::skeleton_cards(ui, 5, false);
+            } else if empty && state.error.is_none() {
+                widgets::empty_state(
+                    ui,
+                    theme::icon::MICROPHONE_STAGE,
+                    "Rien à afficher",
+                    "YouTube Music ne propose ni titre ni album pour cet artiste.",
+                    None,
+                );
             }
         },
     );
@@ -393,14 +597,19 @@ fn list_view(
                     actions.push(Action::PlayList(tracks.to_vec(), i));
                 }
             }
-            if shown.is_empty() && !loading {
-                ui.add_space(24.0);
-                let msg = if tracks.is_empty() {
-                    "Cette liste est vide.".to_string()
-                } else {
-                    format!("Aucun titre ne correspond à « {} ».", filter.trim())
-                };
-                ui.vertical_centered(|ui| ui.label(RichText::new(msg).color(theme::MUTED)));
+            if shown.is_empty() && loading {
+                widgets::skeleton_rows(ui, 8);
+            } else if tracks.is_empty() {
+                widgets::empty_state(
+                    ui,
+                    theme::icon::MUSIC_NOTES,
+                    "Cette liste est vide",
+                    "Aucun titre pour l'instant.",
+                    None,
+                );
+            } else if shown.is_empty() {
+                let text = format!("Aucun titre ne correspond à « {} ».", filter.trim());
+                widgets::empty_state(ui, theme::icon::MAGNIFYING_GLASS, "Aucun titre trouvé", &text, None);
             }
         },
     );
@@ -540,10 +749,6 @@ fn list_header(
                 ui.close();
             }
         });
-        if header.loading {
-            ui.add_space(6.0);
-            ui.spinner();
-        }
         if let Some(filter) = filter {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let size = vec2(FILTER_W, 36.0);
@@ -603,21 +808,51 @@ fn filter_field(ui: &mut Ui, filter: &mut String) {
 fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let tracks = &app.queue_cache.1;
     ui.horizontal(|ui| {
-        section_title(ui, "File d'attente");
-        ui.label(RichText::new(format!("{} titres", tracks.len())).color(theme::MUTED));
-        if ui.add_enabled(!tracks.is_empty(), egui::Button::new("Vider")).clicked() {
-            actions.push(Action::Player(Command::ClearQueue));
-        }
-        if pv.radio_loading {
-            ui.spinner();
-            ui.label(RichText::new("Radio…").color(theme::MUTED));
-        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            page_title(ui, "File d'attente");
+            let mut parts = Vec::new();
+            if let Some(source) = &pv.source {
+                parts.push(format!("Lecture depuis {source}"));
+            }
+            match tracks.len() {
+                0 => {}
+                1 => parts.push("1 titre".into()),
+                n => parts.push(format!("{n} titres")),
+            }
+            parts.extend(total_duration(tracks));
+            if !parts.is_empty() {
+                ui.label(
+                    theme::text(parts.join(" · "), theme::size::LABEL, theme::weight::REGULAR)
+                        .color(theme::MUTED),
+                );
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if widgets::button(ui, Kind::Outline, Some(theme::icon::TRASH), "Vider", !tracks.is_empty())
+                .clicked()
+            {
+                actions.push(Action::Player(Command::ClearQueue));
+            }
+            if pv.config.radio {
+                let label = if pv.radio_loading { "Radio : recherche…" } else { "Radio activée" };
+                radio_badge(ui, label);
+            }
+        });
     });
+    ui.add_space(14.0);
     if tracks.is_empty() {
-        ui.label(
-            RichText::new("La file est vide. Lance un titre depuis la recherche ou une playlist.")
-                .color(theme::MUTED),
+        let search = widgets::empty_state(
+            ui,
+            theme::icon::QUEUE,
+            "La file est vide",
+            "Lance un titre depuis la recherche ou une playlist, il apparaîtra ici.",
+            Some((theme::icon::MAGNIFYING_GLASS, "Rechercher")),
         );
+        if search {
+            actions.push(Action::Navigate(View::Search));
+        }
         return;
     }
     let ctx = RowCtx {
@@ -625,126 +860,190 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
         liked_ids: &app.liked_ids,
         // Dans la file, on surligne par position (un titre peut apparaître deux fois).
         current_id: None,
-        album_column: false,
+        album_column: true,
     };
+    let entries = queue_entries(tracks.len(), pv.current_index, pv.radio_loading);
     let row_h = ROW_HEIGHT + ui.spacing().item_spacing.y;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .content_margin(super::scroll_margin())
-        .show_rows(ui, row_h, tracks.len(), |ui, range| {
-            for i in range {
-                let is_current = pv.current_index == Some(i);
-                let row_ctx = RowCtx {
-                    current_id: if is_current { Some(tracks[i].video_id.as_str()) } else { None },
-                    ..ctx
-                };
-                let clicked = track_row(ui, &row_ctx, &tracks[i], Some(i + 1), actions, |ui, actions| {
-                    ui.separator();
-                    if ui.button("Retirer de la file").clicked() {
-                        actions.push(Action::Player(Command::Remove(i)));
-                        ui.close();
+        .show_rows(ui, row_h, entries.len(), |ui, range| {
+            for entry in &entries[range] {
+                match *entry {
+                    QueueEntry::Label(text) => queue_label(ui, text),
+                    QueueEntry::Radio => widgets::skeleton_rows(ui, 1),
+                    QueueEntry::Track(i) => {
+                        let is_current = pv.current_index == Some(i);
+                        let row_ctx = RowCtx {
+                            current_id: if is_current { Some(tracks[i].video_id.as_str()) } else { None },
+                            ..ctx
+                        };
+                        let row = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            vec2(ui.available_width(), ROW_HEIGHT),
+                        );
+                        let clicked =
+                            track_row(ui, &row_ctx, &tracks[i], Some(i + 1), actions, |ui, actions| {
+                                ui.separator();
+                                if ui
+                                    .button((
+                                        theme::ic(theme::icon::X, theme::size::BODY),
+                                        "Retirer de la file",
+                                    ))
+                                    .clicked()
+                                {
+                                    actions.push(Action::Player(Command::Remove(i)));
+                                    ui.close();
+                                }
+                            });
+                        if clicked {
+                            actions.push(Action::Player(Command::Jump(i)));
+                        }
+                        // ✕ au survol, dans la place libre à gauche du ♥ (dessiné
+                        // après la ligne, il passe devant elle pour le clic).
+                        if !is_current && ui.rect_contains_pointer(row) {
+                            let center = egui::pos2(row.right() - REMOVE_FROM_RIGHT, row.center().y);
+                            let rect = egui::Rect::from_center_size(center, Vec2::splat(32.0));
+                            let resp =
+                                ui.interact(rect, ui.scope_id().with(("remove", i)), egui::Sense::click());
+                            let t = widgets::hover_t(ui, &resp);
+                            ui.painter().circle_filled(
+                                center,
+                                16.0,
+                                widgets::mix(Color32::TRANSPARENT, theme::BORDER, t),
+                            );
+                            ui.painter().text(
+                                center,
+                                egui::Align2::CENTER_CENTER,
+                                theme::icon::X,
+                                egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                                widgets::mix(theme::MUTED, theme::TEXT, t),
+                            );
+                            if resp.on_hover_text("Retirer de la file").clicked() {
+                                actions.push(Action::Player(Command::Remove(i)));
+                            }
+                        }
                     }
-                });
-                if clicked {
-                    actions.push(Action::Player(Command::Jump(i)));
                 }
             }
         });
 }
 
-fn settings(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    section_title(ui, "Réglages");
-    let draft = app.settings_draft.get_or_insert_with(|| pv.config.clone());
-    egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
-        ui,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 14.0;
-            widgets::toggle_row(
-                ui,
-                &mut draft.radio,
-                "Radio",
-                Some("Continuer avec des titres similaires quand la file se termine"),
-            );
-            widgets::toggle_row(
-                ui,
-                &mut draft.send_history,
-                "Historique",
-                Some("Ajouter mes écoutes à l'historique YouTube Music"),
-            );
-            widgets::toggle_row(
-                ui,
-                &mut draft.check_updates,
-                "Mises à jour",
-                Some("Vérifier au démarrage si une nouvelle version est disponible (GitHub)"),
-            );
-            widgets::toggle_row(
-                ui,
-                &mut draft.use_ytdlp,
-                "Moteur audio yt-dlp",
-                Some("Recommandé : l'extracteur Rust seul est souvent bloqué par YouTube"),
-            );
-            ui.spacing_mut().item_spacing.y = 6.0;
-            match crate::stream::ytdlp_path() {
-                Some(path) => {
-                    ui.label(
-                        RichText::new(format!("yt-dlp trouvé : {}", path.display())).color(theme::MUTED),
-                    );
-                }
-                None => {
-                    ui.label(RichText::new("yt-dlp introuvable. Pour l'installer :").color(theme::DANGER));
-                    let cmd = if cfg!(windows) {
-                        "winget install yt-dlp.yt-dlp DenoLand.Deno"
-                    } else if cfg!(target_os = "macos") {
-                        "brew install yt-dlp deno"
-                    } else {
-                        "pipx install yt-dlp && curl -fsSL https://deno.land/install.sh | sh"
-                    };
-                    ui.horizontal(|ui| {
-                        ui.code(cmd);
-                        if ui.small_button("Copier").clicked() {
-                            ui.ctx().copy_text(cmd.to_string());
-                        }
-                    });
-                    ui.label(RichText::new("Puis relance l'application.").color(theme::MUTED));
-                }
-            }
-            ui.add_space(8.0);
-            ui.label("PO token (optionnel, seulement si YouTube bloque la lecture) :");
-            ui.add(egui::TextEdit::singleline(&mut draft.po_token).desired_width(420.0).password(true));
-            ui.add_space(8.0);
-            if ui.button(theme::text("Enregistrer", theme::size::BODY, theme::weight::SEMIBOLD)).clicked() {
-                let mut cfg = draft.clone();
-                // Ces valeurs sont réglées depuis la barre de lecture.
-                cfg.volume = pv.config.volume;
-                cfg.shuffle = pv.config.shuffle;
-                cfg.repeat = pv.config.repeat;
-                actions.push(Action::SaveConfig(cfg));
-            }
+/// Distance entre le bord droit d'une ligne et le bouton ✕ : juste à gauche
+/// du bloc ♥ · durée · ⋯ de [`track_row`].
+const REMOVE_FROM_RIGHT: f32 = 8.0 + 120.0 + 6.0 + 16.0;
 
-            ui.add_space(20.0);
-            ui.separator();
-            section_title(ui, "Compte");
-            ui.label(
-                RichText::new("Connecté via les cookies de ton navigateur (stockés chiffrés).")
-                    .color(theme::MUTED),
-            );
-            if ui.button("Se déconnecter").clicked() {
-                actions.push(Action::Logout);
-            }
+/// Une ligne de la file : intertitre, titre (indice dans la file) ou ligne
+/// d'attente pendant que la radio cherche la suite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QueueEntry {
+    Label(&'static str),
+    Track(usize),
+    Radio,
+}
 
-            ui.add_space(20.0);
-            ui.separator();
-            section_title(ui, "À propos");
-            ui.label(format!("My Music {}", env!("CARGO_PKG_VERSION")));
-            ui.label(RichText::new(format!("Données : {}", app.data_dir.display())).color(theme::MUTED));
-            ui.label(
-                RichText::new(
-                    "Raccourcis : Espace = lecture/pause, ←/> = ±10 s, Ctrl+←/> = titre précédent/suivant",
-                )
-                .color(theme::MUTED),
-            );
-        },
+/// Lignes de la file : le titre en cours, ceux à suivre, puis ceux déjà
+/// écoutés (la file est dans l'ordre de lecture).
+fn queue_entries(len: usize, current: Option<usize>, radio_loading: bool) -> Vec<QueueEntry> {
+    let mut out = Vec::with_capacity(len + 4);
+    let current = current.filter(|&c| c < len);
+    let next = current.map_or(0, |c| c + 1);
+    if let Some(c) = current {
+        out.push(QueueEntry::Label("En cours"));
+        out.push(QueueEntry::Track(c));
+    }
+    if next < len || radio_loading {
+        out.push(QueueEntry::Label("À suivre"));
+        out.extend((next..len).map(QueueEntry::Track));
+        if radio_loading {
+            out.push(QueueEntry::Radio);
+        }
+    }
+    if let Some(c) = current.filter(|&c| c > 0) {
+        out.push(QueueEntry::Label("Déjà écoutés"));
+        out.extend((0..c).map(QueueEntry::Track));
+    }
+    out
+}
+
+/// Intertitre de la file, en petites capitales, posé en bas de sa ligne.
+fn queue_label(ui: &mut Ui, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::hover());
+    ui.painter().text(
+        egui::pos2(rect.left() + 8.0, rect.bottom() - 10.0),
+        egui::Align2::LEFT_BOTTOM,
+        text.to_uppercase(),
+        egui::FontId::proportional(theme::size::CAPTION),
+        theme::MUTED,
     );
+}
+
+/// Pastille d'état (radio) : icône violette et texte clair sur fond violet léger.
+fn radio_badge(ui: &mut Ui, label: &str) {
+    let galley =
+        widgets::line(ui.painter(), label, theme::size::BODY, theme::weight::SEMIBOLD, theme::TEXT, 300.0);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(galley.size().x + 12.0 + 18.0 + 8.0 + 14.0, 40.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 20.0, theme::ACCENT.gamma_multiply(0.14));
+    painter.text(
+        egui::pos2(rect.left() + 12.0 + 9.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        theme::icon::RADIO,
+        egui::FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+        theme::ACCENT,
+    );
+    let pos = egui::pos2(rect.left() + 12.0 + 18.0 + 8.0, rect.center().y - galley.size().y / 2.0);
+    painter.galley(pos, galley, theme::TEXT);
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::{QueueEntry as E, SearchFilter, queue_entries, search_tabs};
+    use crate::api::{PlaylistInfo, SearchResults, Track};
+
+    #[test]
+    fn search_tabs_only_offer_found_types() {
+        let mut r = SearchResults::default();
+        assert_eq!(search_tabs(&r), vec![(SearchFilter::All, "Tout")]);
+        let s = String::new;
+        r.songs.push(Track {
+            video_id: s(),
+            title: s(),
+            artist: s(),
+            album: None,
+            duration: None,
+            thumbnail: None,
+        });
+        r.playlists.push(PlaylistInfo { id: s(), title: s(), subtitle: s(), thumbnail: None });
+        let tabs: Vec<_> = search_tabs(&r).into_iter().map(|(f, _)| f).collect();
+        assert_eq!(tabs, vec![SearchFilter::All, SearchFilter::Songs, SearchFilter::Playlists]);
+    }
+
+    #[test]
+    fn queue_shows_current_then_next_then_played() {
+        assert_eq!(
+            queue_entries(4, Some(1), false),
+            vec![
+                E::Label("En cours"),
+                E::Track(1),
+                E::Label("À suivre"),
+                E::Track(2),
+                E::Track(3),
+                E::Label("Déjà écoutés"),
+                E::Track(0),
+            ]
+        );
+        // Rien en cours : tout est à suivre.
+        assert_eq!(queue_entries(2, None, false), vec![E::Label("À suivre"), E::Track(0), E::Track(1)]);
+        // Dernier titre, la radio cherche la suite.
+        assert_eq!(
+            queue_entries(1, Some(0), true),
+            vec![E::Label("En cours"), E::Track(0), E::Label("À suivre"), E::Radio]
+        );
+        // Indice hors de la file (file changée entre-temps) : ignoré.
+        assert_eq!(queue_entries(1, Some(5), false), vec![E::Label("À suivre"), E::Track(0)]);
+    }
 }
 
 #[cfg(test)]

@@ -21,10 +21,16 @@ fn shadow() -> egui::Shadow {
     egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(140) }
 }
 
+/// Haut de la pilule dans `content` : ce qui flotte au-dessus (notifications,
+/// barre d'enregistrement) se pose plus haut.
+pub fn top(content: Rect) -> f32 {
+    content.bottom() - BOTTOM - HEIGHT
+}
+
 /// Dessine la pilule centrée en bas de `content` (la zone centrale).
 pub fn draw(app: &App, ctx: &egui::Context, content: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
     let width = (content.width() - 40.0).min(760.0);
-    let pos = pos2(content.center().x - width / 2.0, content.bottom() - BOTTOM - HEIGHT);
+    let pos = pos2(content.center().x - width / 2.0, top(content));
     egui::Area::new(egui::Id::unique("player_pill")).fixed_pos(pos).show(ctx, |ui| {
         // Clic sur la pilule (hors boutons et curseur, ajoutés après et donc
         // prioritaires) : ouvre « En lecture ».

@@ -1,0 +1,487 @@
+//! Page des réglages : cartes avec interrupteurs, section « Avancé »
+//! repliable, compte et « À propos ». Une barre « Modifications non
+//! enregistrées » apparaît au-dessus du lecteur dès qu'un réglage change.
+
+use super::theme::{self, icon, size, weight};
+use super::{PlayerView, views, widgets};
+use crate::app::{Action, App};
+use crate::config::Config;
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
+use widgets::Kind;
+
+/// Largeur maximale de la colonne des réglages.
+const MAX_W: f32 = 720.0;
+/// Hauteur d'une ligne de réglage.
+const ROW_H: f32 = 66.0;
+/// Marge intérieure gauche et droite des cartes.
+const PAD: f32 = 18.0;
+
+pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let view = ui.max_rect();
+    views::page_title(ui, "Réglages");
+    ui.add_space(14.0);
+
+    let ytdlp = crate::stream::ytdlp_path();
+    let App { settings_draft, settings_advanced, show_po_token, data_dir, .. } = app;
+    let draft = settings_draft.get_or_insert_with(|| pv.config.clone());
+    let advanced_open = settings_advanced.unwrap_or(ytdlp.is_none());
+
+    egui::ScrollArea::vertical().auto_shrink([false, false]).content_margin(super::scroll_margin()).show(
+        ui,
+        |ui| {
+            ui.set_max_width(MAX_W.min(ui.available_width()));
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            section(ui, "Lecture");
+            card(ui, |ui| {
+                toggle_row(
+                    ui,
+                    icon::RADIO,
+                    "Radio",
+                    "Continuer avec des titres similaires quand la file se termine",
+                    &mut draft.radio,
+                );
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::CLOCK_COUNTER_CLOCKWISE,
+                    "Historique YouTube Music",
+                    "Ajouter mes écoutes à l'historique de mon compte",
+                    &mut draft.send_history,
+                );
+            });
+
+            section(ui, "Application");
+            card(ui, |ui| {
+                toggle_row(
+                    ui,
+                    icon::ARROWS_CLOCKWISE,
+                    "Mises à jour",
+                    "Vérifier au démarrage si une nouvelle version est disponible (GitHub)",
+                    &mut draft.check_updates,
+                );
+            });
+
+            section(ui, "Compte");
+            card(ui, |ui| account(ui, actions));
+
+            ui.add_space(26.0);
+            if advanced_header(ui, advanced_open).clicked() {
+                *settings_advanced = Some(!advanced_open);
+            }
+            ui.add_space(10.0);
+            if advanced_open {
+                card(ui, |ui| {
+                    toggle_row(
+                        ui,
+                        icon::WAVEFORM,
+                        "Moteur audio yt-dlp",
+                        "Recommandé : l'extracteur intégré est souvent bloqué par YouTube",
+                        &mut draft.use_ytdlp,
+                    );
+                    separator(ui);
+                    ytdlp_status(ui, ytdlp.as_deref());
+                    separator(ui);
+                    po_token(ui, &mut draft.po_token, show_po_token);
+                });
+            }
+
+            section(ui, "À propos");
+            card(ui, |ui| about(ui, data_dir));
+        },
+    );
+
+    if changed(draft, &pv.config) {
+        let draft = draft.clone();
+        if let Some(save) = save_bar(ui, view) {
+            if save {
+                let mut cfg = draft;
+                // Ces valeurs sont réglées depuis le lecteur, pas ici.
+                cfg.volume = pv.config.volume;
+                cfg.shuffle = pv.config.shuffle;
+                cfg.repeat = pv.config.repeat;
+                actions.push(Action::SaveConfig(cfg));
+            } else {
+                *settings_draft = None;
+            }
+        }
+    }
+}
+
+/// `true` si un réglage de cette page diffère de la configuration en place
+/// (le volume, l'aléatoire et la répétition se règlent ailleurs).
+fn changed(draft: &Config, saved: &Config) -> bool {
+    draft.radio != saved.radio
+        || draft.send_history != saved.send_history
+        || draft.check_updates != saved.check_updates
+        || draft.use_ytdlp != saved.use_ytdlp
+        || draft.po_token != saved.po_token
+}
+
+// ---------------------------------------------------------------------------
+// Cartes et lignes
+
+/// Titre de section en petites capitales, au-dessus d'une carte.
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(26.0);
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(theme::text(title.to_uppercase(), size::CAPTION, weight::SEMIBOLD).color(theme::MUTED));
+    });
+    ui.add_space(10.0);
+}
+
+/// Carte arrondie, à peine plus claire que le fond, sans marge intérieure :
+/// les lignes gèrent la leur.
+fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(Color32::from_white_alpha(11))
+        .stroke(egui::Stroke::new(1.0, theme::LINE))
+        .corner_radius(theme::RADIUS_XL)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(ui);
+        });
+}
+
+fn separator(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::LINE);
+}
+
+/// Carré arrondi avec une icône, à gauche des lignes.
+fn icon_box(painter: &egui::Painter, center: egui::Pos2, glyph: &str) {
+    painter.rect_filled(
+        Rect::from_center_size(center, vec2(36.0, 36.0)),
+        CornerRadius::same(10),
+        theme::SELECTED,
+    );
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+        theme::ICON,
+    );
+}
+
+/// Titre et description d'une ligne, de `x` jusqu'à `right`.
+fn row_text(ui: &Ui, rect: Rect, x: f32, right: f32, title: &str, desc: &str) {
+    let painter = ui.painter();
+    let w = right - x;
+    let t = widgets::line(painter, title, size::LABEL, weight::SEMIBOLD, theme::TEXT, w);
+    let d = widgets::line(painter, desc, size::SMALL, weight::REGULAR, theme::MUTED, w);
+    let h = t.size().y + 3.0 + d.size().y;
+    let y = rect.center().y - h / 2.0;
+    let th = t.size().y;
+    painter.galley(pos2(x, y), t, theme::TEXT);
+    painter.galley(pos2(x, y + th + 3.0), d, theme::MUTED);
+}
+
+/// Ligne avec interrupteur : toute la ligne est cliquable.
+fn toggle_row(ui: &mut Ui, glyph: &str, title: &str, desc: &str, value: &mut bool) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        *value = !*value;
+    }
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let hover = widgets::hover_t(ui, &response);
+    let on = ui.ctx().animate_bool_with_time(response.id.with("on"), *value, 0.12);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, Color32::from_white_alpha((6.0 * hover) as u8));
+    icon_box(painter, pos2(rect.left() + PAD + 18.0, rect.center().y), glyph);
+    // Interrupteur 44 × 24.
+    let switch =
+        Rect::from_min_size(pos2(rect.right() - PAD - 44.0, rect.center().y - 12.0), vec2(44.0, 24.0));
+    painter.rect_filled(switch, CornerRadius::same(12), widgets::mix(theme::TRACK, theme::ACCENT, on));
+    let x = egui::lerp(switch.left() + 12.0..=switch.right() - 12.0, on);
+    painter.circle_filled(pos2(x, switch.center().y), 9.0, widgets::mix(theme::MUTED, theme::ON_ACCENT, on));
+    row_text(ui, rect, rect.left() + PAD + 36.0 + 16.0, switch.left() - 16.0, title, desc);
+}
+
+fn account(ui: &mut Ui, actions: &mut Vec<Action>) {
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 14)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+            ui.painter().circle_filled(rect.center(), 22.0, theme::ACCENT.gamma_multiply(0.18));
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                icon::LOCK_SIMPLE,
+                FontId::new(20.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                theme::ACCENT,
+            );
+            let button_w = 170.0;
+            let text_w = (ui.available_width() - button_w - 16.0).max(120.0);
+            ui.allocate_ui_with_layout(vec2(text_w, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(theme::text("Connecté à YouTube Music", size::LABEL, weight::SEMIBOLD));
+                ui.add(
+                    egui::Label::new(
+                        theme::text(
+                            "Via les cookies de ton navigateur, stockés chiffrés sur cet ordinateur",
+                            size::SMALL,
+                            weight::REGULAR,
+                        )
+                        .color(theme::MUTED),
+                    )
+                    .truncate(),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, Kind::Danger, Some(icon::SIGN_OUT), "Se déconnecter", true).clicked()
+                {
+                    actions.push(Action::Logout);
+                }
+            });
+        });
+    });
+}
+
+/// En-tête cliquable de la section « Avancé », avec un chevron.
+fn advanced_header(ui: &mut Ui, open: bool) -> egui::Response {
+    let painter = ui.painter();
+    let galley = widgets::line(painter, "AVANCÉ", size::CAPTION, weight::SEMIBOLD, theme::MUTED, 200.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 40.0, 28.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let t = widgets::hover_t(ui, &response);
+    let color = widgets::mix(theme::MUTED, theme::TEXT, t);
+    let painter = ui.painter();
+    painter.galley(pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    painter.text(
+        pos2(rect.right() - 14.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        if open { icon::CARET_UP } else { icon::CARET_DOWN },
+        FontId::new(14.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+        color,
+    );
+    response
+}
+
+fn ytdlp_status(ui: &mut Ui, path: Option<&std::path::Path>) {
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let status = |ui: &mut Ui, glyph: &str, color: Color32| {
+            let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+            ui.painter().circle_filled(rect.center(), 11.0, color.gamma_multiply(0.2));
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                glyph,
+                FontId::new(13.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                color,
+            );
+        };
+        match path {
+            Some(path) => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    status(ui, icon::CHECK, theme::SUCCESS);
+                    ui.label(theme::text("yt-dlp trouvé", size::SMALL, weight::MEDIUM).color(theme::ICON));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(path.display().to_string()).monospace().color(theme::MUTED),
+                        )
+                        .truncate(),
+                    );
+                });
+            }
+            None => {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    status(ui, icon::WARNING, theme::DANGER);
+                    ui.label(
+                        theme::text("yt-dlp introuvable. Pour l'installer :", size::SMALL, weight::MEDIUM)
+                            .color(theme::DANGER),
+                    );
+                });
+                let cmd = if cfg!(windows) {
+                    "winget install yt-dlp.yt-dlp DenoLand.Deno"
+                } else if cfg!(target_os = "macos") {
+                    "brew install yt-dlp deno"
+                } else {
+                    "pipx install yt-dlp && curl -fsSL https://deno.land/install.sh | sh"
+                };
+                ui.horizontal(|ui| {
+                    egui::Frame::new()
+                        .fill(theme::FIELD)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(theme::RADIUS_S)
+                        .inner_margin(egui::Margin::symmetric(10, 7))
+                        .show(ui, |ui| ui.label(RichText::new(cmd).monospace().color(theme::TEXT)));
+                    if widgets::icon_button_sized(ui, icon::COPY, false, false, "Copier la commande", 36.0)
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(cmd.to_string());
+                    }
+                });
+                ui.label(
+                    theme::text("Puis relance l'application.", size::SMALL, weight::REGULAR)
+                        .color(theme::MUTED),
+                );
+            }
+        }
+    });
+}
+
+fn po_token(ui: &mut Ui, token: &mut String, shown: &mut bool) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin { left: PAD as i8, right: PAD as i8, top: 14, bottom: 18 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(theme::text("PO token", size::LABEL, weight::SEMIBOLD));
+            ui.label(
+                theme::text(
+                    "Optionnel. Seulement si YouTube bloque la lecture.",
+                    size::SMALL,
+                    weight::REGULAR,
+                )
+                .color(theme::MUTED),
+            );
+            ui.add_space(8.0);
+            egui::Frame::new()
+                .fill(theme::FIELD)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(theme::RADIUS_M)
+                .inner_margin(egui::Margin { left: 14, right: 4, top: 4, bottom: 4 })
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let edit_w = ui.available_width() - 44.0;
+                        ui.add(
+                            egui::TextEdit::singleline(token)
+                                .frame(egui::Frame::NONE)
+                                .password(!*shown)
+                                .hint_text("Aucun")
+                                .desired_width(edit_w),
+                        );
+                        let (glyph, tip) = if *shown {
+                            (icon::EYE_SLASH, "Masquer le PO token")
+                        } else {
+                            (icon::EYE, "Afficher le PO token")
+                        };
+                        if widgets::icon_button_sized(ui, glyph, false, false, tip, 36.0).clicked() {
+                            *shown = !*shown;
+                        }
+                    });
+                });
+        });
+}
+
+/// Raccourcis clavier affichés dans « À propos ».
+const SHORTCUTS: [(&[&str], &str); 7] = [
+    (&["Espace"], "Lecture / pause"),
+    (&["Ctrl", "F"], "Rechercher (filtrer sur une liste)"),
+    (&["←", "→"], "Reculer / avancer de 10 s"),
+    (&["Ctrl", "←"], "Titre précédent"),
+    (&["Ctrl", "→"], "Titre suivant"),
+    (&["F5"], "Actualiser la page"),
+    (&["Échap"], "Fermer « En lecture »"),
+];
+
+fn about(ui: &mut Ui, data_dir: &std::path::Path) {
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 16)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.label(theme::text(
+                format!("My Music {}", env!("CARGO_PKG_VERSION")),
+                size::LABEL,
+                weight::SEMIBOLD,
+            ));
+            ui.label(
+                theme::text(format!("Données : {}", data_dir.display()), size::SMALL, weight::REGULAR)
+                    .color(theme::MUTED),
+            );
+        });
+        ui.add_space(14.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(20.0, 10.0);
+            for (keys, label) in SHORTCUTS {
+                ui.allocate_ui_with_layout(
+                    vec2(260.0, 26.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for k in keys {
+                            widgets::keycap(ui, k);
+                        }
+                        ui.add_space(4.0);
+                        ui.label(theme::text(label, size::BODY, weight::REGULAR).color(theme::MUTED));
+                    },
+                );
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Barre d'enregistrement
+
+/// Fond de la barre, comme les notifications.
+const BAR_FILL: Color32 = Color32::from_rgb(46, 40, 64);
+
+/// Barre flottante au-dessus du lecteur. `Some(true)` : enregistrer,
+/// `Some(false)` : annuler.
+fn save_bar(ui: &Ui, view: Rect) -> Option<bool> {
+    let mut choice = None;
+    let bottom = pos2(view.center().x, super::player_bar::top(view) - 12.0);
+    egui::Area::new(egui::Id::unique("settings_save_bar"))
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(bottom)
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(BAR_FILL)
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(74, 68, 98)))
+                .corner_radius(theme::RADIUS_XL)
+                .inner_margin(egui::Margin { left: 18, right: 8, top: 8, bottom: 8 })
+                .shadow(egui::Shadow {
+                    offset: [0, 14],
+                    blur: 36,
+                    spread: 0,
+                    color: Color32::from_black_alpha(140),
+                })
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(theme::text("Modifications non enregistrées", size::BODY, weight::MEDIUM));
+                        ui.add_space(6.0);
+                        if widgets::button(ui, Kind::Ghost, None, "Annuler", true).clicked() {
+                            choice = Some(false);
+                        }
+                        if widgets::button(ui, Kind::Primary, None, "Enregistrer", true).clicked() {
+                            choice = Some(true);
+                        }
+                    });
+                });
+        });
+    choice
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_page_settings_count_as_changes() {
+        let saved = Config::default();
+        let mut draft = saved.clone();
+        assert!(!changed(&draft, &saved));
+        // Réglés depuis le lecteur : pas une modification de cette page.
+        draft.volume = 0.1;
+        draft.shuffle = !saved.shuffle;
+        assert!(!changed(&draft, &saved));
+        draft.radio = !saved.radio;
+        assert!(changed(&draft, &saved));
+        let mut draft = saved.clone();
+        draft.po_token = "abc".into();
+        assert!(changed(&draft, &saved));
+    }
+}

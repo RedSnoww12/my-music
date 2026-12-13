@@ -6,13 +6,14 @@ pub mod home;
 pub mod login;
 pub mod now_playing;
 pub mod player_bar;
+pub mod settings;
 pub mod sidebar;
 pub mod theme;
 pub mod views;
 pub mod widgets;
 
 use crate::api::{PlaylistInfo, Track, format_duration};
-use crate::app::{Action, App, View};
+use crate::app::{Action, App, ToastKind, View};
 use crate::config::Config;
 use crate::player::Command;
 use egui::{Align2, Color32, FontId, RichText, Sense, Ui, Vec2, vec2};
@@ -62,13 +63,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         // Avance de la barre de progression, sans redessiner en continu.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    handle_shortcuts(ui, &pv, actions);
+    // Sur une liste de titres, Ctrl+F place le curseur dans « Filtrer » (voir `views::filter_field`).
+    let has_filter = matches!(app.view, View::Liked | View::Playlist(_) | View::Album(_));
+    handle_shortcuts(ui, &pv, has_filter, actions);
 
     if app.view == View::NowPlaying {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG))
             .show(ui, |ui| now_playing::draw(app, ui, &pv, actions));
-        draw_toasts(app, ui);
+        let screen = ui.ctx().content_rect();
+        draw_toasts(app, ui, egui::pos2(screen.center().x, screen.bottom() - 24.0));
         return;
     }
 
@@ -112,7 +116,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         .inner;
 
     player_bar::draw(app, ui.ctx(), content, &pv, actions);
-    draw_toasts(app, ui);
+    draw_toasts(app, ui, egui::pos2(content.center().x, player_bar::top(content) - 12.0));
 }
 
 /// Largeur de la barre latérale, marge comprise.
@@ -153,9 +157,9 @@ fn animate_color(ctx: &egui::Context, id: egui::Id, target: Color32) -> Color32 
     Color32::from_rgb(ch(0, target.r()), ch(1, target.g()), ch(2, target.b()))
 }
 
-fn handle_shortcuts(ui: &Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+fn handle_shortcuts(ui: &Ui, pv: &PlayerView, has_filter: bool, actions: &mut Vec<Action>) {
     ui.input(|i| {
-        if i.modifiers.command && i.key_pressed(egui::Key::F) {
+        if !has_filter && i.modifiers.command && i.key_pressed(egui::Key::F) {
             actions.push(Action::FocusSearch);
         }
     });
@@ -181,25 +185,68 @@ fn handle_shortcuts(ui: &Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     });
 }
 
-fn draw_toasts(app: &App, ui: &Ui) {
+/// Fond des notifications, un cran plus clair que la pilule.
+const TOAST_FILL: Color32 = Color32::from_rgb(46, 40, 64);
+/// Bord des notifications.
+const TOAST_LINE: Color32 = Color32::from_rgb(74, 68, 98);
+/// Hauteur d'une notification (une ligne).
+const TOAST_H: f32 = 46.0;
+
+/// Notifications empilées au-dessus du lecteur : `bottom` est le milieu de
+/// leur bord bas. La plus récente est la plus basse, près du lecteur.
+fn draw_toasts(app: &App, ui: &Ui, bottom: egui::Pos2) {
     if app.toasts.is_empty() {
         return;
     }
-    egui::Area::new(egui::Id::unique("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -116.0))
-        .interactable(false)
-        .show(ui.ctx(), |ui| {
-            for (msg, _) in app.toasts.iter().rev().take(4) {
+    // Une zone par notification, centrée sur `bottom` : leur hauteur est
+    // fixe (une ligne), on les empile donc sans mesurer.
+    let step = TOAST_H + 8.0;
+    for (i, toast) in app.toasts.iter().rev().take(4).enumerate() {
+        let (icon, color) = match toast.kind {
+            ToastKind::Success => (theme::icon::CHECK, theme::SUCCESS),
+            ToastKind::Info => (theme::icon::INFO, theme::ACCENT),
+            ToastKind::Error => (theme::icon::WARNING, theme::DANGER),
+        };
+        egui::Area::new(egui::Id::unique("toast").with(i))
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(bottom - vec2(0.0, step * i as f32))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
                 egui::Frame::new()
-                    .fill(theme::SELECTED)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(theme::RADIUS_L)
-                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .fill(TOAST_FILL)
+                    .stroke(egui::Stroke::new(1.0, TOAST_LINE))
+                    .corner_radius(14)
+                    .inner_margin(egui::Margin { left: 10, right: 16, top: 8, bottom: 8 })
+                    .shadow(egui::Shadow {
+                        offset: [0, 10],
+                        blur: 28,
+                        spread: 0,
+                        color: Color32::from_black_alpha(120),
+                    })
                     .show(ui, |ui| {
-                        ui.label(RichText::new(msg).color(theme::TEXT));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 14.0, color.gamma_multiply(0.2));
+                            ui.painter().text(
+                                rect.center(),
+                                Align2::CENTER_CENTER,
+                                icon,
+                                FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                                color,
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    theme::text(&toast.text, theme::size::BODY, theme::weight::MEDIUM)
+                                        .color(theme::TEXT),
+                                )
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                            );
+                        });
                     });
-            }
-        });
+            });
+    }
 }
 
 // ---------------------------------------------------------------------------

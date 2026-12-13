@@ -46,6 +46,14 @@ pub const ACCENT: Color32 = Color32::from_rgb(165, 139, 255);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(11, 10, 16);
 /// Messages d'erreur.
 pub const DANGER: Color32 = Color32::from_rgb(255, 128, 140);
+/// Succès (yt-dlp trouvé, notification réussie).
+pub const SUCCESS: Color32 = Color32::from_rgb(110, 224, 176);
+/// Séparateurs à l'intérieur des cartes, plus discrets que [`BORDER`].
+pub const LINE: Color32 = Color32::from_rgb(42, 37, 57);
+/// Fond des champs de saisie posés sur une carte.
+pub const FIELD: Color32 = Color32::from_rgb(14, 12, 21);
+/// Blocs de chargement (forme du contenu à venir).
+pub const SKELETON: Color32 = Color32::from_rgb(42, 37, 57);
 
 // ---------------------------------------------------------------------------
 // Rayons et espacements

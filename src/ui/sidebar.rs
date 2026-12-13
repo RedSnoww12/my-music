@@ -43,9 +43,6 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             ui.label(theme::text("TES PLAYLISTS", size::CAPTION, weight::SEMIBOLD).color(theme::MUTED));
-            if app.library_loading {
-                ui.spinner();
-            }
         });
         ui.add_space(6.0);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
