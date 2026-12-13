@@ -153,10 +153,40 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+  # Compile avec la version minimale de Rust déclarée (rust-version dans Cargo.toml),
+  # pour que cette promesse reste vraie quand le code ou les dépendances changent.
+  msrv:
+    name: MSRV
+    needs: checks
+    if: needs.checks.outputs.code == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dépendances système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+
+      - name: Lecture de la MSRV
+        id: msrv
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ -z "$version" ]; then echo "::error::rust-version absent de Cargo.toml"; exit 1; fi
+          echo "MSRV : $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Compilation avec la MSRV
+        run: cargo check --all-targets --locked
+
   # Résumé : la seule vérification à rendre obligatoire dans la protection de main.
   ci-ok:
     name: CI OK
-    needs: [checks, lint, test]
+    needs: [checks, lint, msrv, test]
     if: always()
     runs-on: ubuntu-latest
     steps:

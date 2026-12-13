@@ -2,8 +2,19 @@
 name = "my-music"
 version = "0.3.1"
 edition = "2024"
+# MSRV : imposée par egui/eframe 0.38 (le code lui-même demande 1.88 pour les let-chains).
+rust-version = "1.95"
 description = "Client YouTube Music léger et natif (Windows, Linux, macOS)"
 license = "MIT"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+ignored_unit_patterns = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "links", "wayland", "x11"] }
