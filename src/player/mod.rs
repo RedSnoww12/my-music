@@ -344,9 +344,19 @@ impl Controller {
             | Command::SetConfig(_)
             | Command::SetApi(_)) => self.handle_settings(cmd),
             Command::Quit => {}
+            cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded(_)) => {
+                self.handle_results(cmd);
+            }
+        }
+    }
+
+    /// Résultats des tâches asynchrones (chargement, préchargement, radio).
+    fn handle_results(&mut self, cmd: Command) {
+        match cmd {
             Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
             Command::Prefetched { video_id, data } => self.on_prefetched(video_id, data),
             Command::RadioLoaded(result) => self.on_radio_loaded(result),
+            _ => unreachable!("commande hors du groupe « résultats »"),
         }
     }
 
