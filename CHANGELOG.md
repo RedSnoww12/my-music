@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0](https://github.com/RedSnoww12/my-music/compare/v0.3.1...v1.0.0) (2026-12-13)
+
+
+### ✨ Nouveautés
+
+* **ui:** raccourci Ctrl+F pour aller à la recherche ([#33](https://github.com/RedSnoww12/my-music/issues/33)) ([f3134ba](https://github.com/RedSnoww12/my-music/commit/f3134ba802f0f49866f03dc00c6ee316332aeb1333f35b2fcceb025fff4520bd))
+* **ui:** refonte complète de l'interface ([#56](https://github.com/RedSnoww12/my-music/issues/56)) ([fcfbf90](https://github.com/RedSnoww12/my-music/commit/fcfbf90e7d186e7a5d3e6779f26660707ba2f2c3415bbd86233818009668a1a2)), closes [#55](https://github.com/RedSnoww12/my-music/issues/55)
+
+
+### ♻️ Refactorisation
+
+* **api:** erreurs typées au lieu de String dans les canaux ([#50](https://github.com/RedSnoww12/my-music/issues/50)) ([498f973](https://github.com/RedSnoww12/my-music/commit/498f973974e18b5f31d10aba81cae0e03b7efd489b09fc3af75d2de99dc233b5)), closes [#37](https://github.com/RedSnoww12/my-music/issues/37)
+* **player:** remplacer les booléens du Controller par un enum ([#51](https://github.com/RedSnoww12/my-music/issues/51)) ([dfe09dd](https://github.com/RedSnoww12/my-music/commit/dfe09dd4067983efe68ac45ff581eee85ea1329df3a811ca69bf7b6548becd2b))
+
 ## [0.3.1](https://github.com/RedSnoww12/my-music/compare/v0.3.0...v0.3.1) (2026-12-13)
 
 
