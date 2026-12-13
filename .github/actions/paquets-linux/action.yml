@@ -1,0 +1,22 @@
+# Paquets système nécessaires pour compiler l'app sous Linux (audio, fenêtre,
+# Wayland/X11). Une seule liste pour ci.yml et release.yml.
+name: Paquets système Linux
+description: Installe les bibliothèques système nécessaires à la compilation sous Linux.
+
+inputs:
+  extra:
+    description: Paquets supplémentaires, séparés par des espaces (ex. outils de packaging).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Installation
+      shell: bash
+      env:
+        EXTRA: ${{ inputs.extra }}
+      run: |
+        sudo apt-get update
+        # shellcheck disable=SC2086 # $EXTRA est une liste de paquets
+        sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgl1-mesa-dev libwayland-dev $EXTRA
