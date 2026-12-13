@@ -15,6 +15,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.add_space(14.0);
 
         let entries = [
+            (View::Home, icon::HOUSE, "Accueil"),
             (View::Search, icon::MAGNIFYING_GLASS, "Rechercher"),
             (View::Library, icon::BOOKS, "Bibliothèque"),
             (View::Liked, icon::HEART, "Titres aimés"),

@@ -1,6 +1,7 @@
 //! Dessin de l'interface. Chaque vue reçoit l'application en lecture et
 //! pousse des [`Action`] que `App` applique ensuite.
 
+pub mod home;
 pub mod login;
 pub mod player_bar;
 pub mod sidebar;
@@ -196,7 +197,13 @@ pub fn square_crop(size: Vec2) -> egui::Rect {
 
 /// Pochette carrée aux coins arrondis (`radius = size / 2` : ronde, pour les
 /// artistes). Les images qui ne sont pas carrées sont recadrées au centre.
-pub fn rounded_cover(ui: &mut Ui, url: Option<&str>, size: f32, radius: f32) -> egui::Response {
+pub fn rounded_cover(
+    ui: &mut Ui,
+    url: Option<&str>,
+    size: f32,
+    radius: impl Into<egui::CornerRadius>,
+) -> egui::Response {
+    let radius = radius.into();
     match url {
         Some(url) => {
             let image = egui::Image::new(url.to_string());

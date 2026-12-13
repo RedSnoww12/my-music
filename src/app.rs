@@ -5,6 +5,7 @@
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::config::Config;
 use crate::error::Error;
+use crate::history::History;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::{auth, ui};
@@ -43,7 +44,7 @@ pub enum UiMsg {
     },
     /// Titres d'une collection lancée depuis sa carte (bouton ▶).
     PlayTracks {
-        title: String,
+        collection: Collection,
         result: Result<Vec<Track>, Error>,
     },
     UpdateAvailable(crate::update::Update),
@@ -52,6 +53,7 @@ pub enum UiMsg {
 #[derive(Debug, Clone, PartialEq)]
 pub enum View {
     Login,
+    Home,
     Search,
     Library,
     Liked,
@@ -71,13 +73,7 @@ pub struct TrackList {
     pub tracks: Vec<Track>,
 }
 
-/// Ce qu'on peut lancer depuis une carte, sans l'ouvrir.
-#[derive(Debug, Clone)]
-pub enum Collection {
-    Playlist(PlaylistInfo),
-    Album(AlbumInfo),
-    Artist(ArtistInfo),
-}
+pub use crate::api::Collection;
 
 /// Actions demandées par les vues ; appliquées après le dessin pour éviter
 /// les conflits d'emprunt.
@@ -160,6 +156,8 @@ pub struct App {
     pub queue_cache: (u64, Vec<Track>),
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub update: Option<crate::update::Update>,
+    /// Playlists, albums et artistes ouverts récemment (accueil).
+    pub history: History,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -189,6 +187,12 @@ impl App {
         let tray = platform::tray::start(player.tx.clone(), show.clone(), &rt);
         let media =
             platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || show());
+
+        let history = History::load(&data_dir);
+        // Reprise de la dernière session, en pause.
+        if let Some(session) = crate::session::Session::load(&data_dir) {
+            player.send(Command::Restore(session));
+        }
 
         let mut app = Self {
             rt,
@@ -220,6 +224,7 @@ impl App {
             toasts: Vec::new(),
             queue_cache: (u64::MAX, Vec::new()),
             update: None,
+            history,
             media,
             _tray: tray,
             hidden: false,
@@ -338,18 +343,55 @@ impl App {
             && p.id == api::LIKED_PLAYLIST_ID
             && !self.liked.is_empty()
         {
-            self.player.send(Command::PlayList { tracks: self.liked.clone(), start: 0 });
+            self.play(Some(c), self.liked.clone(), 0);
             return;
         }
         let Some(api) = self.api.clone() else { return };
         self.spawn(async move {
-            let (title, result) = match c {
-                Collection::Playlist(p) => (p.title, api.playlist_tracks(&p.id).await),
-                Collection::Album(a) => (a.title, api.album_tracks(&a.id).await.map(|(_, t)| t)),
-                Collection::Artist(a) => (a.name, api.artist(&a.id).await.map(|(_, page)| page.tracks)),
+            let result = match &c {
+                Collection::Playlist(p) => api.playlist_tracks(&p.id).await,
+                Collection::Album(a) => api.album_tracks(&a.id).await.map(|(_, t)| t),
+                Collection::Artist(a) => api.artist(&a.id).await.map(|(_, page)| page.tracks),
             };
-            UiMsg::PlayTracks { title, result }
+            UiMsg::PlayTracks { collection: c, result }
         });
+    }
+
+    /// Lance `tracks` à partir de `start`, en retenant d'où ils viennent.
+    fn play(&mut self, source: Option<Collection>, tracks: Vec<Track>, start: usize) {
+        if let Some(c) = &source {
+            self.remember(c.clone());
+        }
+        self.player.send(Command::SetSource(source));
+        self.player.send(Command::PlayList { tracks, start });
+    }
+
+    /// Ajoute `c` aux écoutes récentes (sauf les titres aimés, toujours en raccourci).
+    fn remember(&mut self, c: Collection) {
+        if !matches!(&c, Collection::Playlist(p) if p.id == api::LIKED_PLAYLIST_ID) {
+            self.history.push(c);
+        }
+    }
+
+    /// Collection affichée par la vue courante, d'où sont lancés les titres.
+    fn current_source(&self) -> Option<Collection> {
+        match &self.view {
+            View::Liked => Some(Collection::Playlist(liked_playlist())),
+            View::Playlist(id) => Some(Collection::Playlist(PlaylistInfo {
+                id: id.clone(),
+                title: self.list.list.title.clone(),
+                subtitle: self.list.list.subtitle.clone(),
+                thumbnail: self.list.list.thumbnail.clone(),
+            })),
+            View::Album(id) => Some(Collection::Album(AlbumInfo {
+                id: id.clone(),
+                title: self.list.list.title.clone(),
+                subtitle: self.list.list.subtitle.clone(),
+                thumbnail: self.list.list.thumbnail.clone(),
+            })),
+            View::Artist(_) => self.artist.as_ref().map(|a| Collection::Artist(a.info.clone())),
+            _ => None,
+        }
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -391,7 +433,7 @@ impl App {
                         self.reload_library();
                         self.reload_liked();
                         if self.view == View::Login {
-                            self.navigate(View::Search);
+                            self.navigate(View::Home);
                         }
                     }
                     Err(e) => {
@@ -431,6 +473,8 @@ impl App {
                         let thumbnail = info.thumbnail.or(state.info.thumbnail.take());
                         state.info = ArtistInfo { thumbnail, ..info };
                         state.page = page;
+                        let c = Collection::Artist(state.info.clone());
+                        self.remember(c);
                     }
                     Err(e) => state.error = Some(e.to_string()),
                 }
@@ -441,7 +485,12 @@ impl App {
                 }
                 self.list.loading = false;
                 match result {
-                    Ok(list) => self.list.list = list,
+                    Ok(list) => {
+                        self.list.list = list;
+                        if let Some(c) = self.current_source() {
+                            self.remember(c);
+                        }
+                    }
                     Err(e) => self.list.error = Some(e.to_string()),
                 }
             }
@@ -463,10 +512,10 @@ impl App {
                 log::info!("Nouvelle version disponible : {}", update.version);
                 self.update = Some(update);
             }
-            UiMsg::PlayTracks { title, result } => match result {
-                Ok(tracks) if !tracks.is_empty() => self.player.send(Command::PlayList { tracks, start: 0 }),
-                Ok(_) => self.toast(format!("« {title} » ne contient aucun titre")),
-                Err(e) => self.report_error(&title, e),
+            UiMsg::PlayTracks { collection, result } => match result {
+                Ok(tracks) if !tracks.is_empty() => self.play(Some(collection), tracks, 0),
+                Ok(_) => self.toast(format!("« {} » ne contient aucun titre", collection.title())),
+                Err(e) => self.report_error(collection.title(), e),
             },
             UiMsg::LikeChanged { video_id, liked } => {
                 if liked {
@@ -515,12 +564,12 @@ impl App {
                 self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail)
             }
             Action::OpenArtist(a) => self.open_artist(a),
-            Action::PlayList(tracks, start) => self.player.send(Command::PlayList { tracks, start }),
+            Action::PlayList(tracks, start) => self.play(self.current_source(), tracks, start),
             Action::PlayCollection(c) => self.play_collection(c),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));
                 let start = rand::random_range(0..tracks.len().max(1));
-                self.player.send(Command::PlayList { tracks, start });
+                self.play(self.current_source(), tracks, start);
             }
             Action::PlayNext(t) => {
                 self.toast(format!("« {} » sera lu ensuite", t.title));
@@ -589,6 +638,7 @@ impl App {
                 self.artist = None;
                 self.liked.clear();
                 self.liked_ids.clear();
+                self.history.clear();
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
@@ -608,6 +658,16 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// La playlist « J'aime » (titres aimés).
+pub fn liked_playlist() -> PlaylistInfo {
+    PlaylistInfo {
+        id: api::LIKED_PLAYLIST_ID.into(),
+        title: "Titres aimés".into(),
+        subtitle: "Ta playlist « J'aime »".into(),
+        thumbnail: None,
     }
 }
 

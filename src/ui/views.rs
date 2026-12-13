@@ -9,6 +9,7 @@ use widgets::Kind;
 
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     match app.view.clone() {
+        View::Home => super::home::draw(app, ui, pv, actions),
         View::Search => search(app, ui, pv, actions),
         View::Library => library(app, ui, actions),
         View::Liked => {

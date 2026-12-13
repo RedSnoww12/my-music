@@ -17,7 +17,9 @@ pub fn hover_t(ui: &Ui, response: &Response) -> f32 {
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()), ch(a.a(), b.a()))
+    // Color32 est prémultiplié : on mélange tel quel (fondu correct depuis le
+    // transparent) et on reconstruit sans multiplier une seconde fois.
+    Color32::from_rgba_premultiplied(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()), ch(a.a(), b.a()))
 }
 
 // ---------------------------------------------------------------------------
@@ -378,5 +380,10 @@ mod tests {
         assert_eq!(mix(a, b, 1.0), b);
         assert_eq!(mix(a, b, 0.5), Color32::from_rgb(100, 50, 25));
         assert_eq!(mix(a, b, 3.0), b);
+        // Couleurs translucides : gardées telles quelles aux extrémités.
+        let (w1, w2) = (Color32::from_white_alpha(22), Color32::from_white_alpha(34));
+        assert_eq!(mix(w1, w2, 0.0), w1);
+        assert_eq!(mix(w1, w2, 1.0), w2);
+        assert_eq!(mix(Color32::TRANSPARENT, w2, 0.5), Color32::from_white_alpha(17));
     }
 }
