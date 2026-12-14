@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/RedSnoww12/my-music/compare/v1.1.0...v1.1.1) (2026-12-14)
+
+
+### 🐛 Corrections
+
+* **api:** ne plus prendre un compte principal pour une chaîne de marque ([#74](https://github.com/RedSnoww12/my-music/issues/74)) ([970157d](https://github.com/RedSnoww12/my-music/commit/970157d7b71b409f01499c4b6141bd89f9f74284da6dbb147aa760199f6c8f78)), closes [#73](https://github.com/RedSnoww12/my-music/issues/73)
+
 ## [1.1.0](https://github.com/RedSnoww12/my-music/compare/v1.0.0...v1.1.0) (2026-12-14)
 
 
