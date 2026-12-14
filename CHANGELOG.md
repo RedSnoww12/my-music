@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/RedSnoww12/my-music/compare/v1.0.0...v1.1.0) (2026-12-14)
+
+
+### ✨ Nouveautés
+
+* **update:** mettre à jour l'app depuis le bandeau de nouvelle version ([#58](https://github.com/RedSnoww12/my-music/issues/58)) ([642c497](https://github.com/RedSnoww12/my-music/commit/642c49723f86495d91a1fd1bc4492191b8be7b6619ddfd08d61e47ee55679506)), closes [#47](https://github.com/RedSnoww12/my-music/issues/47)
+
 ## [1.0.0](https://github.com/RedSnoww12/my-music/compare/v0.3.1...v1.0.0) (2026-12-13)
 
 
