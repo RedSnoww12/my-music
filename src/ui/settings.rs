@@ -252,7 +252,12 @@ fn quality_row(ui: &mut Ui, value: &mut AudioQuality) {
         let chip = Rect::from_min_size(pos2(right - w, rect.center().y - 18.0), vec2(w, 36.0));
         let selected = *value == quality;
         let response = ui
-            .put(chip, |ui: &mut Ui| widgets::chip(ui, quality.label(), selected))
+            .new_child(
+                egui::UiBuilder::new()
+                    .max_rect(chip)
+                    .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
+            )
+            .add(|ui: &mut Ui| widgets::chip(ui, quality.label(), selected))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.clicked() {
             *value = quality;
@@ -340,8 +345,15 @@ fn update_row(
     if button != UpdateButton::None {
         let w = 170.0;
         let at = Rect::from_min_size(pos2(right - w, rect.center().y - 20.0), vec2(w, 40.0));
-        let response =
-            ui.put(at, |ui: &mut Ui| widgets::button_sized(ui, kind, glyph, label, enabled, Some(w)));
+        // Sous-ui : `ui.put` ramènerait le curseur au bas du bouton et la
+        // ligne suivante chevaucherait celle-ci.
+        let response = ui
+            .new_child(
+                egui::UiBuilder::new()
+                    .max_rect(at)
+                    .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
+            )
+            .add(|ui: &mut Ui| widgets::button_sized(ui, kind, glyph, label, enabled, Some(w)));
         if response.clicked() {
             match button {
                 UpdateButton::Check { .. } => actions.push(Action::CheckUpdate),
