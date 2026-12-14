@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/RedSnoww12/my-music/compare/v1.1.1...v1.2.0) (2026-12-14)
+
+
+### ✨ Nouveautés
+
+* **artiste:** suivre / ne plus suivre un artiste depuis sa page ([#79](https://github.com/RedSnoww12/my-music/issues/79)) ([b8c7022](https://github.com/RedSnoww12/my-music/commit/b8c7022e6cd5a4793f8ab634d5d81ed585be5730e6fb31bbc13d1208f9878e35)), closes [#72](https://github.com/RedSnoww12/my-music/issues/72)
+* **audio:** ajouter un réglage de qualité audio (économie de données) ([#80](https://github.com/RedSnoww12/my-music/issues/80)) ([9b0333c](https://github.com/RedSnoww12/my-music/commit/9b0333c9b56b133355e75b09e765a3553f926db53780acd6ff6971dbc4499ade)), closes [#70](https://github.com/RedSnoww12/my-music/issues/70)
+* **lecteur:** ajouter une minuterie de sommeil ([#81](https://github.com/RedSnoww12/my-music/issues/81)) ([03b3b30](https://github.com/RedSnoww12/my-music/commit/03b3b307b0762453fb83eb22f1e98021749ce97baf08abdbc79467667edae627))
+
+
+### 🐛 Corrections
+
+* **ui:** activer le presse-papiers pour coller les cookies ([#77](https://github.com/RedSnoww12/my-music/issues/77)) ([d9fecd0](https://github.com/RedSnoww12/my-music/commit/d9fecd0982572ca068e1b3d43493f46097da925d5c9df6740f92668fdb19ff3a)), closes [#76](https://github.com/RedSnoww12/my-music/issues/76)
+
 ## [1.1.1](https://github.com/RedSnoww12/my-music/compare/v1.1.0...v1.1.1) (2026-12-14)
 
 
