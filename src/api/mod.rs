@@ -152,7 +152,13 @@ impl Api {
             list.map(|l| l.results.into_iter().map(|a| album_result(a, &artist.name)).collect())
                 .unwrap_or_default()
         };
-        let page = ArtistPage { tracks, albums: albums(releases.albums), singles: albums(releases.singles) };
+        let page = ArtistPage {
+            channel_id: artist.channel_id.get_raw().to_string(),
+            subscribed: artist.subscribed,
+            tracks,
+            albums: albums(releases.albums),
+            singles: albums(releases.singles),
+        };
         Ok((info, page))
     }
 
@@ -297,6 +303,17 @@ impl Api {
     pub async fn set_liked(&self, video_id: &str, liked: bool) -> Result<()> {
         let status = if liked { LikeStatus::Liked } else { LikeStatus::Indifferent };
         self.yt.rate_song(VideoID::from_raw(video_id.to_string()), status).await?;
+        Ok(())
+    }
+
+    /// Suit (`true`) ou ne suit plus (`false`) la chaîne d'un artiste.
+    pub async fn set_subscribed(&self, channel_id: &str, subscribed: bool) -> Result<()> {
+        let id = ArtistChannelID::from_raw(channel_id.to_string());
+        if subscribed {
+            self.yt.subscribe_artist(id).await?;
+        } else {
+            self.yt.unsubscribe_artists([id]).await?;
+        }
         Ok(())
     }
 

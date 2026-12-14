@@ -92,6 +92,10 @@ impl Collection {
 /// Page d'un artiste : ses titres, ses albums et ses singles.
 #[derive(Debug, Clone, Default)]
 pub struct ArtistPage {
+    /// Chaîne à suivre, lue sur le bouton « S'abonner » de la page.
+    pub channel_id: String,
+    /// Le compte suit déjà cet artiste.
+    pub subscribed: bool,
     pub tracks: Vec<Track>,
     pub albums: Vec<AlbumInfo>,
     pub singles: Vec<AlbumInfo>,

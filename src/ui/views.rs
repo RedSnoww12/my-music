@@ -21,6 +21,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 loading: app.liked_loading,
                 error: None,
                 stats: true,
+                follow: None,
             };
             let mut filter = std::mem::take(&mut app.list_filter);
             let refresh = list_view(app, ui, pv, header, &app.liked, &mut filter, actions);
@@ -40,6 +41,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 loading: list.loading,
                 error: list.error.as_deref(),
                 stats: true,
+                follow: None,
             };
             let refresh = list_view(app, ui, pv, header, &list.list.tracks, &mut filter, actions);
             app.list_filter = filter;
@@ -420,6 +422,8 @@ fn artist(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
         loading: state.loading,
         error: state.error.as_deref(),
         stats: false,
+        // Bouton affiché une fois l'état d'abonnement connu (page chargée).
+        follow: (!state.page.channel_id.is_empty()).then_some(state.page.subscribed),
     };
     let page = &state.page;
     let tracks = &page.tracks;
@@ -563,6 +567,8 @@ struct Header<'a> {
     error: Option<&'a str>,
     /// Nombre de titres et durée totale dans les infos (pas pour un artiste).
     stats: bool,
+    /// Bouton « Suivre » / « Abonné » (page d'artiste) : `Some(abonné)`.
+    follow: Option<bool>,
 }
 
 /// Côté de l'image d'en-tête.
@@ -733,6 +739,17 @@ fn list_header(
             && enabled
         {
             actions.push(Action::PlayShuffled(tracks.to_vec()));
+        }
+        if let Some(subscribed) = header.follow {
+            let (icon, label, tip) = if subscribed {
+                (theme::icon::CHECK, "Abonné", "Ne plus suivre")
+            } else {
+                (theme::icon::USER_PLUS, "Suivre", "Suivre cet artiste")
+            };
+            if widgets::button(ui, Kind::Outline, Some(icon), label, true).on_hover_text(tip).clicked() {
+                actions.push(Action::SetSubscribed(!subscribed));
+            }
+            ui.add_space(4.0);
         }
         if widgets::icon_button(ui, theme::icon::LIST_PLUS, false, false, "Ajouter à la file").clicked()
             && enabled
