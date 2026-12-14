@@ -63,6 +63,11 @@ zbus = "5"
 [target.'cfg(windows)'.dependencies]
 self-replace = "1.5"
 
+# Icône et nom intégrés à l'exe Windows (Explorateur, raccourcis, barre des
+# tâches, Gestionnaire des tâches). Voir build.rs.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -74,7 +79,7 @@ product-name = "My Music"
 identifier = "io.github.mymusic"
 description = "Client YouTube Music léger et natif"
 category = "Music"
-icons = ["assets/icon-32.png", "assets/icon-256.png", "assets/icon.png"]
+icons = ["assets/icon.ico", "assets/icon-32.png", "assets/icon-256.png", "assets/icon.png"]
 before-packaging-command = "cargo build --release"
 out-dir = "dist"
 formats = ["nsis", "deb", "appimage", "app", "dmg"]

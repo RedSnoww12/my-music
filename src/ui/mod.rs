@@ -186,7 +186,24 @@ fn handle_shortcuts(ui: &Ui, pv: &PlayerView, has_filter: bool, actions: &mut Ve
         } else if i.key_pressed(egui::Key::ArrowLeft) && pv.current.is_some() {
             actions.push(Action::Player(Command::SeekBy(-10.0)));
         }
+        let step = match (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)) {
+            (true, false) => VOLUME_STEP,
+            (false, true) => -VOLUME_STEP,
+            _ => 0.0,
+        };
+        if step != 0.0 {
+            actions.push(Action::Player(Command::SetVolume(step_volume(pv.config.volume, step))));
+        }
     });
+}
+
+/// Pas des raccourcis ↑ / ↓ : 5 % du volume.
+const VOLUME_STEP: f32 = 0.05;
+
+/// Volume après un pas de `delta`, arrondi au pourcent (pas de dérive après
+/// plusieurs appuis) et borné entre 0 et 100 %.
+fn step_volume(volume: f32, delta: f32) -> f32 {
+    ((volume + delta) * 100.0).round().clamp(0.0, 100.0) / 100.0
 }
 
 /// Fond des notifications, un cran plus clair que la pilule.
@@ -552,7 +569,7 @@ pub fn section_title(ui: &mut Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{album_column, square_crop};
+    use super::{album_column, square_crop, step_volume};
     use egui::{Rect, pos2, vec2};
 
     #[test]
@@ -572,5 +589,16 @@ mod tests {
         assert_eq!(square_crop(vec2(100.0, 200.0)), Rect::from_min_max(pos2(0.0, 0.25), pos2(1.0, 0.75)));
         // Taille inconnue : image entière.
         assert_eq!(square_crop(vec2(0.0, 0.0)), full);
+    }
+
+    #[test]
+    fn volume_steps_are_bounded() {
+        assert!((step_volume(0.5, 0.05) - 0.55).abs() < 1e-6);
+        assert!((step_volume(0.5, -0.05) - 0.45).abs() < 1e-6);
+        assert!((step_volume(0.98, 0.05) - 1.0).abs() < 1e-6);
+        assert!(step_volume(0.02, -0.05).abs() < 1e-6);
+        // Pas de dérive : vingt appuis depuis 0 mènent exactement à 100 %.
+        let v = (0..20).fold(0.0, |v, _| step_volume(v, 0.05));
+        assert!((v - 1.0).abs() < 1e-6);
     }
 }

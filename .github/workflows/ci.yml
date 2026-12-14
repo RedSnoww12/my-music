@@ -80,7 +80,8 @@ jobs:
           bad=$(git ls-files | grep -E '(^|/)(cookie\.txt|cookies\.txt|cookie\.enc|key\.bin|\.env)$|^data/' || true)
           if [ -n "$bad" ]; then echo "::error::Fichiers interdits : $bad"; exit 1; fi
 
-      # Le code compte : sources, dépendances, config Rust, et la CI elle-même
+      # Le code compte : sources, dépendances, config Rust, icônes (comparées au
+      # dessin par les tests, intégrées à l'exe Windows), et la CI elle-même
       # (ci.yml, deps.yml qu'il appelle, actions de .github/actions/).
       - name: Du code a-t-il changé ?
         id: changes
@@ -94,7 +95,7 @@ jobs:
           fi
           files=$(git diff --name-only "$DIFF")
           printf 'Fichiers modifiés :\n%s\n' "$files"
-          if printf '%s\n' "$files" | grep -qE '^(src/|vendor/|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|deny\.toml$|\.github/workflows/(ci|deps)\.yml$|\.github/actions/)'; then
+          if printf '%s\n' "$files" | grep -qE '^(src/|vendor/|assets/icon|Cargo\.(toml|lock)$|build\.rs$|rustfmt\.toml$|clippy\.toml$|deny\.toml$|\.github/workflows/(ci|deps)\.yml$|\.github/actions/)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Aucun fichier de code modifié : lint et tests sautés."
