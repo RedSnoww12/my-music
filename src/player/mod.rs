@@ -7,6 +7,7 @@
 //! contrôles média du système.
 
 pub mod queue;
+pub mod sleep;
 
 use crate::api::{Api, Collection, Track};
 use crate::config::Config;
@@ -16,6 +17,7 @@ use crate::stream::AudioFetcher;
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
 use rodio::Source;
+use sleep::{SleepMode, SleepStatus, SleepStep, SleepTimer};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -46,6 +48,8 @@ pub enum Command {
     Seek(Duration),
     SeekBy(f64),
     SetVolume(f32),
+    /// Arme la minuterie de sommeil, ou l'annule avec `None`.
+    SetSleepTimer(Option<SleepMode>),
     Jump(usize),
     Remove(usize),
     ClearQueue,
@@ -93,6 +97,8 @@ pub struct PlayerState {
     pub queue_version: u64,
     /// Playlist, album ou artiste d'où vient la file.
     pub source: Option<Collection>,
+    /// Minuterie de sommeil armée.
+    pub sleep: Option<SleepStatus>,
 }
 
 impl PlayerState {
@@ -253,6 +259,7 @@ struct Controller {
     /// La session a changé depuis son dernier enregistrement.
     session_dirty: bool,
     session_saved: Instant,
+    sleep: SleepTimer,
 }
 
 const CACHE_SIZE: usize = 3;
@@ -325,6 +332,7 @@ impl Controller {
             resume_at: None,
             session_dirty: false,
             session_saved: Instant::now(),
+            sleep: SleepTimer::default(),
         }
     }
 
@@ -376,6 +384,7 @@ impl Controller {
             | Command::SetRadio(_)
             | Command::SetConfig(_)
             | Command::SetApi(_)) => self.handle_settings(cmd),
+            Command::SetSleepTimer(mode) => self.set_sleep_timer(mode),
             Command::Quit | Command::QuitAndRun(_) => {}
             cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded(_)) => {
                 self.handle_results(cmd);
@@ -591,11 +600,11 @@ impl Controller {
     }
 
     fn tick(&mut self) {
+        self.step_sleep_timer();
         if self.playback.has_source() && self.player.empty() {
-            // Fin du titre.
-            self.advance(false);
+            self.on_track_end();
             self.publish();
-        } else if self.playback == Playback::Playing {
+        } else if self.playback == Playback::Playing || self.sleep.is_active() {
             self.publish();
         }
         if let Some(t) = self.config_dirty
@@ -607,6 +616,41 @@ impl Controller {
         let playing = self.playback == Playback::Playing;
         if (self.session_dirty || playing) && self.session_saved.elapsed() > SESSION_SAVE_EVERY {
             self.save_session();
+        }
+    }
+
+    /// Fin naturelle du titre : passe au suivant, en pause si la minuterie
+    /// « fin du titre » était armée.
+    fn on_track_end(&mut self) {
+        if self.sleep.take_end_of_track() {
+            self.playback = self.playback.with_paused(true);
+            self.player.pause();
+        }
+        self.advance(false);
+    }
+
+    /// Arme ou annule la minuterie de sommeil ; rétablit le volume si un
+    /// fondu était en cours.
+    fn set_sleep_timer(&mut self, mode: Option<SleepMode>) {
+        let now = Instant::now();
+        if self.sleep.is_fading(now) {
+            self.player.set_volume(self.config.volume as _);
+        }
+        self.sleep.set(mode, now);
+    }
+
+    /// Fait avancer la minuterie : fondu du volume, puis pause.
+    fn step_sleep_timer(&mut self) {
+        let playing = self.playback == Playback::Playing;
+        match self.sleep.step(Instant::now(), playing) {
+            SleepStep::Wait => {}
+            SleepStep::Fade(gain) => self.player.set_volume((self.config.volume * gain) as _),
+            SleepStep::Pause => {
+                self.pause();
+                self.player.set_volume(self.config.volume as _);
+                self.session_dirty = true;
+                self.publish();
+            }
         }
     }
 
@@ -828,6 +872,8 @@ impl Controller {
             s.radio_loading = self.radio_pending;
             s.error = self.error.clone();
             s.source = self.source.clone();
+            let track_left = self.duration.map(|d| d.saturating_sub(position));
+            s.sleep = self.sleep.status(Instant::now(), track_left);
         }
         (self.notify)();
 
@@ -1006,6 +1052,36 @@ mod tests {
         assert_eq!(current_id(&h), Some("a"));
         h.handle(Command::Toggle);
         assert!(matches!(h.playback, Playback::Loading { paused: false, .. }));
+    }
+
+    #[test]
+    fn sleep_timer_end_of_track_pauses_the_next_track() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b", "c"]);
+        h.playback = Playback::Playing;
+        h.handle(Command::SetSleepTimer(Some(SleepMode::EndOfTrack)));
+        h.on_track_end();
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(matches!(h.playback, Playback::Loading { paused: true, .. }));
+        assert!(!h.sleep.is_active());
+        // Minuterie terminée : la fin de titre suivante enchaîne normalement.
+        h.playback = Playback::Playing;
+        h.on_track_end();
+        assert_eq!(current_id(&h), Some("c"));
+        assert!(matches!(h.playback, Playback::Loading { paused: false, .. }));
+    }
+
+    #[test]
+    fn sleep_timer_is_published_and_cancellable() {
+        let mut h = harness();
+        h.handle(Command::SetSleepTimer(Some(SleepMode::After(Duration::from_secs(15 * 60)))));
+        h.publish();
+        let status = h.state.lock().unwrap().sleep.expect("minuterie publiée");
+        assert!(!status.end_of_track && !status.fading);
+        assert!(status.remaining.unwrap() <= Duration::from_secs(15 * 60));
+        h.handle(Command::SetSleepTimer(None));
+        h.publish();
+        assert_eq!(h.state.lock().unwrap().sleep, None);
     }
 
     #[test]

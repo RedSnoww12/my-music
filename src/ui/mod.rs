@@ -16,6 +16,7 @@ use crate::api::{PlaylistInfo, Track, format_duration};
 use crate::app::{Action, App, ToastKind, View};
 use crate::config::Config;
 use crate::player::Command;
+use crate::player::sleep::SleepStatus;
 use egui::{Align2, Color32, FontId, RichText, Sense, Ui, Vec2, vec2};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -33,6 +34,8 @@ pub struct PlayerView {
     pub error: Option<String>,
     /// Playlist, album ou artiste d'où vient la lecture.
     pub source: Option<String>,
+    /// Minuterie de sommeil armée.
+    pub sleep: Option<SleepStatus>,
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -57,9 +60,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
             radio_loading: s.radio_loading,
             error: s.error.clone(),
             source: s.source.as_ref().map(|c| c.title().to_owned()),
+            sleep: s.sleep,
         }
     };
-    if pv.playing {
+    if pv.playing || pv.sleep.is_some() {
         // Avance de la barre de progression, sans redessiner en continu.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }

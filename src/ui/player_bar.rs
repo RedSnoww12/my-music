@@ -8,6 +8,7 @@ use crate::api::format_duration;
 use crate::app::{Action, App, View};
 use crate::player::Command;
 use crate::player::queue::Repeat;
+use crate::player::sleep::{PRESETS_MIN, SleepMode, SleepStatus, format_remaining};
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Ui, pos2, vec2};
 use std::time::Duration;
 
@@ -131,8 +132,34 @@ fn info(ui: &mut Ui, pv: &PlayerView, width: f32, actions: &mut Vec<Action>) {
         String::new()
     };
     let time = widgets::line(painter, &time, size::CAPTION, weight::REGULAR, theme::MUTED, width);
-    let time_w = time.size().x;
+    let mut time_w = time.size().x;
     painter.galley(pos2(rect.right() - time_w, baseline_y - time.size().y / 2.0), time, theme::MUTED);
+
+    // Minuterie de sommeil : lune et temps restant, à gauche du temps.
+    let mut sleep_rect = None;
+    if let Some(sleep) = &pv.sleep {
+        let g = widgets::line(
+            painter,
+            &sleep_label(sleep),
+            size::CAPTION,
+            weight::SEMIBOLD,
+            theme::ACCENT,
+            120.0,
+        );
+        let gap = if time_w > 0.0 { 12.0 } else { 0.0 };
+        let x = rect.right() - time_w - gap - g.size().x;
+        let text_rect = Rect::from_min_size(pos2(x, baseline_y - g.size().y / 2.0), g.size());
+        painter.galley(text_rect.min, g, theme::ACCENT);
+        let moon = painter.text(
+            pos2(x - 4.0, baseline_y),
+            Align2::RIGHT_CENTER,
+            icon::MOON,
+            FontId::new(size::SMALL, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+            theme::ACCENT,
+        );
+        time_w = rect.right() - moon.left();
+        sleep_rect = Some(moon.union(text_rect));
+    }
 
     let text_w = (width - time_w - 12.0).max(0.0);
     let (title, sub, sub_color) = match (&pv.current, &pv.error) {
@@ -155,6 +182,31 @@ fn info(ui: &mut Ui, pv: &PlayerView, width: f32, actions: &mut Vec<Action>) {
     if let Some(err) = &pv.error {
         ui.interact(rect.with_max_y(bar.top()), ui.scope_id().with("player_error"), Sense::hover())
             .on_hover_text(err);
+    }
+    if let (Some(r), Some(sleep)) = (sleep_rect, &pv.sleep) {
+        ui.interact(r, ui.scope_id().with("sleep_timer"), Sense::hover()).on_hover_text(sleep_tip(sleep));
+    }
+}
+
+/// Texte court de la minuterie : temps restant, ou « Fin du titre ».
+pub fn sleep_label(sleep: &SleepStatus) -> String {
+    match sleep.remaining {
+        Some(d) if !sleep.end_of_track => format_remaining(d),
+        _ => "Fin du titre".to_owned(),
+    }
+}
+
+/// Bulle d'aide de l'indicateur de minuterie.
+pub fn sleep_tip(sleep: &SleepStatus) -> String {
+    match (sleep.end_of_track, sleep.remaining) {
+        _ if sleep.fading => "Minuterie de sommeil : fondu avant la pause".to_owned(),
+        (true, Some(d)) => {
+            format!("Minuterie de sommeil : pause à la fin du titre ({})", format_remaining(d))
+        }
+        (true, None) => "Minuterie de sommeil : pause à la fin du titre".to_owned(),
+        (false, d) => {
+            format!("Minuterie de sommeil : pause dans {}", format_remaining(d.unwrap_or_default()))
+        }
     }
 }
 
@@ -231,6 +283,8 @@ fn menu_content(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         }
     });
 
+    sleep_rows(ui, pv, actions);
+
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().hline(line.x_range().shrink(8.0), line.center().y, egui::Stroke::new(1.0, theme::BORDER));
 
@@ -253,6 +307,53 @@ fn menu_content(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
             super::add_to_playlist_menu(ui, &app.library, track, actions);
         });
     }
+}
+
+/// Ligne « Minuterie de sommeil » : un clic déplie les durées proposées.
+fn sleep_rows(ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let open_id = ui.scope_id().with("sleep_choices_open");
+    let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    // État court (la ligne est étroite) : temps restant, y compris celui du
+    // titre en cours pour « Fin du titre » ; le détail est dans la bulle.
+    let state = match &pv.sleep {
+        None => "Non".to_owned(),
+        Some(s) => s.remaining.map_or_else(|| sleep_label(s), format_remaining),
+    };
+    let color = if pv.sleep.is_some() { theme::ACCENT } else { theme::MUTED };
+    let mut resp = row(ui, icon::MOON, pv.sleep.is_some(), "Minuterie de sommeil", true, |ui| {
+        ui.label(theme::text(&state, size::BODY, weight::REGULAR).color(color));
+    });
+    if let Some(sleep) = &pv.sleep {
+        resp = resp.on_hover_text(sleep_tip(sleep));
+    }
+    if resp.clicked() {
+        open = !open;
+    }
+    if open {
+        let mut choice = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for minutes in PRESETS_MIN {
+                if widgets::chip(ui, &format!("{minutes} min"), false).clicked() {
+                    choice = Some(Some(SleepMode::After(Duration::from_secs(minutes * 60))));
+                }
+            }
+            let eot = pv.sleep.is_some_and(|s| s.end_of_track);
+            if widgets::chip(ui, "Fin du titre", eot).clicked() {
+                choice = Some(Some(SleepMode::EndOfTrack));
+            }
+            if pv.sleep.is_some() && widgets::chip(ui, "Désactiver", false).clicked() {
+                choice = Some(None);
+            }
+        });
+        ui.add_space(6.0);
+        if let Some(mode) = choice {
+            actions.push(Action::Player(Command::SetSleepTimer(mode)));
+            open = false;
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(open_id, open));
 }
 
 /// Ligne du menu : icône, libellé, puis `right` aligné à droite.
