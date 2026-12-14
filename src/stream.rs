@@ -258,15 +258,20 @@ fn needs_login(e: &anyhow::Error) -> bool {
 struct CookieFile(PathBuf);
 
 impl CookieFile {
+    /// Crée le fichier en `0o600` et sans écraser un fichier existant
+    /// (`create_new`) : un autre compte ne peut ni le lire ni le préparer à
+    /// l'avance sous le même nom.
     fn write(header: &str) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("my-music-{}.txt", rand::random::<u64>()));
-        std::fs::write(&path, netscape_cookies(header)).context("fichier cookies temporaire")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let content = netscape_cookies(header);
+        for _ in 0..8 {
+            let path = std::env::temp_dir().join(format!("my-music-{:016x}.txt", rand::random::<u64>()));
+            match crate::auth::write_private(&path, content.as_bytes(), true) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e).context("fichier cookies temporaire"),
+            }
         }
-        Ok(Self(path))
+        bail!("fichier cookies temporaire : aucun nom libre")
     }
 }
 
@@ -298,6 +303,20 @@ mod tests {
         assert!(s.contains(".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\tabc\n"));
         assert!(s.contains("\tHSID\tx=y\n"));
         assert_eq!(s.lines().count(), 3);
+    }
+
+    #[test]
+    fn cookie_file_is_written_then_removed() {
+        let file = CookieFile::write("SAPISID=abc").unwrap();
+        let path = file.0.clone();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\tSAPISID\tabc\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        drop(file);
+        assert!(!path.exists());
     }
 
     #[test]
