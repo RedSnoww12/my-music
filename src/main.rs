@@ -19,6 +19,7 @@ mod history;
 mod paths;
 mod platform;
 mod player;
+mod search_history;
 mod session;
 mod stream;
 mod ui;

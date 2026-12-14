@@ -63,6 +63,14 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                     "Vérifier au démarrage si une nouvelle version est disponible (GitHub)",
                     &mut draft.check_updates,
                 );
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::MAGNIFYING_GLASS,
+                    "Historique des recherches",
+                    "Garder mes 10 dernières recherches sur cet ordinateur",
+                    &mut draft.search_history,
+                );
             });
 
             section(ui, "Compte");
@@ -117,6 +125,7 @@ fn changed(draft: &Config, saved: &Config) -> bool {
     draft.radio != saved.radio
         || draft.send_history != saved.send_history
         || draft.check_updates != saved.check_updates
+        || draft.search_history != saved.search_history
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
         || draft.audio_quality != saved.audio_quality
