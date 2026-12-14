@@ -71,6 +71,14 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                     "Garder mes 10 dernières recherches sur cet ordinateur",
                     &mut draft.search_history,
                 );
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::BELL,
+                    "Notification de titre",
+                    "Afficher une notification système à chaque nouveau titre, fenêtre en arrière-plan",
+                    &mut draft.notify_track_change,
+                );
             });
 
             section(ui, "Compte");
@@ -126,6 +134,7 @@ fn changed(draft: &Config, saved: &Config) -> bool {
         || draft.send_history != saved.send_history
         || draft.check_updates != saved.check_updates
         || draft.search_history != saved.search_history
+        || draft.notify_track_change != saved.notify_track_change
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
         || draft.audio_quality != saved.audio_quality

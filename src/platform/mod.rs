@@ -2,6 +2,7 @@
 
 pub mod icon;
 pub mod media_keys;
+pub mod notify;
 pub mod tray;
 
 /// Sous Linux (Wayland en particulier), une fenêtre ne peut pas toujours être

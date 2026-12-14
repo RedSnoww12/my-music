@@ -48,9 +48,16 @@ sha2 = "0.11"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon = "0.28"
+# Notification au changement de titre (toast Windows, centre de notifications
+# macOS). Sans les fonctionnalités par défaut : elles ne servent qu'à Linux et
+# tireraient une seconde version de zbus.
+notify-rust = { version = "4.19", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = "0.3"
+# Notification au changement de titre (org.freedesktop.Notifications), en direct :
+# zbus est déjà tiré par souvlaki, ksni et keyring.
+zbus = "5"
 
 # Remplacement de l'exe portable en cours d'exécution (verrouillé par Windows).
 [target.'cfg(windows)'.dependencies]
