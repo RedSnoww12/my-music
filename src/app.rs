@@ -43,6 +43,14 @@ pub enum UiMsg {
         video_id: String,
         liked: bool,
     },
+    /// Réponse à « Suivre » / « Ne plus suivre » : en cas d'erreur, la page
+    /// de l'artiste revient à l'état d'avant.
+    SubscriptionChanged {
+        artist_id: String,
+        name: String,
+        subscribed: bool,
+        result: Result<(), Error>,
+    },
     /// Titres d'une collection lancée depuis sa carte (bouton ▶).
     PlayTracks {
         collection: Collection,
@@ -107,6 +115,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Vec<Track>),
     SetLiked(Track, bool),
+    /// Suivre (`true`) ou ne plus suivre l'artiste de la page affichée.
+    SetSubscribed(bool),
     AddToPlaylist {
         playlist: PlaylistInfo,
         track: Track,
@@ -190,6 +200,8 @@ pub struct ArtistState {
     pub page: ArtistPage,
     /// Afficher tous les titres plutôt que les plus populaires.
     pub show_all: bool,
+    /// Requête « Suivre » / « Ne plus suivre » en cours : on ignore les clics.
+    pub follow_pending: bool,
 }
 
 pub struct App {
@@ -396,6 +408,7 @@ impl App {
             error: None,
             page: ArtistPage::default(),
             show_all: false,
+            follow_pending: false,
         });
         self.navigate(View::Artist(id.clone()));
         self.spawn(async move {
@@ -649,6 +662,34 @@ impl App {
                 }
                 self.reload_liked();
             }
+            UiMsg::SubscriptionChanged { artist_id, name, subscribed, result } => {
+                let state = self.artist.as_mut().filter(|s| s.info.id == artist_id);
+                if let Some(state) = state {
+                    state.follow_pending = false;
+                }
+                match result {
+                    Ok(()) => {
+                        let msg = if subscribed {
+                            format!("Tu suis « {name} »")
+                        } else {
+                            format!("Tu ne suis plus « {name} »")
+                        };
+                        self.toast(ToastKind::Success, msg);
+                        // La Bibliothèque reflète le changement.
+                        if let Some(api) = self.api.clone() {
+                            self.spawn(async move { UiMsg::LibraryArtists(api.library_artists().await) });
+                        }
+                    }
+                    Err(e) => {
+                        // Retour à l'état d'avant la bascule optimiste.
+                        if let Some(state) = self.artist.as_mut().filter(|s| s.info.id == artist_id) {
+                            state.page.subscribed = !subscribed;
+                        }
+                        let what = if subscribed { "Suivre impossible" } else { "Désabonnement impossible" };
+                        self.report_error(what, e);
+                    }
+                }
+            }
         }
     }
 
@@ -716,6 +757,22 @@ impl App {
                         Ok(()) => UiMsg::LikeChanged { video_id: track.video_id, liked },
                         Err(e) => UiMsg::Toast(ToastKind::Error, format!("J'aime impossible : {e:#}")),
                     }
+                });
+            }
+            Action::SetSubscribed(subscribed) => {
+                let Some(api) = self.api.clone() else { return };
+                let Some(state) = self.artist.as_mut() else { return };
+                if state.follow_pending || state.page.channel_id.is_empty() {
+                    return;
+                }
+                // Bascule optimiste : le bouton change tout de suite.
+                state.page.subscribed = subscribed;
+                state.follow_pending = true;
+                let (artist_id, name) = (state.info.id.clone(), state.info.name.clone());
+                let channel_id = state.page.channel_id.clone();
+                self.spawn(async move {
+                    let result = api.set_subscribed(&channel_id, subscribed).await;
+                    UiMsg::SubscriptionChanged { artist_id, name, subscribed, result }
                 });
             }
             Action::AddToPlaylist { playlist, track } => {
