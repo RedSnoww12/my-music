@@ -870,6 +870,7 @@ fn fetcher_from(cfg: &Config, cookies: Option<String>) -> AudioFetcher {
         cookies,
         po_token: Some(cfg.po_token.clone()).filter(|t| !t.is_empty()),
         use_ytdlp: cfg.use_ytdlp,
+        quality: cfg.audio_quality,
     }
 }
 

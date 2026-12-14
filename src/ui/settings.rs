@@ -6,6 +6,7 @@ use super::theme::{self, icon, size, weight};
 use super::{PlayerView, views, widgets};
 use crate::app::{Action, App};
 use crate::config::Config;
+use crate::stream::AudioQuality;
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 use widgets::Kind;
 
@@ -49,6 +50,8 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                     "Ajouter mes écoutes à l'historique de mon compte",
                     &mut draft.send_history,
                 );
+                separator(ui);
+                quality_row(ui, &mut draft.audio_quality);
             });
 
             section(ui, "Application");
@@ -116,6 +119,7 @@ fn changed(draft: &Config, saved: &Config) -> bool {
         || draft.check_updates != saved.check_updates
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
+        || draft.audio_quality != saved.audio_quality
 }
 
 // ---------------------------------------------------------------------------
@@ -201,6 +205,34 @@ fn toggle_row(ui: &mut Ui, glyph: &str, title: &str, desc: &str, value: &mut boo
     let x = egui::lerp(switch.left() + 12.0..=switch.right() - 12.0, on);
     painter.circle_filled(pos2(x, switch.center().y), 9.0, widgets::mix(theme::MUTED, theme::ON_ACCENT, on));
     row_text(ui, rect, rect.left() + PAD + 36.0 + 16.0, switch.left() - 16.0, title, desc);
+}
+
+/// Ligne « Qualité audio » : une puce par qualité, à droite.
+fn quality_row(ui: &mut Ui, value: &mut AudioQuality) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    // Puces alignées à droite, de la dernière à la première.
+    let mut right = rect.right() - PAD;
+    for quality in AudioQuality::ALL.into_iter().rev() {
+        let galley =
+            widgets::line(ui.painter(), quality.label(), size::BODY, weight::SEMIBOLD, theme::TEXT, 400.0);
+        let w = galley.size().x + 32.0;
+        let chip = Rect::from_min_size(pos2(right - w, rect.center().y - 18.0), vec2(w, 36.0));
+        let selected = *value == quality;
+        let response = ui
+            .put(chip, |ui: &mut Ui| widgets::chip(ui, quality.label(), selected))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            *value = quality;
+        }
+        right = chip.left() - 8.0;
+    }
+    let painter = ui.painter();
+    icon_box(painter, pos2(rect.left() + PAD + 18.0, rect.center().y), icon::CELL_SIGNAL_MEDIUM);
+    let desc = "Économie de données : flux plus léger, démarre plus vite. S'applique au titre suivant";
+    row_text(ui, rect, rect.left() + PAD + 36.0 + 16.0, right - 8.0, "Qualité audio", desc);
 }
 
 fn account(ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -482,6 +514,9 @@ mod tests {
         assert!(changed(&draft, &saved));
         let mut draft = saved.clone();
         draft.po_token = "abc".into();
+        assert!(changed(&draft, &saved));
+        let mut draft = saved.clone();
+        draft.audio_quality = AudioQuality::DataSaver;
         assert!(changed(&draft, &saved));
     }
 }
