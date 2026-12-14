@@ -536,10 +536,11 @@ fn po_token(ui: &mut Ui, token: &mut String, shown: &mut bool) {
 }
 
 /// Raccourcis clavier affichés dans « À propos ».
-const SHORTCUTS: [(&[&str], &str); 7] = [
+const SHORTCUTS: [(&[&str], &str); 8] = [
     (&["Espace"], "Lecture / pause"),
     (&["Ctrl", "F"], "Rechercher (filtrer sur une liste)"),
     (&["←", "→"], "Reculer / avancer de 10 s"),
+    (&["↑", "↓"], "Monter / baisser le volume de 5 %"),
     (&["Ctrl", "←"], "Titre précédent"),
     (&["Ctrl", "→"], "Titre suivant"),
     (&["F5"], "Actualiser la page"),

@@ -146,6 +146,7 @@ nouvelle version » ouvre la page de la release : installe le nouveau paquet à 
 | <kbd>Espace</kbd> | lecture / pause |
 | <kbd>←</kbd> / <kbd>→</kbd> | reculer / avancer de 10 s |
 | <kbd>Ctrl</kbd> + <kbd>←</kbd> / <kbd>→</kbd> | titre précédent / suivant |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | monter / baisser le volume de 5 % |
 | touches média | lecture, pause, suivant, précédent |
 
 ## 🛠️ Compiler
