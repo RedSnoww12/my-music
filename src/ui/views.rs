@@ -136,6 +136,11 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
         return;
     }
     let Some(results) = &app.search.results else {
+        if pv.config.search_history && app.search.query.trim().is_empty() && !app.searches.items().is_empty()
+        {
+            recent_searches(app, ui, actions);
+            return;
+        }
         widgets::empty_state(
             ui,
             theme::icon::MAGNIFYING_GLASS,
@@ -221,7 +226,21 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     let focused = ui.memory(|m| m.has_focus(id));
     let ink = Color32::from_rgb(74, 68, 98);
     let width = ui.available_width().min(SEARCH_W);
-    egui::Frame::new()
+    let s = &mut app.search;
+    let popup = s.suggest_open && !s.query.trim().is_empty() && !s.suggestions.is_empty();
+    // ↑ / ↓ parcourent les suggestions (pris avant que le champ ne les lise).
+    if focused && popup {
+        let (up, down) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            )
+        });
+        if up || down {
+            s.selected = step_selection(s.selected, s.suggestions.len(), down);
+        }
+    }
+    let field = egui::Frame::new()
         .fill(Color32::WHITE)
         .corner_radius(26)
         // Bord toujours présent (transparent sans focus) : le champ ne bouge pas.
@@ -277,10 +296,34 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 let (enter, escape) =
                     ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                if edit.changed() {
+                    let s = &mut app.search;
+                    s.typed_at = Some(std::time::Instant::now());
+                    s.suggest_open = true;
+                    s.selected = None;
+                    if s.query.trim().is_empty() {
+                        s.suggestions.clear();
+                    }
+                }
                 if edit.lost_focus() && enter {
+                    // Entrée sur une suggestion choisie avec ↑ / ↓ : on cherche celle-ci.
+                    let s = &mut app.search;
+                    if let Some(text) = s.selected.filter(|_| popup).and_then(|i| s.suggestions.get(i)) {
+                        s.query = text.clone();
+                    }
                     actions.push(Action::Search(app.search.query.clone()));
                 }
-                let mut clear = edit.lost_focus() && escape;
+                // Échap ferme d'abord les suggestions, puis efface le champ.
+                let mut clear = false;
+                if edit.lost_focus() && escape {
+                    if popup {
+                        app.search.suggest_open = false;
+                        app.search.selected = None;
+                        edit.request_focus();
+                    } else {
+                        clear = true;
+                    }
+                }
                 if clear_w > 0.0 {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::click());
                     let t = widgets::hover_t(ui, &resp);
@@ -306,14 +349,176 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     app.search.error = None;
                     app.search.last_query.clear();
                     app.search.loading = false;
+                    app.search.suggestions.clear();
+                    app.search.suggest_open = false;
+                    app.search.typed_at = None;
                     edit.request_focus();
                 }
             });
         });
+    let field = field.response.rect;
+
+    // Suggestions demandées après une pause dans la frappe.
+    if let Some(at) = app.search.typed_at {
+        let wait = SUGGEST_DELAY.saturating_sub(at.elapsed());
+        if wait.is_zero() {
+            app.search.typed_at = None;
+            let query = app.search.query.trim();
+            if !query.is_empty() {
+                actions.push(Action::Suggest(query.to_owned()));
+            }
+        } else {
+            ui.ctx().request_repaint_after(wait);
+        }
+    }
+
+    let s = &mut app.search;
+    if !(s.suggest_open && !s.query.trim().is_empty() && !s.suggestions.is_empty()) {
+        return;
+    }
+    let mut picked = None;
+    let list = egui::Area::new(id.with("suggestions"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(field.left_bottom() + vec2(0.0, 6.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(theme::FLOATING)
+                .corner_radius(theme::RADIUS_L)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    ui.set_width(field.width() - 12.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, text) in s.suggestions.iter().enumerate() {
+                        if suggestion_row(ui, text, s.selected == Some(i)).clicked() {
+                            picked = Some(text.clone());
+                        }
+                    }
+                });
+        });
+    if let Some(text) = picked {
+        s.query = text;
+        actions.push(Action::Search(s.query.clone()));
+        return;
+    }
+    // Clic ailleurs que sur le champ ou la liste : on la ferme.
+    let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+    if let Some(pos) = pressed
+        && !list.response.rect.contains(pos)
+        && !field.contains(pos)
+    {
+        s.suggest_open = false;
+        s.selected = None;
+    }
+}
+
+/// Ligne d'une suggestion : loupe et texte, fond violet si choisie au clavier.
+fn suggestion_row(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let t = widgets::hover_t(ui, &response);
+        let painter = ui.painter();
+        let fill = if selected { theme::TINT } else { widgets::mix(Color32::TRANSPARENT, theme::HOVER, t) };
+        painter.rect_filled(rect, theme::RADIUS_S, fill);
+        painter.text(
+            egui::pos2(rect.left() + 20.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            theme::icon::MAGNIFYING_GLASS,
+            egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+            if selected { theme::ACCENT } else { theme::MUTED },
+        );
+        let x = rect.left() + 40.0;
+        let galley = widgets::line(
+            painter,
+            text,
+            theme::size::BODY_L,
+            theme::weight::MEDIUM,
+            theme::TEXT,
+            rect.right() - x - 12.0,
+        );
+        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
+    }
+    response
+}
+
+/// Recherches récentes, sous le champ vide : un clic relance la recherche,
+/// ✕ l'oublie, « Effacer l'historique » les oublie toutes.
+fn recent_searches(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let width = ui.available_width().min(SEARCH_W);
+    ui.allocate_ui(vec2(width, ui.available_height()), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(theme::text("Recherches récentes", theme::size::SUBTITLE, theme::weight::BOLD));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, Kind::Ghost, Some(theme::icon::TRASH), "Effacer l'historique", true)
+                    .clicked()
+                {
+                    actions.push(Action::ClearSearches);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for query in app.searches.items() {
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 44.0), egui::Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            // Bouton ✕ à droite de la ligne, dessiné par-dessus.
+            let x_rect =
+                egui::Rect::from_center_size(rect.right_center() - vec2(24.0, 0.0), Vec2::splat(34.0));
+            let forget = ui.put(x_rect, |ui: &mut Ui| {
+                widgets::icon_button_sized(ui, theme::icon::X, false, false, "Retirer de l'historique", 34.0)
+            });
+            if forget.clicked() {
+                actions.push(Action::ForgetSearch(query.clone()));
+            } else if response.clicked() {
+                app.search.query = query.clone();
+                actions.push(Action::Search(query.clone()));
+            }
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let t = widgets::hover_t(ui, &response);
+            let painter = ui.painter();
+            painter.rect_filled(rect, theme::RADIUS_M, widgets::mix(Color32::TRANSPARENT, theme::HOVER, t));
+            painter.text(
+                egui::pos2(rect.left() + 22.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                theme::icon::CLOCK_COUNTER_CLOCKWISE,
+                egui::FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                theme::MUTED,
+            );
+            let x = rect.left() + 46.0;
+            let galley = widgets::line(
+                painter,
+                query,
+                theme::size::BODY_L,
+                theme::weight::MEDIUM,
+                theme::TEXT,
+                x_rect.left() - x - 8.0,
+            );
+            painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
+        }
+    });
+}
+
+/// Suggestion suivante (`down`) ou précédente parmi `len`. Dépasser la
+/// première ou la dernière revient au texte tapé (`None`).
+fn step_selection(selected: Option<usize>, len: usize, down: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match (selected, down) {
+        (None, true) => Some(0),
+        (None, false) => Some(len - 1),
+        (Some(i), true) => (i + 1 < len).then_some(i + 1),
+        (Some(i), false) => i.checked_sub(1),
+    }
 }
 
 /// Largeur maximale du champ de recherche.
 const SEARCH_W: f32 = 560.0;
+/// Pause dans la frappe avant de demander des suggestions.
+const SUGGEST_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Puces proposées pour des résultats : « Tout », puis chaque type présent.
 /// Une seule puce (« Tout ») : aucun résultat.
@@ -1130,8 +1335,18 @@ fn radio_badge(ui: &mut Ui, label: &str) {
 
 #[cfg(test)]
 mod page_tests {
-    use super::{QueueEntry as E, SearchFilter, queue_entries, search_tabs};
+    use super::{QueueEntry as E, SearchFilter, queue_entries, search_tabs, step_selection};
     use crate::api::{PlaylistInfo, SearchResults, Track};
+
+    #[test]
+    fn arrows_walk_through_suggestions() {
+        assert_eq!(step_selection(None, 3, true), Some(0));
+        assert_eq!(step_selection(Some(0), 3, true), Some(1));
+        assert_eq!(step_selection(Some(2), 3, true), None);
+        assert_eq!(step_selection(None, 3, false), Some(2));
+        assert_eq!(step_selection(Some(0), 3, false), None);
+        assert_eq!(step_selection(None, 0, true), None);
+    }
 
     #[test]
     fn search_tabs_only_offer_found_types() {

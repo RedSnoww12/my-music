@@ -26,6 +26,8 @@ pub struct Config {
     pub send_history: bool,
     /// Vérifier au démarrage si une nouvelle version est publiée sur GitHub.
     pub check_updates: bool,
+    /// Retenir les recherches récentes sur cet ordinateur.
+    pub search_history: bool,
 }
 
 impl Default for Config {
@@ -40,6 +42,7 @@ impl Default for Config {
             audio_quality: AudioQuality::High,
             send_history: true,
             check_updates: true,
+            search_history: true,
         }
     }
 }
