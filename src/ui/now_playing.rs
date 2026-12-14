@@ -2,7 +2,7 @@
 //! pochette, grande pochette, grandes commandes et les prochains titres.
 
 use super::theme::{self, icon, size, weight};
-use super::{PlayerView, widgets};
+use super::{PlayerView, player_bar, widgets};
 use crate::api::{Track, format_duration, resize_google_thumb};
 use crate::app::{Action, App, View};
 use crate::player::Command;
@@ -180,6 +180,19 @@ fn top_bar(app: &App, ui: &mut Ui, pv: &PlayerView, bar: Rect, actions: &mut Vec
     }
     let speaker = if volume == 0.0 { icon::SPEAKER_X } else { icon::SPEAKER_HIGH };
     right.label(theme::ic(speaker, size::ICON).color(theme::ICON)).on_hover_text("Volume");
+
+    // Minuterie de sommeil armée (réglable depuis le menu « ⋯ » du lecteur).
+    if let Some(sleep) = &pv.sleep {
+        right.add_space(14.0);
+        let tip = player_bar::sleep_tip(sleep);
+        right
+            .label(
+                theme::text(player_bar::sleep_label(sleep), size::SMALL, weight::SEMIBOLD)
+                    .color(theme::ACCENT),
+            )
+            .on_hover_text(&tip);
+        right.label(theme::ic(icon::MOON, size::SMALL).color(theme::ACCENT)).on_hover_text(tip);
+    }
 }
 
 /// Titre, artiste et ♥ ; renvoie le bas du bloc.
