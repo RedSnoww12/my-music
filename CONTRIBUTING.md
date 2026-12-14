@@ -37,6 +37,10 @@ Les issues passent par des [formulaires](https://github.com/RedSnoww12/my-music/
 | 🐛 **Signaler un bug** | quelque chose ne marche pas | `type: bug`, `statut: à trier` |
 | ✨ **Proposer une fonctionnalité** | une amélioration précise | `type: fonctionnalité`, `statut: à trier` |
 
+Le titre commence par un préfixe entre crochets qui suit le label `type:` :
+`[Bug]`, `[Feature]`, `[Amélioration]`, `[Maintenance]`, `[Sécurité]`, `[Doc]`.
+`[Idée]` reste réservé aux cas exceptionnels : une proposition encore floue ou bloquée.
+
 Avant d'ouvrir une issue, cherche si elle [n'existe pas déjà](https://github.com/RedSnoww12/my-music/issues?q=is%3Aissue).
 
 > ⚠️ **Ne colle jamais tes cookies** (ni `cookie.txt`, `cookie.enc`, `key.bin`) dans une issue, une discussion,
