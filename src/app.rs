@@ -134,6 +134,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Vec<Track>),
     SetLiked(Track, bool),
+    /// « Copier le lien » : met le lien YouTube Music du titre dans le presse-papiers.
+    CopyLink(Track),
     /// Suivre (`true`) ou ne plus suivre l'artiste de la page affichée.
     SetSubscribed(bool),
     AddToPlaylist {
@@ -817,6 +819,10 @@ impl App {
                 let start = rand::random_range(0..tracks.len().max(1));
                 self.play(self.current_source(), tracks, start);
             }
+            Action::CopyLink(t) => {
+                self.ctx.copy_text(watch_url(&t.video_id));
+                self.toast(ToastKind::Success, "Lien copié");
+            }
             Action::PlayNext(t) => {
                 self.toast(ToastKind::Success, format!("« {} » sera lu ensuite", t.title));
                 self.player.send(Command::PlayNext(t));
@@ -973,6 +979,11 @@ pub fn liked_playlist() -> PlaylistInfo {
     }
 }
 
+/// Lien à partager vers un titre sur YouTube Music.
+fn watch_url(video_id: &str) -> String {
+    format!("https://music.youtube.com/watch?v={video_id}")
+}
+
 fn friendly_login_error(e: &Error) -> String {
     match e {
         Error::SessionExpired(_) => "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à \
@@ -1030,5 +1041,15 @@ impl eframe::App for App {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
         let _ = self.hidden;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::watch_url;
+
+    #[test]
+    fn watch_url_points_to_youtube_music() {
+        assert_eq!(watch_url("dQw4w9WgXcQ"), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
     }
 }
