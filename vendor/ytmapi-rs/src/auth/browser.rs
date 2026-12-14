@@ -78,13 +78,12 @@ impl BrowserToken {
             .ok_or(Error::header())?
             .0
             .to_string();
-        let sapisid = cookies
-            .split_once("SAPISID=")
+        // [my-youtube] Lecture par nom exact : l'ancienne version échouait quand
+        // SAPISID était le dernier cookie (pas de « ; » après sa valeur).
+        // __Secure-3PAPISID porte la même valeur et sert de secours.
+        let sapisid = cookie_value(&cookies, "SAPISID")
+            .or_else(|| cookie_value(&cookies, "__Secure-3PAPISID"))
             .ok_or(Error::header())?
-            .1
-            .split_once(';')
-            .ok_or(Error::header())?
-            .0
             .to_string();
         Ok(Self {
             sapisid,
@@ -106,5 +105,34 @@ impl BrowserToken {
 impl Debug for BrowserToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Private BrowserToken")
+    }
+}
+
+/// [my-youtube] Valeur du cookie `name` dans un en-tête `Cookie`.
+fn cookie_value<'a>(cookies: &'a str, name: &str) -> Option<&'a str> {
+    cookies
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v)
+        .filter(|v| !v.is_empty())
+}
+
+#[cfg(test)]
+mod cookie_value_tests {
+    use super::cookie_value;
+
+    #[test]
+    fn finds_cookie_anywhere() {
+        assert_eq!(cookie_value("a=1; SAPISID=x; b=2", "SAPISID"), Some("x"));
+        assert_eq!(cookie_value("a=1; SAPISID=last", "SAPISID"), Some("last"));
+        assert_eq!(cookie_value("SAPISID=first; a=1", "SAPISID"), Some("first"));
+    }
+
+    #[test]
+    fn matches_exact_name_only() {
+        assert_eq!(cookie_value("__Secure-3PAPISID=y", "SAPISID"), None);
+        assert_eq!(cookie_value("__Secure-3PAPISID=y", "__Secure-3PAPISID"), Some("y"));
+        assert_eq!(cookie_value("SAPISID=", "SAPISID"), None);
     }
 }

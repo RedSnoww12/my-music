@@ -31,7 +31,8 @@ fn thumb(thumbs: &[Thumbnail]) -> Option<String> {
 impl Api {
     pub async fn connect(cookie: &str) -> Result<Self> {
         // Compte de marque (chaîne secondaire rattachée au compte Google) :
-        // YouTube indique la chaîne active dans la page (DATASYNC_ID = "page||user").
+        // YouTube indique la chaîne active dans la page (DATASYNC_ID = "page||user",
+        // ou "user||" pour le compte principal).
         // Chaque requête doit agir « au nom de » cette chaîne, sinon on voit la
         // bibliothèque du compte principal (souvent vide).
         let session = detect_session(cookie).await.unwrap_or_else(|e| {
@@ -380,11 +381,14 @@ fn parse_logged_in(html: &str) -> Option<bool> {
     }
 }
 
-/// `"DATASYNC_ID":"123456||987654"` → `Some("123456")` ; vide avant `||` → compte principal.
+/// Chaîne de marque active, d'après `DATASYNC_ID` (même format que yt-dlp) :
+/// - chaîne de marque : `"page||utilisateur"` → `Some("page")` ;
+/// - compte principal : `"utilisateur||"` → `None` (rien après `||`).
 fn parse_datasync_page_id(html: &str) -> Option<String> {
     let value = html.split_once("\"DATASYNC_ID\":\"")?.1.split_once('"')?.0;
-    let (page, _user) = value.split_once("||")?;
-    (!page.is_empty() && page.chars().all(|c| c.is_ascii_digit())).then(|| page.to_string())
+    let (page, user) = value.split_once("||")?;
+    let is_id = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    (is_id(page) && is_id(user)).then(|| page.to_string())
 }
 
 /// Toutes les catégories de la recherche ont échoué : une seule erreur, qui
@@ -421,9 +425,13 @@ mod brand_tests {
     #[test]
     fn datasync_parsing() {
         use super::parse_datasync_page_id as p;
+        // Chaîne de marque : "page||utilisateur".
         assert_eq!(p(r#"x "DATASYNC_ID":"1234||5678" y"#).as_deref(), Some("1234"));
+        // Compte principal : "utilisateur||" (#73).
+        assert_eq!(p(r#"x "DATASYNC_ID":"5678||" y"#), None);
         assert_eq!(p(r#""DATASYNC_ID":"||5678""#), None);
         assert_eq!(p(r#""DATASYNC_ID":"5678""#), None);
+        assert_eq!(p(r#""DATASYNC_ID":"""#), None);
         assert_eq!(p("rien"), None);
     }
 
