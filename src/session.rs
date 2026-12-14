@@ -91,6 +91,26 @@ mod tests {
     }
 
     #[test]
+    fn reordered_queue_survives_restart() {
+        use crate::player::queue::Queue;
+        let dir = temp_dir("session-order");
+        let mut q = Queue::default();
+        q.set(vec![track("a"), track("b"), track("c")], 0);
+        assert!(q.move_item(2, 1));
+        // Comme le lecteur à l'enregistrement de la session.
+        let s =
+            Session { tracks: q.tracks().to_vec(), index: q.current_index().unwrap(), ..Default::default() };
+        s.save(&dir);
+        let loaded = Session::load(&dir).unwrap();
+        let mut restored = Queue::default();
+        restored.restore(loaded.tracks, loaded.index);
+        let ids: Vec<_> = restored.tracks().iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(ids, ["a", "c", "b"]);
+        assert_eq!(restored.current().unwrap().video_id, "a");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn invalid_index_is_ignored() {
         let dir = temp_dir("session-bad");
         let s = Session { tracks: vec![track("a")], index: 3, ..Default::default() };

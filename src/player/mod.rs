@@ -52,6 +52,11 @@ pub enum Command {
     SetSleepTimer(Option<SleepMode>),
     Jump(usize),
     Remove(usize),
+    /// Déplace un titre de la file : il se retrouve à l'index `to`.
+    Move {
+        from: usize,
+        to: usize,
+    },
     ClearQueue,
     SetShuffle(bool),
     CycleRepeat,
@@ -368,6 +373,7 @@ impl Controller {
             | Command::PlayNext(_)
             | Command::Jump(_)
             | Command::Remove(_)
+            | Command::Move { .. }
             | Command::ClearQueue
             | Command::Restore(_)
             | Command::SetSource(_)) => self.handle_queue(cmd),
@@ -444,6 +450,12 @@ impl Controller {
                     } else {
                         self.stop();
                     }
+                }
+            }
+            Command::Move { from, to } => {
+                if from != to && self.queue.move_item(from, to) {
+                    self.queue_changed();
+                    self.prefetch_next();
                 }
             }
             Command::Restore(session) => {

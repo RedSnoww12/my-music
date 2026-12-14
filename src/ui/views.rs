@@ -895,24 +895,39 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
                             current_id: if is_current { Some(tracks[i].video_id.as_str()) } else { None },
                             ..ctx
                         };
-                        let row = egui::Rect::from_min_size(
+                        let line = egui::Rect::from_min_size(
                             ui.cursor().min,
                             vec2(ui.available_width(), ROW_HEIGHT),
                         );
-                        let clicked =
-                            track_row(ui, &row_ctx, &tracks[i], Some(i + 1), actions, |ui, actions| {
-                                ui.separator();
-                                if ui
-                                    .button((
-                                        theme::ic(theme::icon::X, theme::size::BODY),
-                                        "Retirer de la file",
-                                    ))
-                                    .clicked()
-                                {
-                                    actions.push(Action::Player(Command::Remove(i)));
-                                    ui.close();
-                                }
-                            });
+                        let row = line.with_min_x(line.left() + HANDLE_W);
+                        let len = tracks.len();
+                        let menu = |ui: &mut Ui, actions: &mut Vec<Action>| {
+                            ui.separator();
+                            let up = theme::ic(theme::icon::ARROW_UP, theme::size::BODY);
+                            if ui.add_enabled(i > 0, egui::Button::new((up, "Monter"))).clicked() {
+                                actions.push(Action::Player(Command::Move { from: i, to: i - 1 }));
+                                ui.close();
+                            }
+                            let down = theme::ic(theme::icon::ARROW_DOWN, theme::size::BODY);
+                            if ui.add_enabled(i + 1 < len, egui::Button::new((down, "Descendre"))).clicked() {
+                                actions.push(Action::Player(Command::Move { from: i, to: i + 1 }));
+                                ui.close();
+                            }
+                            if ui
+                                .button((theme::ic(theme::icon::X, theme::size::BODY), "Retirer de la file"))
+                                .clicked()
+                            {
+                                actions.push(Action::Player(Command::Remove(i)));
+                                ui.close();
+                            }
+                        };
+                        let mut clicked = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            drag_handle(ui, line, i, &tracks[i]);
+                            clicked = track_row(ui, &row_ctx, &tracks[i], Some(i + 1), actions, menu);
+                        });
+                        queue_drop_target(ui, line, i, tracks, actions);
                         if clicked {
                             actions.push(Action::Player(Command::Jump(i)));
                         }
@@ -943,7 +958,106 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
                     }
                 }
             }
+            drag_autoscroll(ui);
         });
+}
+
+/// Titre de la file en cours de glisser-déposer : son index au départ et son
+/// identifiant, pour ignorer le dépôt si la file a changé entre-temps.
+struct QueueDrag {
+    index: usize,
+    video_id: String,
+}
+
+/// Largeur de la poignée de glisser-déposer, à gauche des lignes de la file.
+const HANDLE_W: f32 = 22.0;
+
+/// Poignée ⋮⋮ à gauche d'une ligne de la file : la saisir lance le glisser.
+fn drag_handle(ui: &mut Ui, line: egui::Rect, i: usize, track: &Track) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(HANDLE_W, ROW_HEIGHT), egui::Sense::drag());
+    if resp.drag_started() {
+        egui::DragAndDrop::set_payload(ui.ctx(), QueueDrag { index: i, video_id: track.video_id.clone() });
+    }
+    let drag = egui::DragAndDrop::payload::<QueueDrag>(ui.ctx());
+    let dragging_me = drag.as_ref().is_some_and(|d| d.index == i);
+    if dragging_me {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        // Fantôme du titre sous le pointeur.
+        if let Some(pos) = ui.ctx().pointer_latest_pos() {
+            let painter = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("queue_drag")));
+            let galley = painter.layout_no_wrap(
+                track.title.clone(),
+                egui::FontId::proportional(theme::size::BODY),
+                theme::TEXT,
+            );
+            let ghost = egui::Rect::from_min_size(pos + vec2(14.0, 6.0), galley.size() + vec2(20.0, 12.0));
+            painter.rect(
+                ghost,
+                theme::RADIUS_M,
+                theme::SELECTED,
+                egui::Stroke::new(1.0, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(ghost.min + vec2(10.0, 6.0), galley, theme::TEXT);
+        }
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Glisser pour déplacer");
+    if dragging_me || (drag.is_none() && ui.rect_contains_pointer(line)) {
+        let color = if resp.hovered() || dragging_me { theme::TEXT } else { theme::MUTED };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            theme::icon::DOTS_SIX_VERTICAL,
+            egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+            color,
+        );
+    }
+}
+
+/// Ligne de la file survolée pendant un glisser : trait violet là où le titre
+/// arrivera, et déplacement au relâchement.
+fn queue_drop_target(ui: &mut Ui, line: egui::Rect, i: usize, tracks: &[Track], actions: &mut Vec<Action>) {
+    let Some(drag) = egui::DragAndDrop::payload::<QueueDrag>(ui.ctx()) else { return };
+    let zone = line.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+    if !ui.rect_contains_pointer(zone) {
+        return;
+    }
+    let from = drag.index;
+    if from != i {
+        // Vers le bas, le titre se pose après la ligne visée ; vers le haut, avant.
+        let y = if i > from { zone.bottom() } else { zone.top() };
+        ui.painter().hline(line.x_range(), y, egui::Stroke::new(2.0, theme::ACCENT));
+    }
+    if ui.input(|inp| inp.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        let same = tracks.get(from).is_some_and(|t| t.video_id == drag.video_id);
+        if from != i && same {
+            actions.push(Action::Player(Command::Move { from, to: i }));
+        }
+    }
+}
+
+/// Fait défiler la file quand on glisse un titre près de son bord haut ou bas.
+fn drag_autoscroll(ui: &mut Ui) {
+    if !egui::DragAndDrop::has_payload_of_type::<QueueDrag>(ui.ctx()) {
+        return;
+    }
+    let Some(pos) = ui.ctx().pointer_latest_pos() else { return };
+    let clip = ui.clip_rect();
+    const EDGE: f32 = 48.0;
+    let delta = if !clip.x_range().contains(pos.x) {
+        return;
+    } else if pos.y < clip.top() + EDGE {
+        8.0
+    } else if pos.y > clip.bottom() - EDGE {
+        -8.0
+    } else {
+        return;
+    };
+    ui.scroll_with_delta(vec2(0.0, delta));
+    ui.ctx().request_repaint();
 }
 
 /// Distance entre le bord droit d'une ligne et le bouton ✕ : juste à gauche

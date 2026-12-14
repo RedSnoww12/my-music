@@ -143,6 +143,28 @@ impl Queue {
         }
     }
 
+    /// Déplace le titre `from` pour qu'il se retrouve à l'index `to` ; le
+    /// titre en cours reste le même. Renvoie `false` si un index est hors de
+    /// la file (rien ne bouge).
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        let len = self.tracks.len();
+        if from >= len || to >= len {
+            return false;
+        }
+        if from == to {
+            return true;
+        }
+        let track = self.tracks.remove(from);
+        self.tracks.insert(to, track);
+        self.current = self.current.map(|c| match c {
+            c if c == from => to,
+            c if from < c && c <= to => c - 1,
+            c if to <= c && c < from => c + 1,
+            c => c,
+        });
+        true
+    }
+
     pub fn clear(&mut self) {
         self.tracks.clear();
         self.current = None;
@@ -212,6 +234,59 @@ mod tests {
         assert_eq!(q.current().unwrap().video_id, "b");
         assert!(q.remove(0));
         assert!(q.current().is_none());
+    }
+
+    #[test]
+    fn move_item_keeps_current() {
+        let list = || vec![t("a"), t("b"), t("c"), t("d")];
+        let mut q = Queue::default();
+
+        // Déplacer le titre en cours : il reste en cours, à sa nouvelle place.
+        q.set(list(), 1);
+        assert!(q.move_item(1, 3));
+        assert_eq!(ids(&q), ["a", "c", "d", "b"]);
+        assert_eq!(q.current_index(), Some(3));
+        assert_eq!(q.current().unwrap().video_id, "b");
+
+        // Un titre d'avant passe après le titre en cours.
+        q.set(list(), 2);
+        assert!(q.move_item(0, 3));
+        assert_eq!(ids(&q), ["b", "c", "d", "a"]);
+        assert_eq!(q.current().unwrap().video_id, "c");
+        assert_eq!(q.current_index(), Some(1));
+
+        // Un titre d'après passe avant le titre en cours.
+        q.set(list(), 1);
+        assert!(q.move_item(3, 0));
+        assert_eq!(ids(&q), ["d", "a", "b", "c"]);
+        assert_eq!(q.current().unwrap().video_id, "b");
+        assert_eq!(q.current_index(), Some(2));
+
+        // Mouvement entièrement après le titre en cours : il ne bouge pas.
+        q.set(list(), 0);
+        assert!(q.move_item(3, 1));
+        assert_eq!(ids(&q), ["a", "d", "b", "c"]);
+        assert_eq!(q.current_index(), Some(0));
+    }
+
+    #[test]
+    fn move_item_bounds_and_same_place() {
+        let mut q = Queue::default();
+        assert!(!q.move_item(0, 0), "file vide");
+        q.set(vec![t("a"), t("b"), t("c")], 1);
+        assert!(q.move_item(1, 1));
+        assert_eq!(ids(&q), ["a", "b", "c"]);
+        assert_eq!(q.current_index(), Some(1));
+        assert!(!q.move_item(3, 0));
+        assert!(!q.move_item(0, 3));
+        assert_eq!(ids(&q), ["a", "b", "c"]);
+        // Aux deux bouts de la file.
+        assert!(q.move_item(0, 2));
+        assert_eq!(ids(&q), ["b", "c", "a"]);
+        assert_eq!(q.current().unwrap().video_id, "b");
+        assert!(q.move_item(2, 0));
+        assert_eq!(ids(&q), ["a", "b", "c"]);
+        assert_eq!(q.current().unwrap().video_id, "b");
     }
 
     #[test]
