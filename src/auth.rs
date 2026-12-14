@@ -125,18 +125,51 @@ fn key_from_file(dir: &Path) -> Result<[u8; 32]> {
         return Ok(key);
     }
     let key: [u8; 32] = rand::random();
-    std::fs::write(&path, key).context("écriture de la clé")?;
-    restrict_permissions(&path);
+    write_private(&path, &key, false).context("écriture de la clé")?;
     Ok(key)
 }
 
-#[cfg(unix)]
-fn restrict_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+/// Écrit `data` dans un fichier lisible par le seul utilisateur (`0o600` sous
+/// Linux et macOS) dès sa création : à aucun moment un autre compte de la
+/// machine ne peut le lire. Avec `create_new`, un fichier déjà présent est
+/// refusé (`AlreadyExists`) ; sinon il est écrasé, et ses droits sont
+/// resserrés avant l'écriture s'il datait d'une version précédente.
+///
+/// Sous Windows, les données de l'app et le dossier temporaire sont déjà
+/// propres à l'utilisateur : rien de plus à faire.
+pub(crate) fn write_private(path: &Path, data: &[u8], create_new: bool) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if create_new {
+        options.create_new(true);
+    } else {
+        options.create(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    let written = restrict_and_write(&mut file, data);
+    if written.is_err() && create_new {
+        // Créé par cet appel : pas de fichier à moitié écrit qui traîne.
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+    written
 }
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &Path) {}
+
+fn restrict_and_write(file: &mut std::fs::File, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // `mode` ne vaut qu'à la création : un fichier existant garde ses droits.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(data)
+}
 
 pub fn save_cookie(dir: &Path, cookie: &str) -> Result<()> {
     let key = load_or_create_key(dir)?;
@@ -148,8 +181,7 @@ pub fn save_cookie(dir: &Path, cookie: &str) -> Result<()> {
     let mut out = nonce.to_vec();
     out.extend_from_slice(&encrypted);
     let path = dir.join(COOKIE_FILE);
-    std::fs::write(&path, out).context("écriture des cookies")?;
-    restrict_permissions(&path);
+    write_private(&path, &out, false).context("écriture des cookies")?;
     Ok(())
 }
 
@@ -173,6 +205,40 @@ pub fn delete_cookie(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("my-music-test-{name}-{:016x}", rand::random::<u64>()))
+    }
+
+    #[test]
+    fn write_private_creates_new_and_refuses_existing() {
+        let path = scratch("new");
+        write_private(&path, b"secret", true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        let err = write_private(&path, b"other", true).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        // Sans `create_new`, le fichier est écrasé (pas de reste de l'ancien contenu).
+        write_private(&path, b"ok", false).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"ok");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_private_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        let path = scratch("mode");
+        write_private(&path, b"secret", true).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        // Un fichier d'une version précédente, trop ouvert, est resserré.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"secret", false).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn header_paste_is_cleaned() {
