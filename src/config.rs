@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::player::queue::Repeat;
+use crate::stream::AudioQuality;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -18,6 +19,9 @@ pub struct Config {
     pub po_token: String,
     /// Utiliser `yt-dlp` (s'il est installé) comme moteur audio principal.
     pub use_ytdlp: bool,
+    /// Qualité du flux audio (« Haute » par défaut, y compris pour les
+    /// configs enregistrées avant ce réglage).
+    pub audio_quality: AudioQuality,
     /// Envoyer les écoutes dans l'historique YouTube Music.
     pub send_history: bool,
     /// Vérifier au démarrage si une nouvelle version est publiée sur GitHub.
@@ -33,6 +37,7 @@ impl Default for Config {
             repeat: Repeat::Off,
             po_token: String::new(),
             use_ytdlp: true,
+            audio_quality: AudioQuality::High,
             send_history: true,
             check_updates: true,
         }
@@ -60,5 +65,28 @@ impl Config {
             }
             Err(e) => log::warn!("Config non sérialisable : {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_config_defaults_to_high_quality() {
+        // Config enregistrée avant l'ajout du réglage de qualité.
+        let old = r#"{ "volume": 0.5, "use_ytdlp": true, "radio": false }"#;
+        let cfg: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.audio_quality, AudioQuality::High);
+        assert!(!cfg.radio);
+    }
+
+    #[test]
+    fn quality_round_trip() {
+        let cfg = Config { audio_quality: AudioQuality::DataSaver, ..Config::default() };
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains(r#""audio_quality":"data_saver""#));
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.audio_quality, AudioQuality::DataSaver);
     }
 }
