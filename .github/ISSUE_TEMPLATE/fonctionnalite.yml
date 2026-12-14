@@ -1,6 +1,6 @@
 name: ✨ Proposer une fonctionnalité
 description: Une idée pour améliorer My Music
-title: "[Idée] "
+title: "[Feature] "
 labels: ["type: fonctionnalité", "statut: à trier"]
 body:
   - type: markdown
