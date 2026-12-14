@@ -10,6 +10,8 @@ Modifications pour my-youtube (marquées `[my-youtube]` dans le code) :
   ytmusicapi). Le champ `user` vide était aussi mal placé (dans `client`).
 - `src/parse/artist.rs` : la section « Singles » (aujourd'hui « Singles & EPs »)
   de la page d'un artiste est lue comme les albums ; elle était ignorée.
+- `src/auth/browser.rs` : `SAPISID` lu par nom exact (la lecture échouait quand
+  c'était le dernier cookie), avec `__Secure-3PAPISID` en secours.
 
 À proposer en amont, puis supprimer cette copie quand une version officielle
 le gère.
