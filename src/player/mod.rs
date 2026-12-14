@@ -62,6 +62,8 @@ pub enum Command {
     SetSource(Option<Collection>),
     /// Enregistre la config et la session puis quitte l'application.
     Quit,
+    /// Comme [`Command::Quit`], puis lance la nouvelle version (ou son installateur).
+    QuitAndRun(crate::update::Relaunch),
     // --- messages internes (résultats des tâches asynchrones)
     Loaded {
         generation: u64,
@@ -329,9 +331,14 @@ impl Controller {
     fn run(&mut self) {
         loop {
             match self.rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(Command::Quit) => {
+                Ok(cmd @ (Command::Quit | Command::QuitAndRun(_))) => {
                     self.config.save(&self.data_dir);
                     self.save_session();
+                    if let Command::QuitAndRun(relaunch) = cmd
+                        && let Err(e) = relaunch.spawn()
+                    {
+                        log::error!("Relance après la mise à jour impossible : {e}");
+                    }
                     std::process::exit(0);
                 }
                 Ok(cmd) => {
@@ -369,7 +376,7 @@ impl Controller {
             | Command::SetRadio(_)
             | Command::SetConfig(_)
             | Command::SetApi(_)) => self.handle_settings(cmd),
-            Command::Quit => {}
+            Command::Quit | Command::QuitAndRun(_) => {}
             cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded(_)) => {
                 self.handle_results(cmd);
             }

@@ -138,3 +138,25 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then echo "::error::Aucun paquet produit"; exit 1; fi
           printf 'Envoi : %s\n' "${files[@]}"
           gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Sommes SHA-256 de tous les paquets, vérifiées par l'app avant d'installer une
+  # mise à jour (src/update.rs). Calculées une fois tous les paquets envoyés : un
+  # fichier par job de la matrice s'écraserait.
+  checksums:
+    name: Sommes de contrôle
+    needs: [release-please, package]
+    # Aussi si un système a échoué : les paquets des autres restent installables.
+    if: always() && (needs.package.result == 'success' || needs.package.result == 'failure')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.release-please.outputs.tag || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: SHA256SUMS
+        run: |
+          mkdir dist
+          gh release download "$TAG" --dir dist --repo "$GITHUB_REPOSITORY"
+          rm -f dist/SHA256SUMS
+          (cd dist && sha256sum -- * > ../SHA256SUMS)
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
