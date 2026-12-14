@@ -28,6 +28,8 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "CC0-1.0",
+    # Licence Boost, permissive : presse-papiers Windows (clipboard-win, error-code).
+    "BSL-1.0",
     # Domaine public (ksni, barre système Linux).
     "Unlicense",
     # Copyleft faible par fichier : seuls les fichiers de la crate elle-même
