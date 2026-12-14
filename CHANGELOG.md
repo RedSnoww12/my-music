@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.4.0](https://github.com/RedSnoww12/my-music/compare/v1.3.0...v1.4.0) (2026-12-14)
+
+
+### ✨ Nouveautés
+
+* **ui:** « Copier le lien » dans le menu d'un titre ([#94](https://github.com/RedSnoww12/my-music/issues/94)) ([0d58a66](https://github.com/RedSnoww12/my-music/commit/0d58a666e47b18890cb8bfb36d7a37d3d3d215c3e5ef0b2d697886e14d3814d8)), closes [#14](https://github.com/RedSnoww12/my-music/issues/14)
+* **ui:** régler le volume avec les flèches haut et bas ([#93](https://github.com/RedSnoww12/my-music/issues/93)) ([e3c69a8](https://github.com/RedSnoww12/my-music/commit/e3c69a86df0dfc67717e3a98e5ad07d7cb1279354f961ce0d0df75fb3b940188)), closes [#13](https://github.com/RedSnoww12/my-music/issues/13)
+
+
+### 🐛 Corrections
+
+* **auth:** créer les fichiers de cookies et de clé directement en 0o600 ([#95](https://github.com/RedSnoww12/my-music/issues/95)) ([769689b](https://github.com/RedSnoww12/my-music/commit/769689b75330a3a476ce09030b95bee33bd693d546ab442e46a00690bbcf6a15)), closes [#41](https://github.com/RedSnoww12/my-music/issues/41)
+* **packaging:** intégrer l'icône à l'exe Windows ([#92](https://github.com/RedSnoww12/my-music/issues/92)) ([454c8eb](https://github.com/RedSnoww12/my-music/commit/454c8eb9ff236b528b78badf64f079f8fa2b230747f0d31e0f9a817e5430e100)), closes [#89](https://github.com/RedSnoww12/my-music/issues/89)
+* **reglages:** ligne Version chevauchée par la ligne suivante ([#90](https://github.com/RedSnoww12/my-music/issues/90)) ([5728b50](https://github.com/RedSnoww12/my-music/commit/5728b5035d7c66678e6bdc4a19f06cbc20eb87af21a3bdd71b24608364da5cfb))
+
 ## [1.3.0](https://github.com/RedSnoww12/my-music/compare/v1.2.0...v1.3.0) (2026-12-14)
 
 
