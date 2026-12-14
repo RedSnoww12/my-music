@@ -536,6 +536,10 @@ pub fn track_menu(ui: &mut Ui, ctx: &RowCtx, track: &Track, actions: &mut Vec<Ac
         ui.close();
     }
     add_to_playlist_menu(ui, ctx.library, track, actions);
+    if ui.button("Copier le lien").clicked() {
+        actions.push(Action::CopyLink(track.clone()));
+        ui.close();
+    }
 }
 
 pub fn add_to_playlist_menu(ui: &mut Ui, library: &[PlaylistInfo], track: &Track, actions: &mut Vec<Action>) {
