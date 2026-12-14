@@ -124,7 +124,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 /// Largeur de la barre latérale, marge comprise.
-const SIDEBAR_W: f32 = 264.0;
+pub(super) const SIDEBAR_W: f32 = 264.0;
 
 /// Place laissée sous les listes pour que le lecteur flottant ne cache
 /// pas la dernière ligne.
