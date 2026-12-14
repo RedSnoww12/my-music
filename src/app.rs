@@ -916,6 +916,8 @@ impl App {
             }
             Action::Hide => {
                 self.hidden = true;
+                // La fenêtre cachée ne redessine plus : on prévient tout de suite.
+                platform::notify::set_foreground(false);
                 if platform::HIDE_BY_MINIMIZING {
                     self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 } else {
@@ -968,6 +970,9 @@ impl eframe::App for App {
         if let Some(media) = &mut self.media {
             media.poll();
         }
+        let focused =
+            ctx.input(|i| i.viewport().focused.unwrap_or(true) && i.viewport().minimized != Some(true));
+        platform::notify::set_foreground(focused && !self.hidden);
         // Fermer la fenêtre = la cacher ; on quitte via l'icône système.
         if ctx.input(|i| i.viewport().close_requested()) {
             if self._tray.is_some() {

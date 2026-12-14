@@ -28,6 +28,8 @@ pub struct Config {
     pub check_updates: bool,
     /// Retenir les recherches récentes sur cet ordinateur.
     pub search_history: bool,
+    /// Notification système à chaque nouveau titre (fenêtre en arrière-plan).
+    pub notify_track_change: bool,
 }
 
 impl Default for Config {
@@ -43,6 +45,7 @@ impl Default for Config {
             send_history: true,
             check_updates: true,
             search_history: true,
+            notify_track_change: false,
         }
     }
 }
@@ -82,6 +85,7 @@ mod tests {
         let cfg: Config = serde_json::from_str(old).unwrap();
         assert_eq!(cfg.audio_quality, AudioQuality::High);
         assert!(!cfg.radio);
+        assert!(!cfg.notify_track_change);
     }
 
     #[test]
