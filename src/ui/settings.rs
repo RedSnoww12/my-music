@@ -75,6 +75,22 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 );
                 separator(ui);
                 update_row(ui, update.as_ref(), update_status, update_check, actions);
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::MAGNIFYING_GLASS,
+                    "Historique des recherches",
+                    "Garder mes 10 dernières recherches sur cet ordinateur",
+                    &mut draft.search_history,
+                );
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::BELL,
+                    "Notification de titre",
+                    "Afficher une notification système à chaque nouveau titre, fenêtre en arrière-plan",
+                    &mut draft.notify_track_change,
+                );
             });
 
             section(ui, "Compte");
@@ -129,6 +145,8 @@ fn changed(draft: &Config, saved: &Config) -> bool {
     draft.radio != saved.radio
         || draft.send_history != saved.send_history
         || draft.check_updates != saved.check_updates
+        || draft.search_history != saved.search_history
+        || draft.notify_track_change != saved.notify_track_change
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
         || draft.audio_quality != saved.audio_quality

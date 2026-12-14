@@ -136,6 +136,11 @@ fn search(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>
         return;
     }
     let Some(results) = &app.search.results else {
+        if pv.config.search_history && app.search.query.trim().is_empty() && !app.searches.items().is_empty()
+        {
+            recent_searches(app, ui, actions);
+            return;
+        }
         widgets::empty_state(
             ui,
             theme::icon::MAGNIFYING_GLASS,
@@ -221,7 +226,21 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     let focused = ui.memory(|m| m.has_focus(id));
     let ink = Color32::from_rgb(74, 68, 98);
     let width = ui.available_width().min(SEARCH_W);
-    egui::Frame::new()
+    let s = &mut app.search;
+    let popup = s.suggest_open && !s.query.trim().is_empty() && !s.suggestions.is_empty();
+    // ↑ / ↓ parcourent les suggestions (pris avant que le champ ne les lise).
+    if focused && popup {
+        let (up, down) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            )
+        });
+        if up || down {
+            s.selected = step_selection(s.selected, s.suggestions.len(), down);
+        }
+    }
+    let field = egui::Frame::new()
         .fill(Color32::WHITE)
         .corner_radius(26)
         // Bord toujours présent (transparent sans focus) : le champ ne bouge pas.
@@ -277,10 +296,34 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 let (enter, escape) =
                     ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                if edit.changed() {
+                    let s = &mut app.search;
+                    s.typed_at = Some(std::time::Instant::now());
+                    s.suggest_open = true;
+                    s.selected = None;
+                    if s.query.trim().is_empty() {
+                        s.suggestions.clear();
+                    }
+                }
                 if edit.lost_focus() && enter {
+                    // Entrée sur une suggestion choisie avec ↑ / ↓ : on cherche celle-ci.
+                    let s = &mut app.search;
+                    if let Some(text) = s.selected.filter(|_| popup).and_then(|i| s.suggestions.get(i)) {
+                        s.query = text.clone();
+                    }
                     actions.push(Action::Search(app.search.query.clone()));
                 }
-                let mut clear = edit.lost_focus() && escape;
+                // Échap ferme d'abord les suggestions, puis efface le champ.
+                let mut clear = false;
+                if edit.lost_focus() && escape {
+                    if popup {
+                        app.search.suggest_open = false;
+                        app.search.selected = None;
+                        edit.request_focus();
+                    } else {
+                        clear = true;
+                    }
+                }
                 if clear_w > 0.0 {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::click());
                     let t = widgets::hover_t(ui, &resp);
@@ -306,14 +349,176 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     app.search.error = None;
                     app.search.last_query.clear();
                     app.search.loading = false;
+                    app.search.suggestions.clear();
+                    app.search.suggest_open = false;
+                    app.search.typed_at = None;
                     edit.request_focus();
                 }
             });
         });
+    let field = field.response.rect;
+
+    // Suggestions demandées après une pause dans la frappe.
+    if let Some(at) = app.search.typed_at {
+        let wait = SUGGEST_DELAY.saturating_sub(at.elapsed());
+        if wait.is_zero() {
+            app.search.typed_at = None;
+            let query = app.search.query.trim();
+            if !query.is_empty() {
+                actions.push(Action::Suggest(query.to_owned()));
+            }
+        } else {
+            ui.ctx().request_repaint_after(wait);
+        }
+    }
+
+    let s = &mut app.search;
+    if !(s.suggest_open && !s.query.trim().is_empty() && !s.suggestions.is_empty()) {
+        return;
+    }
+    let mut picked = None;
+    let list = egui::Area::new(id.with("suggestions"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(field.left_bottom() + vec2(0.0, 6.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(theme::FLOATING)
+                .corner_radius(theme::RADIUS_L)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    ui.set_width(field.width() - 12.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, text) in s.suggestions.iter().enumerate() {
+                        if suggestion_row(ui, text, s.selected == Some(i)).clicked() {
+                            picked = Some(text.clone());
+                        }
+                    }
+                });
+        });
+    if let Some(text) = picked {
+        s.query = text;
+        actions.push(Action::Search(s.query.clone()));
+        return;
+    }
+    // Clic ailleurs que sur le champ ou la liste : on la ferme.
+    let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+    if let Some(pos) = pressed
+        && !list.response.rect.contains(pos)
+        && !field.contains(pos)
+    {
+        s.suggest_open = false;
+        s.selected = None;
+    }
+}
+
+/// Ligne d'une suggestion : loupe et texte, fond violet si choisie au clavier.
+fn suggestion_row(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let t = widgets::hover_t(ui, &response);
+        let painter = ui.painter();
+        let fill = if selected { theme::TINT } else { widgets::mix(Color32::TRANSPARENT, theme::HOVER, t) };
+        painter.rect_filled(rect, theme::RADIUS_S, fill);
+        painter.text(
+            egui::pos2(rect.left() + 20.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            theme::icon::MAGNIFYING_GLASS,
+            egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+            if selected { theme::ACCENT } else { theme::MUTED },
+        );
+        let x = rect.left() + 40.0;
+        let galley = widgets::line(
+            painter,
+            text,
+            theme::size::BODY_L,
+            theme::weight::MEDIUM,
+            theme::TEXT,
+            rect.right() - x - 12.0,
+        );
+        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
+    }
+    response
+}
+
+/// Recherches récentes, sous le champ vide : un clic relance la recherche,
+/// ✕ l'oublie, « Effacer l'historique » les oublie toutes.
+fn recent_searches(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let width = ui.available_width().min(SEARCH_W);
+    ui.allocate_ui(vec2(width, ui.available_height()), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(theme::text("Recherches récentes", theme::size::SUBTITLE, theme::weight::BOLD));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, Kind::Ghost, Some(theme::icon::TRASH), "Effacer l'historique", true)
+                    .clicked()
+                {
+                    actions.push(Action::ClearSearches);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for query in app.searches.items() {
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 44.0), egui::Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            // Bouton ✕ à droite de la ligne, dessiné par-dessus.
+            let x_rect =
+                egui::Rect::from_center_size(rect.right_center() - vec2(24.0, 0.0), Vec2::splat(34.0));
+            let forget = ui.put(x_rect, |ui: &mut Ui| {
+                widgets::icon_button_sized(ui, theme::icon::X, false, false, "Retirer de l'historique", 34.0)
+            });
+            if forget.clicked() {
+                actions.push(Action::ForgetSearch(query.clone()));
+            } else if response.clicked() {
+                app.search.query = query.clone();
+                actions.push(Action::Search(query.clone()));
+            }
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
+            let t = widgets::hover_t(ui, &response);
+            let painter = ui.painter();
+            painter.rect_filled(rect, theme::RADIUS_M, widgets::mix(Color32::TRANSPARENT, theme::HOVER, t));
+            painter.text(
+                egui::pos2(rect.left() + 22.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                theme::icon::CLOCK_COUNTER_CLOCKWISE,
+                egui::FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                theme::MUTED,
+            );
+            let x = rect.left() + 46.0;
+            let galley = widgets::line(
+                painter,
+                query,
+                theme::size::BODY_L,
+                theme::weight::MEDIUM,
+                theme::TEXT,
+                x_rect.left() - x - 8.0,
+            );
+            painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
+        }
+    });
+}
+
+/// Suggestion suivante (`down`) ou précédente parmi `len`. Dépasser la
+/// première ou la dernière revient au texte tapé (`None`).
+fn step_selection(selected: Option<usize>, len: usize, down: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match (selected, down) {
+        (None, true) => Some(0),
+        (None, false) => Some(len - 1),
+        (Some(i), true) => (i + 1 < len).then_some(i + 1),
+        (Some(i), false) => i.checked_sub(1),
+    }
 }
 
 /// Largeur maximale du champ de recherche.
 const SEARCH_W: f32 = 560.0;
+/// Pause dans la frappe avant de demander des suggestions.
+const SUGGEST_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Puces proposées pour des résultats : « Tout », puis chaque type présent.
 /// Une seule puce (« Tout ») : aucun résultat.
@@ -895,24 +1100,39 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
                             current_id: if is_current { Some(tracks[i].video_id.as_str()) } else { None },
                             ..ctx
                         };
-                        let row = egui::Rect::from_min_size(
+                        let line = egui::Rect::from_min_size(
                             ui.cursor().min,
                             vec2(ui.available_width(), ROW_HEIGHT),
                         );
-                        let clicked =
-                            track_row(ui, &row_ctx, &tracks[i], Some(i + 1), actions, |ui, actions| {
-                                ui.separator();
-                                if ui
-                                    .button((
-                                        theme::ic(theme::icon::X, theme::size::BODY),
-                                        "Retirer de la file",
-                                    ))
-                                    .clicked()
-                                {
-                                    actions.push(Action::Player(Command::Remove(i)));
-                                    ui.close();
-                                }
-                            });
+                        let row = line.with_min_x(line.left() + HANDLE_W);
+                        let len = tracks.len();
+                        let menu = |ui: &mut Ui, actions: &mut Vec<Action>| {
+                            ui.separator();
+                            let up = theme::ic(theme::icon::ARROW_UP, theme::size::BODY);
+                            if ui.add_enabled(i > 0, egui::Button::new((up, "Monter"))).clicked() {
+                                actions.push(Action::Player(Command::Move { from: i, to: i - 1 }));
+                                ui.close();
+                            }
+                            let down = theme::ic(theme::icon::ARROW_DOWN, theme::size::BODY);
+                            if ui.add_enabled(i + 1 < len, egui::Button::new((down, "Descendre"))).clicked() {
+                                actions.push(Action::Player(Command::Move { from: i, to: i + 1 }));
+                                ui.close();
+                            }
+                            if ui
+                                .button((theme::ic(theme::icon::X, theme::size::BODY), "Retirer de la file"))
+                                .clicked()
+                            {
+                                actions.push(Action::Player(Command::Remove(i)));
+                                ui.close();
+                            }
+                        };
+                        let mut clicked = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            drag_handle(ui, line, i, &tracks[i]);
+                            clicked = track_row(ui, &row_ctx, &tracks[i], Some(i + 1), actions, menu);
+                        });
+                        queue_drop_target(ui, line, i, tracks, actions);
                         if clicked {
                             actions.push(Action::Player(Command::Jump(i)));
                         }
@@ -943,7 +1163,106 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
                     }
                 }
             }
+            drag_autoscroll(ui);
         });
+}
+
+/// Titre de la file en cours de glisser-déposer : son index au départ et son
+/// identifiant, pour ignorer le dépôt si la file a changé entre-temps.
+struct QueueDrag {
+    index: usize,
+    video_id: String,
+}
+
+/// Largeur de la poignée de glisser-déposer, à gauche des lignes de la file.
+const HANDLE_W: f32 = 22.0;
+
+/// Poignée ⋮⋮ à gauche d'une ligne de la file : la saisir lance le glisser.
+fn drag_handle(ui: &mut Ui, line: egui::Rect, i: usize, track: &Track) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(HANDLE_W, ROW_HEIGHT), egui::Sense::drag());
+    if resp.drag_started() {
+        egui::DragAndDrop::set_payload(ui.ctx(), QueueDrag { index: i, video_id: track.video_id.clone() });
+    }
+    let drag = egui::DragAndDrop::payload::<QueueDrag>(ui.ctx());
+    let dragging_me = drag.as_ref().is_some_and(|d| d.index == i);
+    if dragging_me {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        // Fantôme du titre sous le pointeur.
+        if let Some(pos) = ui.ctx().pointer_latest_pos() {
+            let painter = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("queue_drag")));
+            let galley = painter.layout_no_wrap(
+                track.title.clone(),
+                egui::FontId::proportional(theme::size::BODY),
+                theme::TEXT,
+            );
+            let ghost = egui::Rect::from_min_size(pos + vec2(14.0, 6.0), galley.size() + vec2(20.0, 12.0));
+            painter.rect(
+                ghost,
+                theme::RADIUS_M,
+                theme::SELECTED,
+                egui::Stroke::new(1.0, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(ghost.min + vec2(10.0, 6.0), galley, theme::TEXT);
+        }
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Glisser pour déplacer");
+    if dragging_me || (drag.is_none() && ui.rect_contains_pointer(line)) {
+        let color = if resp.hovered() || dragging_me { theme::TEXT } else { theme::MUTED };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            theme::icon::DOTS_SIX_VERTICAL,
+            egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+            color,
+        );
+    }
+}
+
+/// Ligne de la file survolée pendant un glisser : trait violet là où le titre
+/// arrivera, et déplacement au relâchement.
+fn queue_drop_target(ui: &mut Ui, line: egui::Rect, i: usize, tracks: &[Track], actions: &mut Vec<Action>) {
+    let Some(drag) = egui::DragAndDrop::payload::<QueueDrag>(ui.ctx()) else { return };
+    let zone = line.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+    if !ui.rect_contains_pointer(zone) {
+        return;
+    }
+    let from = drag.index;
+    if from != i {
+        // Vers le bas, le titre se pose après la ligne visée ; vers le haut, avant.
+        let y = if i > from { zone.bottom() } else { zone.top() };
+        ui.painter().hline(line.x_range(), y, egui::Stroke::new(2.0, theme::ACCENT));
+    }
+    if ui.input(|inp| inp.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        let same = tracks.get(from).is_some_and(|t| t.video_id == drag.video_id);
+        if from != i && same {
+            actions.push(Action::Player(Command::Move { from, to: i }));
+        }
+    }
+}
+
+/// Fait défiler la file quand on glisse un titre près de son bord haut ou bas.
+fn drag_autoscroll(ui: &mut Ui) {
+    if !egui::DragAndDrop::has_payload_of_type::<QueueDrag>(ui.ctx()) {
+        return;
+    }
+    let Some(pos) = ui.ctx().pointer_latest_pos() else { return };
+    let clip = ui.clip_rect();
+    const EDGE: f32 = 48.0;
+    let delta = if !clip.x_range().contains(pos.x) {
+        return;
+    } else if pos.y < clip.top() + EDGE {
+        8.0
+    } else if pos.y > clip.bottom() - EDGE {
+        -8.0
+    } else {
+        return;
+    };
+    ui.scroll_with_delta(vec2(0.0, delta));
+    ui.ctx().request_repaint();
 }
 
 /// Distance entre le bord droit d'une ligne et le bouton ✕ : juste à gauche
@@ -1016,8 +1335,18 @@ fn radio_badge(ui: &mut Ui, label: &str) {
 
 #[cfg(test)]
 mod page_tests {
-    use super::{QueueEntry as E, SearchFilter, queue_entries, search_tabs};
+    use super::{QueueEntry as E, SearchFilter, queue_entries, search_tabs, step_selection};
     use crate::api::{PlaylistInfo, SearchResults, Track};
+
+    #[test]
+    fn arrows_walk_through_suggestions() {
+        assert_eq!(step_selection(None, 3, true), Some(0));
+        assert_eq!(step_selection(Some(0), 3, true), Some(1));
+        assert_eq!(step_selection(Some(2), 3, true), None);
+        assert_eq!(step_selection(None, 3, false), Some(2));
+        assert_eq!(step_selection(Some(0), 3, false), None);
+        assert_eq!(step_selection(None, 0, true), None);
+    }
 
     #[test]
     fn search_tabs_only_offer_found_types() {

@@ -8,6 +8,7 @@ use crate::error::Error;
 use crate::history::History;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
+use crate::search_history::SearchHistory;
 use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashSet;
@@ -37,6 +38,11 @@ pub enum UiMsg {
     Search {
         query: String,
         result: Result<SearchResults, Error>,
+    },
+    /// Suggestions de YouTube Music pour le texte `query` du champ.
+    Suggestions {
+        query: String,
+        result: Result<Vec<String>, Error>,
     },
     Toast(ToastKind, String),
     LikeChanged {
@@ -136,6 +142,12 @@ pub enum Action {
     },
     Player(Command),
     Search(String),
+    /// Demande les suggestions pour ce début de recherche.
+    Suggest(String),
+    /// Retire une recherche des recherches récentes.
+    ForgetSearch(String),
+    /// « Effacer l'historique » des recherches.
+    ClearSearches,
     Login(String),
     ImportCookieFile,
     Logout,
@@ -165,6 +177,14 @@ pub struct SearchState {
     pub focus_search: bool,
     /// Type de résultat affiché (puces sous le champ).
     pub filter: SearchFilter,
+    /// Suggestions affichées sous le champ pendant la frappe.
+    pub suggestions: Vec<String>,
+    /// Suggestion choisie avec ↑ / ↓.
+    pub selected: Option<usize>,
+    /// Liste des suggestions ouverte (fermée par Entrée, Échap ou un clic ailleurs).
+    pub suggest_open: bool,
+    /// Dernière frappe, pour n'interroger YouTube qu'après une pause.
+    pub typed_at: Option<Instant>,
 }
 
 /// Type de résultat affiché dans la recherche.
@@ -254,6 +274,8 @@ pub struct App {
     pub update_check: CheckStatus,
     /// Playlists, albums et artistes ouverts récemment (accueil).
     pub history: History,
+    /// Recherches récentes (sous le champ de recherche vide).
+    pub searches: SearchHistory,
     /// Couleur dominante des pochettes (haut des pages teinté).
     pub cover_colors: ui::cover_color::CoverColors,
     /// Texte du champ « Filtrer » de la liste ouverte.
@@ -291,6 +313,7 @@ impl App {
             platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || show());
 
         let history = History::load(&data_dir);
+        let searches = SearchHistory::load(&data_dir);
         // Reprise de la dernière session, en pause.
         if let Some(session) = crate::session::Session::load(&data_dir) {
             player.send(Command::Restore(session));
@@ -321,6 +344,10 @@ impl App {
                 error: None,
                 focus_search: false,
                 filter: SearchFilter::All,
+                suggestions: Vec::new(),
+                selected: None,
+                suggest_open: false,
+                typed_at: None,
             },
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
@@ -333,6 +360,7 @@ impl App {
             update_status: UpdateStatus::Idle,
             update_check: CheckStatus::Idle,
             history,
+            searches,
             cover_colors: Default::default(),
             list_filter: String::new(),
             previous_view: View::Home,
@@ -649,6 +677,20 @@ impl App {
                     Err(e) => self.search.error = Some(e.to_string()),
                 }
             }
+            UiMsg::Suggestions { query, result } => {
+                // Réponse pour un texte déjà modifié : une plus récente arrive.
+                if query != self.search.query.trim() {
+                    return;
+                }
+                match result {
+                    Ok(list) => {
+                        self.search.suggestions = list;
+                        self.search.selected = None;
+                    }
+                    // Simple confort : pas de notification si elles échouent.
+                    Err(e) => log::debug!("Suggestions de recherche : {e}"),
+                }
+            }
             UiMsg::Toast(kind, msg) => self.toast(kind, msg),
             UiMsg::UpdateChecked { manual, result } => {
                 if manual {
@@ -725,6 +767,11 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Réglage « Historique des recherches ».
+    pub fn search_history_enabled(&self) -> bool {
+        self.player.state.lock().map(|s| s.config.search_history).unwrap_or(true)
     }
 
     fn report_error(&mut self, what: &str, e: Error) {
@@ -829,11 +876,25 @@ impl App {
                 }
                 self.search.last_query = query.clone();
                 self.search.loading = true;
+                self.search.suggest_open = false;
+                self.search.typed_at = None;
+                if self.search_history_enabled() {
+                    self.searches.push(&query);
+                }
                 self.spawn(async move {
                     let result = api.search(&query).await;
                     UiMsg::Search { query, result }
                 });
             }
+            Action::Suggest(query) => {
+                let Some(api) = self.api.clone() else { return };
+                self.spawn(async move {
+                    let result = api.search_suggestions(&query).await;
+                    UiMsg::Suggestions { query, result }
+                });
+            }
+            Action::ForgetSearch(query) => self.searches.remove(&query),
+            Action::ClearSearches => self.searches.clear(),
             Action::Login(text) => match auth::normalize_cookie_input(&text) {
                 Ok(cookie) => self.connect(cookie, true),
                 Err(e) => self.login.error = Some(format!("{e:#}")),
@@ -859,6 +920,7 @@ impl App {
                 self.liked.clear();
                 self.liked_ids.clear();
                 self.history.clear();
+                self.searches.clear();
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
@@ -880,11 +942,17 @@ impl App {
                 // Le brouillon garde les nouvelles valeurs le temps que le lecteur
                 // les applique : sinon la page réafficherait un instant les anciennes.
                 self.settings_draft = Some(cfg.clone());
+                // Historique désactivé : les recherches déjà gardées sont oubliées.
+                if !cfg.search_history {
+                    self.searches.clear();
+                }
                 self.player.send(Command::SetConfig(cfg));
                 self.toast(ToastKind::Success, "Réglages enregistrés");
             }
             Action::Hide => {
                 self.hidden = true;
+                // La fenêtre cachée ne redessine plus : on prévient tout de suite.
+                platform::notify::set_foreground(false);
                 if platform::HIDE_BY_MINIMIZING {
                     self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 } else {
@@ -937,6 +1005,9 @@ impl eframe::App for App {
         if let Some(media) = &mut self.media {
             media.poll();
         }
+        let focused =
+            ctx.input(|i| i.viewport().focused.unwrap_or(true) && i.viewport().minimized != Some(true));
+        platform::notify::set_foreground(focused && !self.hidden);
         // Fermer la fenêtre = la cacher ; on quitte via l'icône système.
         if ctx.input(|i| i.viewport().close_requested()) {
             if self._tray.is_some() {

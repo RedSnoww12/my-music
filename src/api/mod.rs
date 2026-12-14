@@ -18,6 +18,8 @@ pub use models::*;
 pub const LIKED_PLAYLIST_ID: &str = "LM";
 /// Nombre maximal de pages chargées pour une playlist (~100 titres par page).
 const MAX_PAGES: usize = 50;
+/// Nombre de suggestions affichées pendant la frappe.
+const MAX_SUGGESTIONS: usize = 8;
 
 #[derive(Clone)]
 pub struct Api {
@@ -284,6 +286,17 @@ impl Api {
     }
 
     /// Titres similaires (« radio ») à partir d'un titre.
+    /// Suggestions de YouTube Music pour un début de recherche.
+    pub async fn search_suggestions(&self, text: &str) -> Result<Vec<String>> {
+        let suggestions = self.yt.get_search_suggestions(text).await?;
+        Ok(suggestions
+            .iter()
+            .map(|s| s.get_text())
+            .filter(|s| !s.trim().is_empty())
+            .take(MAX_SUGGESTIONS)
+            .collect())
+    }
+
     pub async fn radio(&self, video_id: &str) -> Result<Vec<Track>> {
         let tracks =
             self.yt.get_watch_playlist_from_video_id(VideoID::from_raw(video_id.to_string())).await?;

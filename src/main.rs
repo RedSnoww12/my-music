@@ -19,6 +19,7 @@ mod history;
 mod paths;
 mod platform;
 mod player;
+mod search_history;
 mod session;
 mod stream;
 mod ui;
@@ -59,6 +60,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let (ui_tx, ui_rx) = crossbeam_channel::unbounded();
             let (media_tx, media_rx) = crossbeam_channel::unbounded();
+            let (notify_tx, notify_rx) = crossbeam_channel::unbounded();
             let ctx = cc.egui_ctx.clone();
             let player = player::spawn(
                 player::SpawnArgs {
@@ -67,8 +69,9 @@ fn main() -> eframe::Result {
                     data_dir: data_dir.clone(),
                     notify: Box::new(move || ctx.request_repaint()),
                 },
-                vec![media_tx],
+                vec![media_tx, notify_tx],
             );
+            platform::notify::start(notify_rx, player.state.clone(), rt.clone());
             Ok(Box::new(app::App::new(cc, rt, data_dir, player, ui_tx, ui_rx, media_rx)))
         }),
     );
