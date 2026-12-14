@@ -62,12 +62,25 @@ pub enum UiMsg {
         collection: Collection,
         result: Result<Vec<Track>, Error>,
     },
-    UpdateAvailable(crate::update::Update),
+    /// Résultat d'une vérification (`manual` : lancée depuis les réglages).
+    UpdateChecked {
+        manual: bool,
+        result: Result<Option<crate::update::Update>, String>,
+    },
     /// Fin du téléchargement et de l'installation lancés avec `progress`.
     UpdateInstalled {
         progress: Arc<crate::update::Progress>,
         result: Result<crate::update::Relaunch, String>,
     },
+}
+
+/// Vérification lancée à la main depuis les réglages.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CheckStatus {
+    Idle,
+    Checking,
+    UpToDate,
+    Failed(String),
 }
 
 /// Où en est la mise à jour sur place (bandeau du menu de gauche).
@@ -143,6 +156,8 @@ pub enum Action {
     /// « Mettre à jour et redémarrer ».
     InstallUpdate,
     CancelUpdate,
+    /// « Rechercher une mise à jour » (réglages).
+    CheckUpdate,
     ReloadLibrary,
     Hide,
 }
@@ -255,6 +270,8 @@ pub struct App {
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub update: Option<crate::update::Update>,
     pub update_status: UpdateStatus,
+    /// État du bouton « Rechercher une mise à jour » des réglages.
+    pub update_check: CheckStatus,
     /// Playlists, albums et artistes ouverts récemment (accueil).
     pub history: History,
     /// Recherches récentes (sous le champ de recherche vide).
@@ -341,6 +358,7 @@ impl App {
             queue_cache: (u64::MAX, Vec::new()),
             update: None,
             update_status: UpdateStatus::Idle,
+            update_check: CheckStatus::Idle,
             history,
             searches,
             cover_colors: Default::default(),
@@ -355,7 +373,7 @@ impl App {
         }
         let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
         if check_updates {
-            app.check_update();
+            app.check_update(false);
         }
         app
     }
@@ -384,19 +402,22 @@ impl App {
         });
     }
 
-    /// Demande à GitHub la dernière version publiée. Silencieux en cas d'erreur
-    /// (hors ligne, limite de l'API) : ce n'est qu'une information.
-    fn check_update(&self) {
-        let (tx, ctx) = (self.ui_tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            match crate::update::check().await {
-                Ok(Some(update)) => {
-                    let _ = tx.send(UiMsg::UpdateAvailable(update));
-                    ctx.request_repaint();
-                }
-                Ok(None) => log::debug!("My Music est à jour"),
-                Err(e) => log::debug!("Vérification des mises à jour impossible : {e:#}"),
+    /// Demande à GitHub la dernière version publiée. Au démarrage (`manual`
+    /// faux), silencieux en cas d'erreur (hors ligne, limite de l'API) : ce
+    /// n'est qu'une information. Depuis les réglages, le résultat s'affiche.
+    fn check_update(&mut self, manual: bool) {
+        if manual {
+            if self.update_check == CheckStatus::Checking {
+                return;
             }
+            self.update_check = CheckStatus::Checking;
+        }
+        self.spawn(async move {
+            let result = crate::update::check().await.map_err(|e| {
+                log::debug!("Vérification des mises à jour impossible : {e:#}");
+                e.to_string()
+            });
+            UiMsg::UpdateChecked { manual, result }
         });
     }
 
@@ -671,9 +692,22 @@ impl App {
                 }
             }
             UiMsg::Toast(kind, msg) => self.toast(kind, msg),
-            UiMsg::UpdateAvailable(update) => {
-                log::info!("Nouvelle version disponible : {}", update.version);
-                self.update = Some(update);
+            UiMsg::UpdateChecked { manual, result } => {
+                if manual {
+                    self.update_check = match &result {
+                        Ok(Some(_)) => CheckStatus::Idle,
+                        Ok(None) => CheckStatus::UpToDate,
+                        Err(e) => CheckStatus::Failed(e.clone()),
+                    };
+                }
+                if let Ok(Some(update)) = result {
+                    log::info!("Nouvelle version disponible : {}", update.version);
+                    // Pendant un téléchargement ou un redémarrage, on garde la version en cours.
+                    if matches!(self.update_status, UpdateStatus::Idle | UpdateStatus::Failed(_)) {
+                        self.update_status = UpdateStatus::Idle;
+                        self.update = Some(update);
+                    }
+                }
             }
             UiMsg::UpdateInstalled { progress, result } => {
                 // Résultat d'un téléchargement annulé entre-temps : ignoré.
@@ -896,6 +930,7 @@ impl App {
                 self.update = None;
             }
             Action::InstallUpdate => self.install_update(),
+            Action::CheckUpdate => self.check_update(true),
             Action::CancelUpdate => {
                 if let UpdateStatus::Downloading(progress) = &self.update_status {
                     progress.cancel();

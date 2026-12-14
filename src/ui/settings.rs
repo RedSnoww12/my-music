@@ -4,9 +4,10 @@
 
 use super::theme::{self, icon, size, weight};
 use super::{PlayerView, views, widgets};
-use crate::app::{Action, App};
+use crate::app::{Action, App, CheckStatus, UpdateStatus};
 use crate::config::Config;
 use crate::stream::AudioQuality;
+use crate::update::Update;
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 use widgets::Kind;
 
@@ -23,7 +24,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
     ui.add_space(14.0);
 
     let ytdlp = crate::stream::ytdlp_path();
-    let App { settings_draft, settings_advanced, show_po_token, data_dir, .. } = app;
+    let App {
+        settings_draft,
+        settings_advanced,
+        show_po_token,
+        data_dir,
+        update,
+        update_status,
+        update_check,
+        ..
+    } = app;
     let draft = settings_draft.get_or_insert_with(|| pv.config.clone());
     let advanced_open = settings_advanced.unwrap_or(ytdlp.is_none());
 
@@ -63,6 +73,8 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                     "Vérifier au démarrage si une nouvelle version est disponible (GitHub)",
                     &mut draft.check_updates,
                 );
+                separator(ui);
+                update_row(ui, update.as_ref(), update_status, update_check, actions);
                 separator(ui);
                 toggle_row(
                     ui,
@@ -251,6 +263,105 @@ fn quality_row(ui: &mut Ui, value: &mut AudioQuality) {
     icon_box(painter, pos2(rect.left() + PAD + 18.0, rect.center().y), icon::CELL_SIGNAL_MEDIUM);
     let desc = "Économie de données : flux plus léger, démarre plus vite. S'applique au titre suivant";
     row_text(ui, rect, rect.left() + PAD + 36.0 + 16.0, right - 8.0, "Qualité audio", desc);
+}
+
+/// Bouton à droite de la ligne « Version ».
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateButton {
+    /// « Rechercher » (grisé pendant la recherche).
+    Check {
+        enabled: bool,
+    },
+    /// « Mettre à jour » : téléchargement et installation sur place.
+    Install,
+    /// « Voir la version » : page de la release (format non mis à jour sur place).
+    Open,
+    None,
+}
+
+/// Description de la ligne « Version » et bouton à afficher.
+fn update_row_state(
+    update: Option<&Update>,
+    status: &UpdateStatus,
+    check: &CheckStatus,
+) -> (String, UpdateButton) {
+    if let Some(update) = update {
+        let v = &update.version;
+        return match status {
+            UpdateStatus::Downloading(progress) => {
+                let pct = progress.fraction().map(|f| format!(" {} %", (f * 100.0).round() as u32));
+                (format!("Téléchargement de la version {v}…{}", pct.unwrap_or_default()), UpdateButton::None)
+            }
+            UpdateStatus::Restarting => ("Installation… l'app va redémarrer".into(), UpdateButton::None),
+            UpdateStatus::Failed(e) => (format!("Mise à jour impossible : {e}"), UpdateButton::Install),
+            UpdateStatus::Idle if update.install.is_some() => {
+                (format!("Version {v} disponible"), UpdateButton::Install)
+            }
+            UpdateStatus::Idle => {
+                (format!("Version {v} disponible, à installer depuis GitHub"), UpdateButton::Open)
+            }
+        };
+    }
+    match check {
+        CheckStatus::Idle => {
+            ("Rechercher si une nouvelle version est publiée".into(), UpdateButton::Check { enabled: true })
+        }
+        CheckStatus::Checking => ("Recherche en cours…".into(), UpdateButton::Check { enabled: false }),
+        CheckStatus::UpToDate => ("My Music est à jour".into(), UpdateButton::Check { enabled: true }),
+        CheckStatus::Failed(e) => {
+            (format!("Vérification impossible : {e}"), UpdateButton::Check { enabled: true })
+        }
+    }
+}
+
+/// Ligne « Version » : version installée, recherche manuelle d'une mise à
+/// jour, puis téléchargement et installation si elle existe.
+fn update_row(
+    ui: &mut Ui,
+    update: Option<&Update>,
+    status: &UpdateStatus,
+    check: &CheckStatus,
+    actions: &mut Vec<Action>,
+) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let (desc, button) = update_row_state(update, status, check);
+    let (kind, glyph, label, enabled) = match button {
+        UpdateButton::Check { enabled } => {
+            (Kind::Outline, Some(icon::ARROWS_CLOCKWISE), "Rechercher", enabled)
+        }
+        UpdateButton::Install => (Kind::Primary, Some(icon::DOWNLOAD_SIMPLE), "Mettre à jour", true),
+        UpdateButton::Open => (Kind::Outline, Some(icon::ARROW_SQUARE_OUT), "Voir la version", true),
+        UpdateButton::None => (Kind::Ghost, None, "", false),
+    };
+    let mut right = rect.right() - PAD;
+    if button != UpdateButton::None {
+        let w = 170.0;
+        let at = Rect::from_min_size(pos2(right - w, rect.center().y - 20.0), vec2(w, 40.0));
+        let response =
+            ui.put(at, |ui: &mut Ui| widgets::button_sized(ui, kind, glyph, label, enabled, Some(w)));
+        if response.clicked() {
+            match button {
+                UpdateButton::Check { .. } => actions.push(Action::CheckUpdate),
+                UpdateButton::Install => actions.push(Action::InstallUpdate),
+                UpdateButton::Open => {
+                    if let Some(update) = update {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));
+                    }
+                }
+                UpdateButton::None => {}
+            }
+        }
+        right = at.left() - 8.0;
+    } else {
+        // Pourcentage du téléchargement.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    icon_box(ui.painter(), pos2(rect.left() + PAD + 18.0, rect.center().y), icon::ARROW_CIRCLE_UP);
+    let title = format!("Version {}", env!("CARGO_PKG_VERSION"));
+    row_text(ui, rect, rect.left() + PAD + 36.0 + 16.0, right - 8.0, &title, &desc);
 }
 
 fn account(ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -518,6 +629,29 @@ fn save_bar(ui: &Ui, view: Rect) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_row_states() {
+        let idle = UpdateStatus::Idle;
+        let (_, b) = update_row_state(None, &idle, &CheckStatus::Idle);
+        assert_eq!(b, UpdateButton::Check { enabled: true });
+        let (_, b) = update_row_state(None, &idle, &CheckStatus::Checking);
+        assert_eq!(b, UpdateButton::Check { enabled: false }, "pas deux recherches à la fois");
+        let (d, _) = update_row_state(None, &idle, &CheckStatus::UpToDate);
+        assert_eq!(d, "My Music est à jour");
+        let (d, _) = update_row_state(None, &idle, &CheckStatus::Failed("hors ligne".into()));
+        assert!(d.contains("hors ligne"));
+
+        // Format non mis à jour sur place (build de dev, .deb, macOS) : lien seul.
+        let update = Update { version: "9.0.0".into(), url: "https://exemple.test".into(), install: None };
+        let (d, b) = update_row_state(Some(&update), &idle, &CheckStatus::UpToDate);
+        assert!(d.contains("9.0.0"));
+        assert_eq!(b, UpdateButton::Open);
+        let progress = std::sync::Arc::new(crate::update::Progress::default());
+        let (_, b) =
+            update_row_state(Some(&update), &UpdateStatus::Downloading(progress), &CheckStatus::Idle);
+        assert_eq!(b, UpdateButton::None);
+    }
 
     #[test]
     fn only_page_settings_count_as_changes() {
