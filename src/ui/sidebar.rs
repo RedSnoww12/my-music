@@ -31,7 +31,14 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
 
         if let Some(update) = &app.update {
             ui.add_space(10.0);
-            update_banner(ui, update, &app.update_status, actions);
+            update_banner(
+                ui,
+                &update.version,
+                &update.url,
+                update.install.is_some(),
+                &app.update_status,
+                actions,
+            );
         }
     });
 
@@ -117,7 +124,9 @@ fn playlist_item(ui: &mut Ui, p: &PlaylistInfo, selected: bool) -> egui::Respons
 /// permet, lien vers la page de la release dans tous les cas, ou masquer.
 fn update_banner(
     ui: &mut Ui,
-    update: &crate::update::Update,
+    version: &str,
+    url: &str,
+    installable: bool,
     status: &UpdateStatus,
     actions: &mut Vec<Action>,
 ) {
@@ -131,11 +140,8 @@ fn update_banner(
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.horizontal(|ui| {
                 ui.label(theme::ic(icon::ARROW_CIRCLE_UP, size::ICON).color(theme::ACCENT));
-                ui.label(theme::text(
-                    format!("Version {} disponible", update.version),
-                    size::BODY,
-                    weight::SEMIBOLD,
-                ));
+                // La croix d'abord, collée à droite ; le titre prend la place
+                // restante et se tronque plutôt que d'élargir le bandeau.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .small_button(theme::ic(icon::X, size::BODY))
@@ -144,17 +150,26 @@ fn update_banner(
                     {
                         actions.push(Action::DismissUpdate);
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        // Tronqué, le titre complet s'affiche au survol.
+                        let title = theme::text(
+                            format!("Version {version} disponible"),
+                            size::BODY,
+                            weight::SEMIBOLD,
+                        );
+                        ui.add(egui::Label::new(title).truncate());
+                    });
                 });
             });
             let width = Some(ui.available_width());
             let mut link_kind = widgets::Kind::Primary;
             match status {
-                UpdateStatus::Idle if update.install.is_some() => {
+                UpdateStatus::Idle if installable => {
                     let install = widgets::button_sized(
                         ui,
                         widgets::Kind::Primary,
                         Some(icon::DOWNLOAD_SIMPLE),
-                        "Mettre à jour et redémarrer",
+                        "Mettre à jour",
                         true,
                         width,
                     );
@@ -204,8 +219,8 @@ fn update_banner(
                 }
             }
             let open = widgets::button_sized(ui, link_kind, None, "Voir la nouvelle version", true, width);
-            if open.on_hover_text(&update.url).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));
+            if open.on_hover_text(url).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
         });
 }
@@ -217,4 +232,50 @@ fn progress_bar(ui: &mut Ui, fraction: f32) {
     let mut done = rect;
     done.set_right(egui::lerp(rect.left()..=rect.right(), fraction.clamp(0.0, 1.0)));
     ui.painter().rect_filled(done, CornerRadius::same(2), theme::ACCENT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le bandeau de mise à jour tient dans la barre latérale, quel que soit
+    /// son état (bouton d'installation compris).
+    #[test]
+    fn update_banner_fits_the_sidebar() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        // Largeur utile du panneau de navigation : largeur de la barre, moins
+        // sa marge de gauche et les marges intérieures du panneau.
+        let inner = super::super::SIDEBAR_W - theme::GAP - 20.0;
+        let progress = std::sync::Arc::new(crate::update::Progress::default());
+        let cases = [
+            ("installable", true, UpdateStatus::Idle),
+            ("lien seul", false, UpdateStatus::Idle),
+            ("téléchargement", true, UpdateStatus::Downloading(progress)),
+            ("redémarrage", true, UpdateStatus::Restarting),
+            ("échec", true, UpdateStatus::Failed("somme de contrôle invalide pour l'archive".into())),
+        ];
+        for (name, installable, status) in cases {
+            // Deux passes : la première charge les polices.
+            for _ in 0..2 {
+                let mut used = 0.0;
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(inner, 600.0));
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    let mut actions = Vec::new();
+                    update_banner(
+                        &mut child,
+                        "10.12.100",
+                        "https://exemple.test",
+                        installable,
+                        &status,
+                        &mut actions,
+                    );
+                    used = child.min_rect().width();
+                });
+                out.textures_delta.clear();
+                assert!(used <= inner + 0.5, "bandeau trop large ({name}) : {used} > {inner}");
+            }
+        }
+    }
 }
