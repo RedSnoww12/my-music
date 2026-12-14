@@ -122,9 +122,11 @@ Les numéros suivent [SemVer](https://semver.org/lang/fr/) et sont calculés à 
 `fix` → `0.1.1`, `feat` → `0.2.0`, changement incompatible (`feat!`) → version majeure.
 
 **Mettre à jour** : au démarrage, l'app vérifie sur GitHub si une version plus récente existe et
-l'annonce dans le menu de gauche (désactivable dans Réglages). Il suffit alors de lancer le nouvel
-installeur : il remplace l'ancienne version en gardant tes réglages et ta connexion. Pour la version
-portable, remplace simplement le `.exe`.
+l'annonce dans le menu de gauche (désactivable dans Réglages). Avec l'installeur Windows, l'exe
+portable ou l'AppImage, le bouton **« Mettre à jour et redémarrer »** télécharge la nouvelle version,
+vérifie son intégrité (SHA-256), l'installe et relance l'app en gardant tes réglages, ta connexion et
+ta file d'attente. Rien ne s'installe sans ce clic. Pour le `.deb` et le `.dmg`, le bouton « Voir la
+nouvelle version » ouvre la page de la release : installe le nouveau paquet à la main.
 
 ## 🔑 Connexion
 

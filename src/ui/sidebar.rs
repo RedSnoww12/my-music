@@ -4,7 +4,7 @@
 use super::theme::{self, icon, size, weight};
 use super::widgets;
 use crate::api::PlaylistInfo;
-use crate::app::{Action, App, View};
+use crate::app::{Action, App, UpdateStatus, View};
 use egui::{Align2, Color32, CornerRadius, FontId, Sense, Ui, Vec2, pos2, vec2};
 
 pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -31,7 +31,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
 
         if let Some(update) = &app.update {
             ui.add_space(10.0);
-            update_banner(ui, update, actions);
+            update_banner(ui, update, &app.update_status, actions);
         }
     });
 
@@ -113,8 +113,14 @@ fn playlist_item(ui: &mut Ui, p: &PlaylistInfo, selected: bool) -> egui::Respons
     response.on_hover_text(&p.title)
 }
 
-/// Bandeau « nouvelle version » : lien vers la page de la release, ou masquer.
-fn update_banner(ui: &mut Ui, update: &crate::update::Update, actions: &mut Vec<Action>) {
+/// Bandeau « nouvelle version » : mise à jour sur place quand le format le
+/// permet, lien vers la page de la release dans tous les cas, ou masquer.
+fn update_banner(
+    ui: &mut Ui,
+    update: &crate::update::Update,
+    status: &UpdateStatus,
+    actions: &mut Vec<Action>,
+) {
     egui::Frame::new()
         .fill(theme::SELECTED)
         .stroke(egui::Stroke::new(1.0, theme::ACCENT))
@@ -140,9 +146,75 @@ fn update_banner(ui: &mut Ui, update: &crate::update::Update, actions: &mut Vec<
                     }
                 });
             });
-            let open = widgets::button(ui, widgets::Kind::Primary, None, "Voir la nouvelle version", true);
+            let width = Some(ui.available_width());
+            let mut link_kind = widgets::Kind::Primary;
+            match status {
+                UpdateStatus::Idle if update.install.is_some() => {
+                    let install = widgets::button_sized(
+                        ui,
+                        widgets::Kind::Primary,
+                        Some(icon::DOWNLOAD_SIMPLE),
+                        "Mettre à jour et redémarrer",
+                        true,
+                        width,
+                    );
+                    if install
+                        .on_hover_text(
+                            "Télécharge la nouvelle version, la vérifie, l'installe et relance l'app",
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::InstallUpdate);
+                    }
+                    link_kind = widgets::Kind::Ghost;
+                }
+                UpdateStatus::Idle => {}
+                UpdateStatus::Downloading(progress) => {
+                    let fraction = progress.fraction();
+                    let label = match fraction {
+                        Some(f) => format!("Téléchargement… {} %", (f * 100.0).round() as u32),
+                        None => "Téléchargement…".into(),
+                    };
+                    ui.label(theme::text(label, size::CAPTION, weight::REGULAR).color(theme::MUTED));
+                    progress_bar(ui, fraction.unwrap_or(0.0));
+                    if widgets::button_sized(ui, widgets::Kind::Outline, None, "Annuler", true, width)
+                        .clicked()
+                    {
+                        actions.push(Action::CancelUpdate);
+                    }
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                }
+                UpdateStatus::Restarting => {
+                    ui.label(
+                        theme::text("Installation… l'app va redémarrer", size::CAPTION, weight::REGULAR)
+                            .color(theme::MUTED),
+                    );
+                    return;
+                }
+                UpdateStatus::Failed(error) => {
+                    ui.label(
+                        theme::text(
+                            format!("Mise à jour impossible : {error}"),
+                            size::CAPTION,
+                            weight::REGULAR,
+                        )
+                        .color(theme::DANGER),
+                    );
+                }
+            }
+            let open = widgets::button_sized(ui, link_kind, None, "Voir la nouvelle version", true, width);
             if open.on_hover_text(&update.url).clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));
             }
         });
+}
+
+/// Barre de progression fine, aux couleurs du lecteur.
+fn progress_bar(ui: &mut Ui, fraction: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(2), theme::TRACK);
+    let mut done = rect;
+    done.set_right(egui::lerp(rect.left()..=rect.right(), fraction.clamp(0.0, 1.0)));
+    ui.painter().rect_filled(done, CornerRadius::same(2), theme::ACCENT);
 }

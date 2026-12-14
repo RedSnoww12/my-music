@@ -12,6 +12,7 @@ use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Messages envoyés à l'interface par les tâches asynchrones et le système.
@@ -48,6 +49,21 @@ pub enum UiMsg {
         result: Result<Vec<Track>, Error>,
     },
     UpdateAvailable(crate::update::Update),
+    /// Fin du téléchargement et de l'installation lancés avec `progress`.
+    UpdateInstalled {
+        progress: Arc<crate::update::Progress>,
+        result: Result<crate::update::Relaunch, String>,
+    },
+}
+
+/// Où en est la mise à jour sur place (bandeau du menu de gauche).
+pub enum UpdateStatus {
+    Idle,
+    Downloading(Arc<crate::update::Progress>),
+    /// Nouvelle version installée : l'app enregistre la session et redémarre.
+    Restarting,
+    /// Échec : message court, il reste le lien vers la release.
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,7 +107,10 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Vec<Track>),
     SetLiked(Track, bool),
-    AddToPlaylist { playlist: PlaylistInfo, track: Track },
+    AddToPlaylist {
+        playlist: PlaylistInfo,
+        track: Track,
+    },
     Player(Command),
     Search(String),
     Login(String),
@@ -99,6 +118,9 @@ pub enum Action {
     Logout,
     SaveConfig(Config),
     DismissUpdate,
+    /// « Mettre à jour et redémarrer ».
+    InstallUpdate,
+    CancelUpdate,
     ReloadLibrary,
     Hide,
 }
@@ -200,6 +222,7 @@ pub struct App {
     pub queue_cache: (u64, Vec<Track>),
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub update: Option<crate::update::Update>,
+    pub update_status: UpdateStatus,
     /// Playlists, albums et artistes ouverts récemment (accueil).
     pub history: History,
     /// Couleur dominante des pochettes (haut des pages teinté).
@@ -278,6 +301,7 @@ impl App {
             show_po_token: false,
             queue_cache: (u64::MAX, Vec::new()),
             update: None,
+            update_status: UpdateStatus::Idle,
             history,
             cover_colors: Default::default(),
             list_filter: String::new(),
@@ -333,6 +357,25 @@ impl App {
                 Ok(None) => log::debug!("My Music est à jour"),
                 Err(e) => log::debug!("Vérification des mises à jour impossible : {e:#}"),
             }
+        });
+    }
+
+    /// Télécharge, vérifie et installe la nouvelle version, sur clic seulement.
+    fn install_update(&mut self) {
+        if matches!(self.update_status, UpdateStatus::Downloading(_) | UpdateStatus::Restarting) {
+            return;
+        }
+        let Some(installer) = self.update.as_ref().and_then(|u| u.install.clone()) else { return };
+        let progress = Arc::new(crate::update::Progress::default());
+        self.update_status = UpdateStatus::Downloading(progress.clone());
+        self.spawn(async move {
+            let result =
+                crate::update::download_and_install(installer, progress.clone()).await.map_err(|e| {
+                    log::warn!("Mise à jour impossible : {e:#}");
+                    // Message court pour le bandeau ; le détail reste dans le journal.
+                    e.to_string()
+                });
+            UiMsg::UpdateInstalled { progress, result }
         });
     }
 
@@ -577,6 +620,20 @@ impl App {
                 log::info!("Nouvelle version disponible : {}", update.version);
                 self.update = Some(update);
             }
+            UiMsg::UpdateInstalled { progress, result } => {
+                // Résultat d'un téléchargement annulé entre-temps : ignoré.
+                if !matches!(&self.update_status, UpdateStatus::Downloading(p) if Arc::ptr_eq(p, &progress)) {
+                    return;
+                }
+                match result {
+                    Ok(relaunch) => {
+                        log::info!("Mise à jour installée, redémarrage");
+                        self.update_status = UpdateStatus::Restarting;
+                        self.player.send(Command::QuitAndRun(relaunch));
+                    }
+                    Err(e) => self.update_status = UpdateStatus::Failed(e),
+                }
+            }
             UiMsg::PlayTracks { collection, result } => match result {
                 Ok(tracks) if !tracks.is_empty() => self.play(Some(collection), tracks, 0),
                 Ok(_) => {
@@ -715,7 +772,17 @@ impl App {
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
             }
-            Action::DismissUpdate => self.update = None,
+            Action::DismissUpdate => {
+                self.apply(Action::CancelUpdate);
+                self.update = None;
+            }
+            Action::InstallUpdate => self.install_update(),
+            Action::CancelUpdate => {
+                if let UpdateStatus::Downloading(progress) = &self.update_status {
+                    progress.cancel();
+                    self.update_status = UpdateStatus::Idle;
+                }
+            }
             Action::ReloadLibrary => self.reload_library(),
             Action::SaveConfig(cfg) => {
                 // Le brouillon garde les nouvelles valeurs le temps que le lecteur
