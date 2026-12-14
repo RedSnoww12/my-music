@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.0](https://github.com/RedSnoww12/my-music/compare/v1.2.0...v1.3.0) (2026-12-14)
+
+
+### ✨ Nouveautés
+
+* **file:** réordonner la file d'attente par glisser-déposer ([#84](https://github.com/RedSnoww12/my-music/issues/84)) ([77c1afa](https://github.com/RedSnoww12/my-music/commit/77c1afab79d65b88f7d8c9cdfb68bb617fd82d23f9c33171f92bcb397cc5c80c))
+* **recherche:** recherches récentes et suggestions pendant la frappe ([#85](https://github.com/RedSnoww12/my-music/issues/85)) ([8219ef5](https://github.com/RedSnoww12/my-music/commit/8219ef58b02a37a0558caf575c975109912943868ff265930061babf6e97c9a2)), closes [#71](https://github.com/RedSnoww12/my-music/issues/71)
+* **systeme:** notification système au changement de titre ([#86](https://github.com/RedSnoww12/my-music/issues/86)) ([4af355b](https://github.com/RedSnoww12/my-music/commit/4af355b27584044fd0876dfdf66b06782ad968c22d88e5cd4311829b2c348a0b))
+* **update:** rechercher une mise à jour depuis les réglages ([#88](https://github.com/RedSnoww12/my-music/issues/88)) ([68c69eb](https://github.com/RedSnoww12/my-music/commit/68c69eb2d3613b588f6b515b4248a7a2d4df5c5d8288fb06bf9f3713c916373b))
+
+
+### 🐛 Corrections
+
+* **ui:** garder le bandeau de mise à jour dans la barre latérale ([#83](https://github.com/RedSnoww12/my-music/issues/83)) ([709b7ce](https://github.com/RedSnoww12/my-music/commit/709b7cede4f437946cf2b517a13f26b88219c89fa9aa9c340d611e96e78d27fb)), closes [#82](https://github.com/RedSnoww12/my-music/issues/82)
+
 ## [1.2.0](https://github.com/RedSnoww12/my-music/compare/v1.1.1...v1.2.0) (2026-12-14)
 
 
