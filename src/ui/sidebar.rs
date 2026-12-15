@@ -18,6 +18,7 @@ pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
             (View::Home, icon::HOUSE, "Accueil"),
             (View::Search, icon::MAGNIFYING_GLASS, "Rechercher"),
             (View::Library, icon::BOOKS, "Bibliothèque"),
+            (View::Artists, icon::MICROPHONE_STAGE, "Artistes"),
             (View::Liked, icon::HEART, "Titres aimés"),
             (View::Queue, icon::QUEUE, "File d'attente"),
             (View::Settings, icon::GEAR_SIX, "Réglages"),

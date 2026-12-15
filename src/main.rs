@@ -12,6 +12,7 @@
 
 mod api;
 mod app;
+mod artists;
 mod auth;
 mod config;
 mod error;
