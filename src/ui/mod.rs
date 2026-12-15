@@ -9,6 +9,7 @@ pub mod player_bar;
 pub mod settings;
 pub mod sidebar;
 pub mod theme;
+pub mod title_bar;
 pub mod views;
 pub mod widgets;
 
@@ -39,6 +40,14 @@ pub struct PlayerView {
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    // La barre de titre passe avant tout : les vues se placent en dessous.
+    title_bar::draw(ui);
+    draw_view(app, ui, actions);
+    // Après les vues, pour que le curseur de redimensionnement l'emporte.
+    title_bar::resize_edges(ui.ctx());
+}
+
+fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     if app.view == View::Login {
         egui::CentralPanel::default().show(ui, |ui| login::draw(app, ui, actions));
         return;

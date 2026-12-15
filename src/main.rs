@@ -44,15 +44,21 @@ fn main() -> eframe::Result {
 
     let icon_size = 64;
     let icon = egui::IconData { rgba: platform::icon::rgba(icon_size), width: icon_size, height: icon_size };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("My Music")
-            .with_app_id("my-music")
-            .with_inner_size([1120.0, 740.0])
-            .with_min_inner_size([780.0, 500.0])
-            .with_icon(Arc::new(icon)),
-        ..Default::default()
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("My Music")
+        .with_app_id("my-music")
+        .with_inner_size([1120.0, 740.0])
+        .with_min_inner_size([780.0, 500.0])
+        .with_icon(Arc::new(icon));
+    // La barre de titre est dessinée par l'app (`ui::title_bar`) : sous macOS on
+    // garde les feux tricolores natifs sur une barre transparente, ailleurs la
+    // fenêtre n'a plus de cadre du tout.
+    let viewport = if ui::title_bar::NATIVE_CONTROLS {
+        viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
+    } else {
+        viewport.with_decorations(false)
     };
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
 
     let result = eframe::run_native(
         "My Music",
