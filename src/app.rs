@@ -33,6 +33,11 @@ pub enum UiMsg {
         load: u64,
         result: Result<Vec<Track>, Error>,
     },
+    Lyrics {
+        /// Numéro donné par `Lyrics::start_load`.
+        load: u64,
+        result: Result<Option<api::Lyrics>, Error>,
+    },
     LibraryArtists(Result<Vec<ArtistInfo>, Error>),
     Artist {
         id: String,
@@ -156,6 +161,8 @@ pub enum Action {
     CancelUpdate,
     /// « Rechercher une mise à jour » (réglages).
     CheckUpdate,
+    /// Demande les paroles du titre (son identifiant).
+    LoadLyrics(String),
     /// F5 et « Réessayer » : recharge la page affichée.
     Reload,
     /// Page précédente, puis « Suivant » pour y revenir.
@@ -241,6 +248,7 @@ pub struct App {
     pub settings_advanced: Option<bool>,
     /// PO token affiché en clair.
     pub show_po_token: bool,
+    pub lyrics: crate::lyrics::Lyrics,
     pub queue_cache: (u64, Vec<Track>),
     pub hologram: crate::ui::hologram::Hologram,
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
@@ -340,6 +348,7 @@ impl App {
             toasts: Vec::new(),
             settings_advanced: None,
             show_po_token: false,
+            lyrics: Default::default(),
             queue_cache: (u64::MAX, Vec::new()),
             hologram: Default::default(),
             updates: Updates::default(),
@@ -778,6 +787,7 @@ impl App {
                 }
                 Err(e) => self.report_error(collection.title(), e),
             },
+            UiMsg::Lyrics { load, result } => self.lyrics.finish_load(load, result),
             UiMsg::LikeChanged { change, result } => {
                 if self.liked.settle(change, result.is_ok())
                     && let Err(e) = result
@@ -979,6 +989,11 @@ impl App {
             Action::Reload => self.reload(),
             Action::Back => self.travel(true),
             Action::Forward => self.travel(false),
+            Action::LoadLyrics(id) => {
+                let Some(api) = self.api.clone() else { return };
+                let load = self.lyrics.start_load(id.clone());
+                self.spawn(async move { UiMsg::Lyrics { load, result: api.lyrics(&id).await } });
+            }
             Action::OpenArtistOf(t) => {
                 let Some(id) = t.artist_id else { return };
                 let info = ArtistInfo { id, name: t.artist, subtitle: String::new(), thumbnail: None };

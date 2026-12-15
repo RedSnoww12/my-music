@@ -1,6 +1,7 @@
 //! Accès à YouTube Music (API interne « InnerTube ») via `ytmapi-rs`,
 //! authentifié par les cookies du navigateur.
 
+pub mod lyrics;
 pub mod models;
 
 pub use crate::error::{Error, Result};
@@ -12,6 +13,7 @@ use ytmapi_rs::parse::{AlbumResult, PlaylistItem, SearchResultVideo};
 use ytmapi_rs::query::{GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
 use ytmapi_rs::{YtMusic, YtMusicBuilder};
 
+pub use lyrics::Lyrics;
 pub use models::*;
 
 /// Identifiant de la playlist « Titres que j'aime » de YouTube Music.
