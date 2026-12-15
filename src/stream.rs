@@ -122,7 +122,7 @@ impl AudioFetcher {
             Some(cookies) if needs_login(&err) => {
                 log::info!("YouTube exige une session, nouvel essai avec le compte");
                 let file = CookieFile::write(cookies)?;
-                run_ytdlp(exe, video_id, self.quality, None, Some(&file.0)).await
+                run_ytdlp(exe, video_id, self.quality, None, Some(file)).await
             }
             _ => Err(err),
         }
@@ -229,19 +229,20 @@ fn ytdlp_args(
     args
 }
 
-/// Lance yt-dlp et récupère l'audio sur sa sortie standard.
+/// Lance yt-dlp et récupère l'audio sur sa sortie standard. Annuler la tâche
+/// arrête yt-dlp et ses enfants, puis efface `cookies`.
 async fn run_ytdlp(
     exe: &PathBuf,
     video_id: &str,
     quality: AudioQuality,
     client: Option<&str>,
-    cookies: Option<&PathBuf>,
+    cookies: Option<CookieFile>,
 ) -> Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new(exe);
-    cmd.env("PATH", child_path()).args(ytdlp_args(video_id, quality, client, cookies)).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW : pas de console qui s'ouvre
-    let out = cmd.output().await.context("impossible de lancer yt-dlp")?;
+    let cookie_path = cookies.as_ref().map(|f| &f.0);
+    cmd.env("PATH", child_path()).args(ytdlp_args(video_id, quality, client, cookie_path));
+    let out =
+        crate::platform::process::output(&mut cmd, cookies).await.context("impossible de lancer yt-dlp")?;
     if !out.status.success() || out.stdout.is_empty() {
         bail!("yt-dlp : {}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -469,7 +470,7 @@ mod tests {
         // Force le passage par les cookies pour vérifier ce chemin aussi.
         let exe = ytdlp_path().expect("yt-dlp absent");
         let file = CookieFile::write(&cookie).expect("fichier cookies");
-        match run_ytdlp(&exe, "sOS9aOIXPEk", AudioQuality::High, None, Some(&file.0)).await {
+        match run_ytdlp(&exe, "sOS9aOIXPEk", AudioQuality::High, None, Some(file)).await {
             Ok(data) => {
                 let ok = rodio::Decoder::try_from(std::io::Cursor::new(data.clone())).is_ok();
                 println!("AUDIO (compte) : {} octets, décodable : {ok}", data.len());
@@ -478,6 +479,5 @@ mod tests {
             // mais on reste prudent et on n'affiche que la dernière ligne.
             Err(e) => println!("AUDIO (compte) : échec ({})", format!("{e:#}").lines().last().unwrap_or("")),
         }
-        drop(file);
     }
 }
