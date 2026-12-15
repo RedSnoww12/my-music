@@ -6,6 +6,7 @@ use super::theme::{self, icon, size, weight};
 use super::{PlayerView, widgets};
 use crate::app::{Action, App, CheckStatus, UpdateStatus};
 use crate::config::Config;
+use crate::player::Command;
 use crate::stream::AudioQuality;
 use crate::update::Update;
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -60,13 +61,19 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 separator(ui);
                 quality_row(ui, &mut draft.audio_quality);
                 separator(ui);
+                // Appliqué tout de suite, comme le bouton de « En lecture » :
+                // dans le brouillon, il pourrait annuler ce bouton.
+                let mut hologram = pv.config.hologram;
                 toggle_row(
                     ui,
                     icon::SPEAKER_HIFI,
                     "Mode hologramme",
                     "Dans « En lecture » : pochette projetée par un haut-parleur au lieu de la vue simple",
-                    &mut draft.hologram,
+                    &mut hologram,
                 );
+                if hologram != pv.config.hologram {
+                    actions.push(Action::Player(Command::SetHologram(hologram)));
+                }
             });
 
             section(ui, "Application");
@@ -131,12 +138,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         let draft = draft.clone();
         if let Some(save) = save_bar(ui, view) {
             if save {
-                let mut cfg = draft;
-                // Ces valeurs sont réglées depuis le lecteur, pas ici.
-                cfg.volume = pv.config.volume;
-                cfg.shuffle = pv.config.shuffle;
-                cfg.repeat = pv.config.repeat;
-                actions.push(Action::SaveConfig(cfg));
+                actions.push(Action::SaveConfig(to_save(draft, &pv.config)));
             } else {
                 *settings_draft = None;
             }
@@ -145,7 +147,8 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
 }
 
 /// `true` si un réglage de cette page diffère de la configuration en place
-/// (le volume, l'aléatoire et la répétition se règlent ailleurs).
+/// (le volume, l'aléatoire et la répétition se règlent ailleurs, et le mode
+/// hologramme s'applique tout de suite).
 fn changed(draft: &Config, saved: &Config) -> bool {
     draft.radio != saved.radio
         || draft.send_history != saved.send_history
@@ -155,7 +158,16 @@ fn changed(draft: &Config, saved: &Config) -> bool {
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
         || draft.audio_quality != saved.audio_quality
-        || draft.hologram != saved.hologram
+}
+
+/// Configuration à enregistrer : le brouillon, sauf ce qui se règle depuis le
+/// lecteur et a pu changer depuis l'ouverture de la page.
+fn to_save(mut draft: Config, saved: &Config) -> Config {
+    draft.volume = saved.volume;
+    draft.shuffle = saved.shuffle;
+    draft.repeat = saved.repeat;
+    draft.hologram = saved.hologram;
+    draft
 }
 
 // ---------------------------------------------------------------------------
@@ -670,6 +682,19 @@ mod tests {
         let (_, b) =
             update_row_state(Some(&update), &UpdateStatus::Downloading(progress), &CheckStatus::Idle);
         assert_eq!(b, UpdateButton::None);
+    }
+
+    #[test]
+    fn old_draft_keeps_the_hologram_chosen_in_the_player() {
+        let mut draft = Config::default();
+        // Bouton de « En lecture », après l'ouverture des réglages.
+        let mut saved = draft.clone();
+        saved.hologram = !draft.hologram;
+        assert!(!changed(&draft, &saved), "rien à enregistrer sur cette page");
+        draft.notify_track_change = !draft.notify_track_change;
+        let cfg = to_save(draft.clone(), &saved);
+        assert_eq!(cfg.hologram, saved.hologram);
+        assert_eq!(cfg.notify_track_change, draft.notify_track_change);
     }
 
     #[test]
