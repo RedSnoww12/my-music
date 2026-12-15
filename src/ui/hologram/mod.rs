@@ -185,7 +185,7 @@ fn swipe(
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else {
             let speed = -ui.input(|i| i.pointer.velocity().x) / step;
-            to = Some(release(current, holo.at - from, speed, len));
+            to = Some(aim(current, holo.at - from, holo.at - current as f32, speed, len));
             holo.drag = None;
         }
     } else if let Some(i) = r.hover_pos().and_then(|p| side_at(p, l, current, len)) {
@@ -213,6 +213,18 @@ fn release(from: usize, moved: f32, speed: f32, len: usize) -> usize {
     let step = if moved.abs() > 0.3 || quick { moved.abs().round().max(1.0) } else { 0.0 };
     let to = from as f32 + step * moved.signum();
     (to.max(0.0) as usize).min(len.saturating_sub(1))
+}
+
+/// Titre visé au lâcher, quand la scène a pu être attrapée en plein glissement
+/// vers `current` : le geste (`moved`, depuis la prise) décide s'il faut changer
+/// de titre, et l'endroit où la scène est lâchée (`off`, écart à `current`)
+/// décide lequel, sans jamais aller à rebours du geste.
+fn aim(current: usize, moved: f32, off: f32, speed: f32, len: usize) -> usize {
+    if release(current, moved, speed, len) == current {
+        return current;
+    }
+    let to = release(current, off, speed, len);
+    if (to as f32 - current as f32) * moved < 0.0 { current } else { to }
 }
 
 fn arrows(ui: &Ui, center: Pos2, dx: f32, current: usize, len: usize, actions: &mut Vec<Action>) {
@@ -289,6 +301,20 @@ mod tests {
         assert_eq!(release(4, 1.8, 0.0, 10), 6);
         assert_eq!(release(9, 0.5, 0.0, 10), 9, "fin de la file");
         assert_eq!(release(0, -0.5, 0.0, 10), 0, "début de la file");
+    }
+
+    #[test]
+    fn aim_follows_where_the_scene_is_dropped() {
+        // Scène au repos sur le titre en cours : comme `release`.
+        assert_eq!(aim(4, 0.4, 0.4, 0.0, 10), 5);
+        assert_eq!(aim(4, 0.1, 0.1, 2.0, 10), 5, "geste rapide");
+        assert_eq!(aim(4, 0.1, 0.1, 0.0, 10), 4, "petit geste");
+        // Attrapée à 3,3 en glissant vers le titre 4.
+        assert_eq!(aim(4, 0.8, 0.1, 0.0, 10), 4, "lâchée près du 4 : on y reste");
+        assert_eq!(aim(4, 1.4, 0.7, 0.0, 10), 5, "lâchée près du 5");
+        assert_eq!(aim(4, -0.4, -1.1, 0.0, 10), 3, "ramenée vers le 3");
+        assert_eq!(aim(4, 0.2, -0.5, 2.0, 10), 4, "poussée vers l'avant : jamais le 3");
+        assert_eq!(aim(4, 0.1, -0.7, 0.0, 10), 4, "petit geste");
     }
 
     /// Une image de « En lecture » ; `shown` : la scène est à l'écran. Renvoie
