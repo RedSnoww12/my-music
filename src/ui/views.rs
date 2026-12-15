@@ -3,6 +3,7 @@
 use super::{PlayerView, ROW_HEIGHT, RowCtx, rounded_cover, section_title, theme, track_row, widgets};
 use crate::api::{AlbumInfo, ArtistInfo, PlaylistInfo, SearchResults, Track, resize_google_thumb};
 use crate::app::{Action, App, Collection, LibraryTab, SearchFilter, View};
+use crate::error::Error;
 use crate::player::Command;
 use egui::{Color32, RichText, Ui, Vec2, vec2};
 use widgets::Kind;
@@ -19,7 +20,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 subtitle: "Ta playlist « J'aime » de YouTube Music",
                 cover: HeaderCover::Liked,
                 loading: app.liked_loading,
-                error: None,
+                error: app.liked_error.as_ref().map(load_error_text),
                 stats: true,
                 follow: None,
             };
@@ -39,7 +40,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 subtitle: &list.list.subtitle,
                 cover: HeaderCover::Square(list_cover(list.list.thumbnail.as_deref(), &list.list.tracks)),
                 loading: list.loading,
-                error: list.error.as_deref(),
+                error: list.error.as_ref().map(load_error_text),
                 stats: true,
                 follow: None,
             };
@@ -789,7 +790,7 @@ fn list_view(
     app: &App,
     ui: &mut Ui,
     pv: &PlayerView,
-    header: Header,
+    mut header: Header,
     tracks: &[Track],
     filter: &mut String,
     actions: &mut Vec<Action>,
@@ -800,31 +801,89 @@ fn list_view(
         ui,
         |ui| {
             let loading = header.loading;
+            // L'erreur s'affiche à la place des titres, pas dans l'en-tête.
+            let error = header.error.take();
             refresh = list_header(ui, header, tracks, Some(filter), actions);
-            super::column_header(ui, ctx.album_column);
             let shown = filtered(tracks, filter);
+            let placeholder = list_placeholder(tracks.len(), shown.len(), loading, error);
+            if !matches!(placeholder, Some(Placeholder::Failed(_))) {
+                super::column_header(ui, ctx.album_column);
+            }
             for &i in &shown {
                 if track_row(ui, &ctx, &tracks[i], Some(i + 1), actions, |_, _| {}) {
                     actions.push(Action::PlayList(tracks.to_vec(), i));
                 }
             }
-            if shown.is_empty() && loading {
-                widgets::skeleton_rows(ui, 8);
-            } else if tracks.is_empty() {
-                widgets::empty_state(
-                    ui,
-                    theme::icon::MUSIC_NOTES,
-                    "Cette liste est vide",
-                    "Aucun titre pour l'instant.",
-                    None,
-                );
-            } else if shown.is_empty() {
-                let text = format!("Aucun titre ne correspond à « {} ».", filter.trim());
-                widgets::empty_state(ui, theme::icon::MAGNIFYING_GLASS, "Aucun titre trouvé", &text, None);
+            match placeholder {
+                None => {}
+                Some(Placeholder::Loading) => widgets::skeleton_rows(ui, 8),
+                Some(Placeholder::Failed(err)) => {
+                    let retry = (theme::icon::ARROW_CLOCKWISE, "Réessayer");
+                    let title = "Impossible de charger les titres";
+                    refresh |= widgets::empty_state(ui, theme::icon::WARNING, title, err, Some(retry));
+                }
+                Some(Placeholder::Empty) => {
+                    widgets::empty_state(
+                        ui,
+                        theme::icon::MUSIC_NOTES,
+                        "Cette liste est vide",
+                        "Aucun titre pour l'instant.",
+                        None,
+                    );
+                }
+                Some(Placeholder::NoMatch) => {
+                    let text = format!("Aucun titre ne correspond à « {} ».", filter.trim());
+                    widgets::empty_state(
+                        ui,
+                        theme::icon::MAGNIFYING_GLASS,
+                        "Aucun titre trouvé",
+                        &text,
+                        None,
+                    );
+                }
             }
         },
     );
     refresh
+}
+
+/// Explication courte d'un chargement raté ; le détail technique va dans le journal.
+fn load_error_text(e: &Error) -> &'static str {
+    match e {
+        Error::SessionExpired(_) => "Ta session a expiré : reconnecte-toi.",
+        Error::Other(_) => "YouTube Music n'a pas répondu. Vérifie ta connexion, puis réessaie.",
+    }
+}
+
+/// Ce qu'on affiche quand une liste n'a aucun titre à montrer.
+#[derive(Debug, PartialEq, Eq)]
+enum Placeholder<'a> {
+    Loading,
+    /// Le chargement a échoué : message de l'erreur.
+    Failed(&'a str),
+    Empty,
+    /// Des titres existent, mais aucun ne correspond au filtre.
+    NoMatch,
+}
+
+/// Choisit l'état à afficher pour `total` titres, dont `shown` visibles après
+/// filtrage. `None` s'il y a des titres à montrer : ils passent avant l'erreur
+/// d'un rafraîchissement raté.
+fn list_placeholder(
+    total: usize,
+    shown: usize,
+    loading: bool,
+    error: Option<&str>,
+) -> Option<Placeholder<'_>> {
+    if shown > 0 {
+        None
+    } else if loading {
+        Some(Placeholder::Loading)
+    } else if total > 0 {
+        Some(Placeholder::NoMatch)
+    } else {
+        Some(error.map_or(Placeholder::Empty, Placeholder::Failed))
+    }
 }
 
 /// Indices des titres qui contiennent `filter` (titre, artiste ou album,
@@ -1407,7 +1466,19 @@ mod tests {
 
 #[cfg(test)]
 mod list_tests {
-    use super::{filtered, meta_line, total_duration};
+    use super::{Placeholder, filtered, list_placeholder, meta_line, total_duration};
+
+    #[test]
+    fn failed_list_is_not_shown_as_empty() {
+        let err = Some("hors ligne");
+        assert_eq!(list_placeholder(0, 0, false, err), Some(Placeholder::Failed("hors ligne")));
+        assert_eq!(list_placeholder(0, 0, false, None), Some(Placeholder::Empty));
+        // Nouvel essai en cours : le chargement remplace l'erreur.
+        assert_eq!(list_placeholder(0, 0, true, err), Some(Placeholder::Loading));
+        // Les titres déjà chargés restent affichés, filtrés ou non.
+        assert_eq!(list_placeholder(3, 3, false, err), None);
+        assert_eq!(list_placeholder(3, 0, false, err), Some(Placeholder::NoMatch));
+    }
 
     #[test]
     fn meta_line_replaces_the_api_count() {

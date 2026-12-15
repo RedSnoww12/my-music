@@ -225,7 +225,7 @@ pub struct Toast {
 pub struct ListState {
     pub view: View,
     pub loading: bool,
-    pub error: Option<String>,
+    pub error: Option<Error>,
     pub list: TrackList,
 }
 
@@ -257,6 +257,8 @@ pub struct App {
     pub artist: Option<ArtistState>,
     pub liked: Vec<Track>,
     pub liked_loading: bool,
+    /// Échec du dernier chargement des titres aimés.
+    pub liked_error: Option<Error>,
     pub liked_ids: HashSet<String>,
     pub search: SearchState,
     pub list: ListState,
@@ -337,6 +339,7 @@ impl App {
             artist: None,
             liked: Vec::new(),
             liked_loading: false,
+            liked_error: None,
             liked_ids: HashSet::new(),
             search: SearchState {
                 query: String::new(),
@@ -471,6 +474,7 @@ impl App {
     pub fn reload_liked(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.liked_loading = true;
+        self.liked_error = None;
         self.spawn(async move { UiMsg::Liked(api.liked_tracks().await) });
     }
 
@@ -627,7 +631,10 @@ impl App {
                         self.liked_ids = tracks.iter().map(|t| t.video_id.clone()).collect();
                         self.liked = tracks;
                     }
-                    Err(e) => self.report_error("Titres aimés", e),
+                    Err(e) => {
+                        self.liked_error = Some(e.clone());
+                        self.report_error("Titres aimés", e);
+                    }
                 }
             }
             UiMsg::LibraryArtists(result) => match result {
@@ -662,7 +669,11 @@ impl App {
                             self.remember(c);
                         }
                     }
-                    Err(e) => self.list.error = Some(e.to_string()),
+                    Err(e) => {
+                        // La page n'affiche qu'un message court.
+                        log::warn!("Titres de la liste : {e}");
+                        self.list.error = Some(e);
+                    }
                 }
             }
             UiMsg::Search { query, result } => {
