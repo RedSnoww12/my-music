@@ -8,7 +8,7 @@
 use super::sound::{LINE, RAYS, Sound, WAVE};
 use crate::api::{Track, resize_google_thumb};
 use crate::app::App;
-use crate::ui::cover_color::Pixels;
+use crate::ui::cover_color::{Pixels, contrast};
 use crate::ui::{animate_color, square_crop, theme};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureId, Ui, Vec2, pos2, vec2};
@@ -517,13 +517,14 @@ pub fn halo(p: &Painter, cover: Rect, color: Color32, sound: &Sound) {
     const TRAVEL: f32 = 1.5;
     let c = blend(light(color), WHITE, 0.12);
     let radius = cover.width() * 1.12 * (1.0 + 0.16 * sound.swell(0.0));
+    let limit = text_limit(c);
     let mut m = Mesh::default();
     for n in 0..=RINGS {
         let t = n as f32 / RINGS as f32;
         // Plein au centre, puis de plus en plus doux jusqu'au bord.
         let body = 0.56 * (1.0 - t).powf(1.5);
         let wave = sound.swell(t * TRAVEL) * (1.0 - t).powf(0.6);
-        let tone = solid(c, body + 0.5 * wave * (1.0 - body));
+        let tone = solid(c, halo_alpha(body + 0.5 * wave * (1.0 - body), limit));
         for i in 0..SEG {
             let (sin, cos) = (i as f32 / SEG as f32 * TAU).sin_cos();
             m.colored_vertex(cover.center() + vec2(cos, sin) * radius * t, tone);
@@ -533,6 +534,21 @@ pub fn halo(p: &Painter, cover: Rect, color: Color32, sound: &Sound) {
         }
     }
     p.add(m);
+}
+
+/// Opacité maximale du halo de couleur `c` pour que le texte discret reste
+/// lisible dessus (contraste ≥ 4,5:1).
+fn text_limit(c: Light) -> f32 {
+    let readable = |a: f32| contrast(theme::MUTED, theme::BG.blend(solid(c, a))) >= 4.6;
+    (0..=50).rev().map(|i| i as f32 / 50.0).find(|a| readable(*a)).unwrap_or(0.0)
+}
+
+/// Opacité `a` du halo, sans dépasser `limit`. Une teinte claire est adoucie
+/// en entier : couper seulement le haut effacerait l'onde.
+fn halo_alpha(a: f32, limit: f32) -> f32 {
+    /// Opacité la plus forte hors de la pochette, là où l'onde se voit.
+    const PEAK: f32 = 0.5;
+    (a * (limit / PEAK).min(1.0)).min(limit)
 }
 
 /// Couleur du halo : celle de la pochette `url`, en vif.
@@ -886,11 +902,35 @@ mod tests {
     }
 
     #[test]
+    fn text_stays_readable_on_the_halo() {
+        for rgb in
+            [[255, 230, 0], [40, 220, 120], [0, 240, 255], [255, 120, 200], [200, 30, 40], [30, 90, 200]]
+        {
+            let [r, g, b] = rgb;
+            let c = blend(vivid(Color32::from_rgb(r, g, b)), WHITE, 0.12);
+            let limit = text_limit(c);
+            for a in 0..=20 {
+                let under = theme::BG.blend(solid(c, halo_alpha(a as f32 / 20.0, limit)));
+                let ratio = contrast(theme::MUTED, under);
+                assert!(ratio >= 4.5, "{rgb:?} à {a}/20 : {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn noise_stays_between_zero_and_one() {
         for i in 0..500 {
             let v = noise(i as f32 * 0.37 - 60.0, i as f32 * -1.7);
             assert!((0.0..=1.0).contains(&v), "{v}");
         }
+    }
+
+    #[test]
+    fn ripples_still_vary_at_the_end_of_the_clock() {
+        // Les rides sont le bruit qui descend le plus bas (voir `water`).
+        let y = -0.9 * super::super::LOOP;
+        let v: Vec<f32> = (0..20).map(|i| noise(5.0, y + i as f32)).collect();
+        assert!(v.windows(2).all(|w| w[0] != w[1]), "{v:?}");
     }
 
     #[test]

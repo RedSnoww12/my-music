@@ -135,7 +135,8 @@ impl Sound {
 
     /// Souffle du halo il y a `ago` secondes, de 0 à 1.
     pub fn swell(&self, ago: f32) -> f32 {
-        let i = (ago * 60.0 + self.rest).clamp(0.0, (PAST - 1) as f32);
+        // `swell[0]` a déjà `rest` : on recule d'autant de moins.
+        let i = (ago * 60.0 - self.rest).clamp(0.0, (PAST - 1) as f32);
         let (a, b) = (i as usize, (i as usize + 1).min(PAST - 1));
         egui::lerp(self.swell[a]..=self.swell[b], i.fract())
     }
@@ -227,6 +228,23 @@ mod tests {
         // Le coup d'il y a 0,2 s est maintenant plus loin du centre.
         assert!(sound.swell(0.2) > 0.9, "{}", sound.swell(0.2));
         assert!(sound.swell(0.0) < 0.4);
+    }
+
+    #[test]
+    fn swell_is_smooth_at_any_frame_rate() {
+        // Images irrégulières, qui ne tombent pas sur les 1/60 s de `swell`.
+        let mut sound = Sound { breath: (0.0, 1.0), ..Sound::default() };
+        let mut time = 0.0;
+        for i in 0..150 {
+            let dt = if i % 3 == 0 { 1.0 / 90.0 } else { 1.0 / 144.0 };
+            sound.update(&Scope::default(), false, dt);
+            time += dt;
+            let ago = 0.3;
+            if time > ago + 0.05 {
+                let real = (PI * (time - ago) / BREATH).sin().powi(2);
+                assert!((sound.swell(ago) - real).abs() < 0.002, "{} au lieu de {real}", sound.swell(ago));
+            }
+        }
     }
 
     #[test]

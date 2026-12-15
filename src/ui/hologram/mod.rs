@@ -18,6 +18,10 @@ use std::time::{Duration, Instant};
 /// Délai entre deux images pendant que la musique joue : environ 35 par
 /// seconde, assez pour suivre le rythme sans charger le processeur.
 const FRAME: Duration = Duration::from_millis(33);
+/// L'horloge repart de zéro après ce temps, environ 2 h : un `f32` qui grandit
+/// sans fin perd sa précision et l'image saccade. Multiple de 40 π, pour que les
+/// mouvements dont la vitesse est un multiple de 0,05 ne sautent pas.
+const LOOP: f32 = 57.0 * 40.0 * std::f32::consts::PI;
 /// Titre, artiste, curseur et commandes sous la scène.
 const BLOCK_H: f32 = 146.0;
 /// Rappel « Glisse pour changer de morceau », s'il y a la place.
@@ -32,14 +36,22 @@ pub struct Hologram {
     at: f32,
     /// Titre vu la dernière fois : s'il change de place dans la file, rien ne bouge.
     track: Option<String>,
-    /// Position au début du glissement en cours.
-    drag: Option<f32>,
+    drag: Option<Drag>,
     /// Titre demandé, en attendant que le lecteur y passe.
     goal: Option<(usize, Instant)>,
     sound: Sound,
     /// Temps de musique écoulé à l'écran, pour les mouvements lents.
     clock: f32,
     last: Option<Instant>,
+}
+
+/// Glissement en cours.
+struct Drag {
+    /// Position de la scène au début du geste.
+    from: f32,
+    /// Titre en cours à ce moment-là : index et identifiant.
+    current: usize,
+    track: Option<String>,
 }
 
 impl Hologram {
@@ -58,7 +70,7 @@ impl Hologram {
         let playing = pv.playing && !pv.loading;
         self.sound.update(scope, playing, dt);
         if playing {
-            self.clock += dt;
+            self.clock = tick(self.clock, dt);
         }
         let hidden =
             ui.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
@@ -67,6 +79,11 @@ impl Hologram {
         }
         dt
     }
+}
+
+/// Avance l'horloge des mouvements lents.
+fn tick(clock: f32, dt: f32) -> f32 {
+    (clock + dt) % LOOP
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -85,7 +102,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &m
     let current = pv.current_index.filter(|i| *i < len);
     follow(&mut app.hologram, pv, current);
     let area = stage.with_min_y(rect.top() + super::now_playing::TOP_H);
-    swipe(app, ui, area, layout, current, actions);
+    swipe(&mut app.hologram, ui, area, layout, (current, len), actions);
 
     let holo = &mut app.hologram;
     let target = holo.goal.map(|g| g.0).or(current).unwrap_or(0) as f32;
@@ -140,15 +157,13 @@ fn follow(holo: &mut Hologram, pv: &PlayerView, current: Option<usize>) {
 
 /// Glissement à la souris ou au doigt, et clic sur une pochette de côté.
 fn swipe(
-    app: &mut App,
+    holo: &mut Hologram,
     ui: &Ui,
     area: Rect,
     l: scene::Layout,
-    current: Option<usize>,
+    (current, len): (Option<usize>, usize),
     actions: &mut Vec<Action>,
 ) {
-    let len = app.queue_cache.1.len();
-    let holo = &mut app.hologram;
     let Some(current) = current else {
         holo.drag = None;
         return;
@@ -156,17 +171,21 @@ fn swipe(
     let step = l.spread * l.scale;
     let r = ui.interact(area, ui.scope_id().with("hologram"), Sense::click_and_drag());
     if r.drag_started() {
-        holo.drag = Some(holo.at);
+        holo.drag = Some(Drag { from: holo.at, current, track: holo.track.clone() });
     }
+    // Vue quittée pendant le geste, ou titre changé entre-temps : le geste ne
+    // compte plus, sinon il ferait sauter la lecture plus tard.
+    let live = r.dragged() || r.drag_stopped();
+    holo.drag.take_if(|d| !live || d.current != current || d.track != holo.track);
     let mut to = None;
-    if let Some(from) = holo.drag {
+    if let Some(from) = holo.drag.as_ref().map(|d| d.from) {
         if r.dragged() {
             // Au bout de la file, la scène s'arrête vite.
             holo.at = (holo.at - r.drag_delta().x / step).clamp(-0.3, len as f32 - 0.7);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else {
             let speed = -ui.input(|i| i.pointer.velocity().x) / step;
-            to = Some(release(from.round() as usize, holo.at - from, speed, len));
+            to = Some(release(current, holo.at - from, speed, len));
             holo.drag = None;
         }
     } else if let Some(i) = r.hover_pos().and_then(|p| side_at(p, l, current, len)) {
@@ -270,5 +289,112 @@ mod tests {
         assert_eq!(release(4, 1.8, 0.0, 10), 6);
         assert_eq!(release(9, 0.5, 0.0, 10), 9, "fin de la file");
         assert_eq!(release(0, -0.5, 0.0, 10), 0, "début de la file");
+    }
+
+    /// Une image de « En lecture » ; `shown` : la scène est à l'écran. Renvoie
+    /// les titres demandés au lecteur.
+    fn frame(
+        ctx: &egui::Context,
+        holo: &mut Hologram,
+        events: Vec<egui::Event>,
+        (current, track): (usize, &str),
+        shown: bool,
+    ) -> Vec<usize> {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0));
+        let mut actions = Vec::new();
+        let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            if shown {
+                holo.track = Some(track.into());
+                let l = scene::Layout { rect, origin: pos2(500.0, 0.0), scale: 1.0, spread: 500.0 };
+                swipe(holo, ui, rect, l, (Some(current), 10), &mut actions);
+            }
+        });
+        out.textures_delta.clear();
+        let jump = |a| match a {
+            Action::Player(Command::Jump(i)) => Some(i),
+            _ => None,
+        };
+        actions.into_iter().filter_map(jump).collect()
+    }
+
+    fn press(x: f32, pressed: bool) -> Vec<egui::Event> {
+        let pos = pos2(x, 300.0);
+        let button = egui::PointerButton::Primary;
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() },
+        ]
+    }
+
+    fn slide(x: f32) -> Vec<egui::Event> {
+        vec![egui::Event::PointerMoved(pos2(x, 300.0))]
+    }
+
+    /// Commence à glisser vers la gauche depuis le titre 4, sans lâcher.
+    fn start_drag(ctx: &egui::Context) -> Hologram {
+        let mut holo = Hologram { at: 4.0, ..Hologram::default() };
+        for events in [slide(500.0), press(500.0, true), slide(400.0), slide(250.0)] {
+            assert!(frame(ctx, &mut holo, events, (4, "a"), true).is_empty());
+        }
+        assert!(holo.drag.is_some() && holo.at > 4.2, "le geste est suivi : {}", holo.at);
+        holo
+    }
+
+    #[test]
+    fn swipe_jumps_to_the_next_track() {
+        let ctx = egui::Context::default();
+        let mut holo = start_drag(&ctx);
+        assert_eq!(frame(&ctx, &mut holo, press(250.0, false), (4, "a"), true), [5]);
+        assert!(frame(&ctx, &mut holo, vec![], (4, "a"), true).is_empty());
+    }
+
+    #[test]
+    fn swipe_left_behind_does_nothing_later() {
+        let ctx = egui::Context::default();
+        let mut holo = start_drag(&ctx);
+        // On quitte « En lecture » sans lâcher, puis on y revient plus tard.
+        frame(&ctx, &mut holo, vec![], (4, "a"), false);
+        frame(&ctx, &mut holo, press(250.0, false), (4, "a"), false);
+        for _ in 0..3 {
+            assert!(frame(&ctx, &mut holo, vec![], (4, "a"), true).is_empty());
+        }
+        assert!(holo.drag.is_none());
+    }
+
+    #[test]
+    fn swipe_is_dropped_when_the_track_changes() {
+        // Titre précédent, ou autre file avec un titre à la même place.
+        for now in [(3, "b"), (4, "b")] {
+            let ctx = egui::Context::default();
+            let mut holo = start_drag(&ctx);
+            assert!(frame(&ctx, &mut holo, slide(240.0), now, true).is_empty());
+            assert!(frame(&ctx, &mut holo, press(240.0, false), now, true).is_empty(), "{now:?}");
+        }
+    }
+
+    #[test]
+    fn small_swipe_during_the_slide_keeps_the_track() {
+        // Le titre 4 vient de commencer, la scène glisse encore depuis le 3.
+        let ctx = egui::Context::default();
+        let mut holo = Hologram { at: 3.3, ..Hologram::default() };
+        for events in [slide(500.0), press(500.0, true), slide(490.0), slide(490.0)] {
+            frame(&ctx, &mut holo, events, (4, "a"), true);
+        }
+        for _ in 0..20 {
+            frame(&ctx, &mut holo, vec![], (4, "a"), true);
+        }
+        assert!(frame(&ctx, &mut holo, press(490.0, false), (4, "a"), true).is_empty());
+    }
+
+    #[test]
+    fn clock_stays_small_and_wraps_without_turning_the_cover() {
+        let (before, after) = (LOOP - 0.02, tick(LOOP - 0.02, 0.03));
+        assert!(after < 1.0, "{after}");
+        // Les mouvements les plus visibles : pivot, nappe, bords.
+        for speed in [0.2_f32, 0.35, 0.7, 0.9, 1.0, 1.5, 2.2] {
+            let gap = (before * speed).sin() - (after * speed).sin();
+            assert!(gap.abs() < 0.08, "saut de {gap} à la vitesse {speed}");
+        }
     }
 }
