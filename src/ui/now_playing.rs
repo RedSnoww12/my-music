@@ -1,6 +1,7 @@
 //! « En lecture » : pochette au centre et file à droite dans une grande
 //! fenêtre ; pochette à gauche et commandes à droite dans une petite. Ou
-//! bien l'hologramme (`hologram`), au choix.
+//! bien l'hologramme (`hologram`), au choix. Les paroles prennent la place de
+//! la file.
 
 use super::kit::{self, Btn, Link};
 use super::player_bar;
@@ -23,16 +24,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         actions.push(Action::Back);
     }
     if pv.config.hologram {
-        // La file, si elle est ouverte, réduit la scène au lieu de la cacher.
+        // La file ou les paroles réduisent la scène au lieu de la cacher.
         let mut scene = rect;
-        if app.queue_open {
+        if app.queue_open || app.lyrics.open {
             let side = Rect::from_min_max(
                 pos2(rect.right() - SIDE_W.min(rect.width() * 0.45), rect.top() + TOP_H),
                 rect.max - Vec2::splat(24.0),
             );
             scene.set_right(side.left() - 24.0);
             ui.painter().rect_filled(rect, 0.0, theme::BG);
-            queue(app, ui, side, pv, actions);
+            panel(app, ui, side, pv, actions);
         }
         super::hologram::draw(app, ui, scene, pv, actions);
         top_bar(app, ui, rect.with_max_y(rect.top() + TOP_H), pv, false, actions);
@@ -54,16 +55,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         let block =
             Rect::from_min_size(pos2(main.center().x - w / 2.0, cover.bottom() + 22.0), vec2(w, BLOCK_H));
         info(app, ui, block, pv, 1, actions);
-        let panel = Rect::from_min_max(pos2(body.right() - SIDE_W, body.top()), body.max - vec2(0.0, 24.0));
-        queue(app, ui, panel, pv, actions);
+        let side = Rect::from_min_max(pos2(body.right() - SIDE_W, body.top()), body.max - vec2(0.0, 24.0));
+        panel(app, ui, side, pv, actions);
     } else {
         // Côte à côte : la pochette garde toute la hauteur.
         let side = (body.height() - 40.0).min(body.width() * 0.44).min(460.0);
         let y = body.top() + (body.height() - 24.0 - side) / 2.0;
         let cover = Rect::from_min_size(pos2(body.left(), y), Vec2::splat(side));
         paint_background(ui.painter(), rect, cover.center(), tint);
-        if app.queue_open {
-            queue(app, ui, cover, pv, actions);
+        if app.queue_open || app.lyrics.open {
+            panel(app, ui, cover, pv, actions);
         } else {
             paint_cover(ui, cover, pv);
         }
@@ -77,10 +78,15 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
     top_bar(app, ui, rect.with_max_y(rect.top() + TOP_H), pv, wide, actions);
 }
 
-fn queue(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
+/// Les paroles si elles sont ouvertes, sinon la file.
+fn panel(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
     ui.painter().rect_filled(rect, theme::RADIUS_XL, Color32::from_black_alpha(80));
     let mut child = super::child(ui, rect.shrink2(vec2(10.0, 10.0)));
-    super::queue::draw(app, &mut child, pv, actions);
+    if app.lyrics.open {
+        super::lyrics::draw(app, &mut child, pv, actions);
+    } else {
+        super::queue::draw(app, &mut child, pv, actions);
+    }
 }
 
 fn paint_cover(ui: &mut Ui, rect: Rect, pv: &PlayerView) {
@@ -134,7 +140,7 @@ fn info(app: &App, ui: &mut Ui, rect: Rect, pv: &PlayerView, lines: usize, actio
     player_bar::controls(ui, row, pv, 60.0, 42.0, actions);
 }
 
-/// ⌄, d'où vient la lecture, volume, file (petite fenêtre) et « ⋯ ».
+/// ⌄, d'où vient la lecture, volume, paroles, file (petite fenêtre) et « ⋯ ».
 fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, actions: &mut Vec<Action>) {
     let inner = bar.shrink2(vec2(20.0, 8.0));
     let layout = egui::Layout::left_to_right(egui::Align::Center);
@@ -143,23 +149,22 @@ fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, a
     if kit::icon_btn(&mut left, icon::CARET_DOWN, "Réduire (Échap)", o).clicked() {
         actions.push(Action::Back);
     }
-    // L'hologramme monte jusqu'en haut : pas de texte au milieu.
-    if let Some(source) = pv.source.as_ref().filter(|_| !pv.config.hologram) {
-        let text = format!("Lecture depuis {source}");
-        let w = (bar.width() - 2.0 * 230.0).min(420.0);
-        let g = kit::line(ui.painter(), &text, size::SMALL, weight::MEDIUM, theme::MUTED, w);
-        ui.painter().galley(bar.center() - g.size() / 2.0, g, theme::MUTED);
-    }
     let layout = egui::Layout::right_to_left(egui::Align::Center);
     let mut right = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(layout));
     right.spacing_mut().item_spacing.x = 4.0;
     player_bar::more(app, &mut right, pv, actions);
     if !wide {
-        let on = app.queue_open;
+        let on = app.queue_open && !app.lyrics.open;
         let o = Btn { active: on, ..Btn::default() };
         if kit::icon_btn(&mut right, icon::QUEUE, "À suivre", o).clicked() {
             app.queue_open = !on;
+            app.lyrics.open = false;
         }
+    }
+    let on = app.lyrics.open;
+    let o = Btn { active: on, ..Btn::default() };
+    if kit::icon_btn(&mut right, icon::MICROPHONE, "Paroles", o).clicked() {
+        app.lyrics.open = !on;
     }
     let on = pv.config.hologram;
     let tip = if on { "Revenir à la vue simple" } else { "Mode hologramme" };
@@ -167,6 +172,17 @@ fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, a
         actions.push(Action::Player(Command::SetHologram(!on)));
     }
     player_bar::volume(&mut right, pv, true, actions);
+    // L'hologramme monte jusqu'en haut : pas de texte au milieu.
+    if let Some(source) = pv.source.as_ref().filter(|_| !pv.config.hologram) {
+        let text = format!("Lecture depuis {source}");
+        // Au milieu, sauf si les boutons de droite n'en laissent pas la place.
+        let (from, to) = (left.min_rect().right() + 16.0, right.min_rect().left() - 16.0);
+        let w = (to - from).clamp(0.0, 420.0);
+        let g = kit::line(ui.painter(), &text, size::SMALL, weight::MEDIUM, theme::MUTED, w);
+        let mut pos = bar.center() - g.size() / 2.0;
+        pos.x = pos.x.min(to - g.size().x).max(from);
+        ui.painter().galley(pos, g, theme::MUTED);
+    }
 }
 
 /// Pochette en grand (les miniatures de la file font ~120 px).

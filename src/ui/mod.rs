@@ -8,6 +8,7 @@ pub mod hologram;
 pub mod home;
 pub mod kit;
 pub mod login;
+pub mod lyrics;
 pub mod now_playing;
 pub mod pages;
 pub mod player_bar;

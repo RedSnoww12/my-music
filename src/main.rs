@@ -18,6 +18,7 @@ mod config;
 mod error;
 mod history;
 mod liked;
+mod lyrics;
 mod paths;
 mod platform;
 mod player;

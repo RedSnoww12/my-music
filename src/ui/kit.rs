@@ -121,7 +121,7 @@ pub fn empty_state(ui: &mut Ui, ic: &str, title: &str, text: &str, action: Optio
         ui.label(theme::text(title, size::TITLE - 2.0, weight::BOLD).color(theme::TEXT));
         ui.add_space(6.0);
         ui.scope(|ui| {
-            ui.set_max_width(360.0);
+            ui.set_max_width((ui.available_width() - 16.0).min(360.0));
             ui.label(theme::text(text, size::BODY, weight::REGULAR).color(theme::MUTED));
         });
         if let Some((ic, label)) = action {
