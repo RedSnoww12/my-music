@@ -1,8 +1,10 @@
 //! Onglet « Artistes » : dernière écoute de chaque artiste suivi (tri
 //! « Écoutés récemment »), tri et affichage choisis (`artists.json`), et
-//! la logique de filtre et de tri de la liste.
+//! la logique de filtre et de tri de la liste. Contient aussi l'état de la
+//! page d'un artiste.
 
-use crate::api::ArtistInfo;
+use crate::api::{ArtistInfo, ArtistPage, Track};
+use crate::error::Error;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -52,6 +54,11 @@ struct Data {
 }
 
 pub struct Artists {
+    /// Artistes suivis, dans l'ordre de YouTube Music.
+    pub followed: Vec<ArtistInfo>,
+    pub loading: bool,
+    /// Dernier titre lu dont on a noté les artistes.
+    last_track: Option<String>,
     data: Data,
     path: PathBuf,
 }
@@ -59,7 +66,8 @@ pub struct Artists {
 impl Artists {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("artists.json");
-        Self { data: crate::paths::read_json(&path).unwrap_or_default(), path }
+        let data = crate::paths::read_json(&path).unwrap_or_default();
+        Self { followed: Vec::new(), loading: false, last_track: None, data, path }
     }
 
     pub fn sort(&self) -> ArtistSort {
@@ -88,6 +96,31 @@ impl Artists {
         }
     }
 
+    /// Applique la liste des artistes suivis reçue.
+    pub fn finish_load(&mut self, result: Result<Vec<ArtistInfo>, Error>) {
+        self.loading = false;
+        match result {
+            Ok(list) => self.followed = list,
+            // Les playlists signalent déjà les erreurs de bibliothèque : pas de second toast.
+            Err(e) => log::warn!("Artistes suivis : {e}"),
+        }
+    }
+
+    /// Appelé à chaque image avec le titre en cours : au début de la lecture
+    /// d'un nouveau titre, note l'écoute des artistes suivis qu'il crédite.
+    pub fn track_seen(&mut self, track: Option<&Track>, playing: bool) {
+        let Some(track) = track.filter(|_| playing) else { return };
+        if self.last_track.as_deref() == Some(track.video_id.as_str()) {
+            return;
+        }
+        self.last_track = Some(track.video_id.clone());
+        let ids: Vec<String> =
+            credited(&track.artist, &self.followed).into_iter().map(|a| a.id.clone()).collect();
+        for id in ids {
+            self.note_played(&id);
+        }
+    }
+
     /// Note l'écoute de l'artiste `id` maintenant.
     pub fn note_played(&mut self, id: &str) {
         if id.is_empty() {
@@ -97,14 +130,82 @@ impl Artists {
         self.save();
     }
 
-    /// Oublie les écoutes (déconnexion) ; le tri et l'affichage restent.
-    pub fn clear_played(&mut self) {
+    /// Déconnexion : oublie les artistes et les écoutes ; le tri et l'affichage restent.
+    pub fn clear(&mut self) {
+        self.followed.clear();
+        self.last_track = None;
         self.data.played.clear();
         self.save();
     }
 
     fn save(&self) {
         crate::paths::write_json(&self.path, &self.data);
+    }
+}
+
+/// Page d'artiste affichée.
+#[derive(Clone)]
+pub struct ArtistState {
+    pub info: ArtistInfo,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub page: ArtistPage,
+    /// Afficher tous les titres plutôt que les plus populaires.
+    pub show_all: bool,
+    /// Requête « Suivre » / « Ne plus suivre » en cours : on ignore les clics.
+    pub follow_pending: bool,
+}
+
+impl ArtistState {
+    /// Page de `info`, en cours de chargement.
+    pub fn new(info: ArtistInfo) -> Self {
+        Self {
+            info,
+            loading: true,
+            error: None,
+            page: ArtistPage::default(),
+            show_all: false,
+            follow_pending: false,
+        }
+    }
+
+    /// Applique la page reçue. Renvoie `true` si elle est arrivée.
+    pub fn finish_load(&mut self, result: Result<(ArtistInfo, ArtistPage), Error>) -> bool {
+        self.loading = false;
+        match result {
+            Ok((info, page)) => {
+                // Garde la miniature déjà affichée si la page n'en fournit pas.
+                let thumbnail = info.thumbnail.or(self.info.thumbnail.take());
+                self.info = ArtistInfo { thumbnail, ..info };
+                self.page = page;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e.to_string());
+                false
+            }
+        }
+    }
+
+    /// Bascule « Suivre » tout de suite. Renvoie `false` si une demande est
+    /// déjà en cours ou si la page ne permet pas de suivre l'artiste.
+    pub fn set_subscribed(&mut self, subscribed: bool) -> bool {
+        if self.follow_pending || self.page.channel_id.is_empty() {
+            return false;
+        }
+        // Bascule optimiste : le bouton change tout de suite.
+        self.page.subscribed = subscribed;
+        self.follow_pending = true;
+        true
+    }
+
+    /// Réponse de YouTube à `set_subscribed(subscribed)`.
+    pub fn settle(&mut self, subscribed: bool, ok: bool) {
+        self.follow_pending = false;
+        if !ok {
+            // Retour à l'état d'avant la bascule optimiste.
+            self.page.subscribed = !subscribed;
+        }
     }
 }
 
@@ -288,10 +389,60 @@ mod tests {
         let back = Artists::load(&dir);
         assert_eq!((back.sort(), back.layout()), (ArtistSort::Name, ArtistLayout::List));
         assert!(back.played().contains_key("UC1"));
-        s.clear_played();
+        s.clear();
         let back = Artists::load(&dir);
         assert!(back.played().is_empty());
         assert_eq!(back.sort(), ArtistSort::Name);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn plays_of_followed_artists_are_noted_once_per_track() {
+        let dir = std::env::temp_dir().join(format!("my-music-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut artists = Artists::load(&dir);
+        artists.followed = vec![artist("1", "Angèle"), artist("2", "Damso")];
+        let track = Track {
+            video_id: "a".into(),
+            title: "a".into(),
+            artist: "Angèle".into(),
+            album: None,
+            duration: None,
+            thumbnail: None,
+            artist_id: None,
+            album_id: None,
+        };
+        // En pause : ce n'est pas une écoute.
+        artists.track_seen(Some(&track), false);
+        assert!(artists.played().is_empty());
+        artists.track_seen(Some(&track), true);
+        assert_eq!(artists.played().keys().collect::<Vec<_>>(), ["1"]);
+        // Même titre à l'image suivante : rien de plus.
+        artists.data.played.clear();
+        artists.track_seen(Some(&track), true);
+        assert!(artists.played().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn page_keeps_the_thumbnail_already_shown() {
+        let shown = ArtistInfo { thumbnail: Some("ancienne".into()), ..artist("1", "Air") };
+        let mut state = ArtistState::new(shown);
+        assert!(!state.finish_load(Err(Error::other("hors ligne"))));
+        assert!(!state.loading && state.error.is_some());
+        assert!(state.finish_load(Ok((artist("1", "AIR"), ArtistPage::default()))));
+        assert_eq!((state.info.name.as_str(), state.info.thumbnail.as_deref()), ("AIR", Some("ancienne")));
+    }
+
+    #[test]
+    fn follow_clicks_are_ignored_while_pending() {
+        let mut state = ArtistState::new(artist("1", "Air"));
+        // Page sans chaîne : on ne peut pas suivre.
+        assert!(!state.set_subscribed(true));
+        state.page.channel_id = "UC1".into();
+        assert!(state.set_subscribed(true));
+        assert!(!state.set_subscribed(false));
+        assert!(state.page.subscribed);
+        state.settle(true, true);
+        assert!(state.page.subscribed && !state.follow_pending);
     }
 }

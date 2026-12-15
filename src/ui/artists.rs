@@ -15,13 +15,13 @@ const ARTIST_SEARCH_W: f32 = 240.0;
 /// Onglet Artistes : artistes suivis, avec recherche, tri et affichage en
 /// grille ou en liste.
 pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let total = app.library_artists.len();
+    let total = app.artists.followed.len();
     let searching = !app.list_filter.trim().is_empty();
     let count = if total == 0 {
         None
     } else if searching {
         let shown = crate::artists::arrange(
-            &app.library_artists,
+            &app.artists.followed,
             &app.list_filter,
             ArtistSort::Added,
             &Default::default(),
@@ -70,7 +70,7 @@ pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>
     let visit = app.visit;
     pages::scroll(ui, visit, |ui| {
         if total == 0 {
-            if app.artists_loading {
+            if app.artists.loading {
                 match layout {
                     ArtistLayout::Grid => pages::skeleton_cards(ui, true),
                     ArtistLayout::List => widgets::skeleton_rows(ui, 8),
@@ -87,7 +87,7 @@ pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>
             return;
         }
         let played = app.artists.played();
-        let list = crate::artists::arrange(&app.library_artists, &app.list_filter, sort, played);
+        let list = crate::artists::arrange(&app.artists.followed, &app.list_filter, sort, played);
         if list.is_empty() {
             let text = format!("Aucun artiste suivi ne correspond à « {} ».", app.list_filter.trim());
             clear = kit::empty_state(

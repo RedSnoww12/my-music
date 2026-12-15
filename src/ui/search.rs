@@ -6,7 +6,8 @@ use super::pages::scroll;
 use super::theme::{self, icon, size, weight};
 use super::{PlayerView, widgets};
 use crate::api::{Collection, SearchResults, Track};
-use crate::app::{Action, App, SearchFilter};
+use crate::app::{Action, App};
+use crate::search::SearchFilter;
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
@@ -169,13 +170,7 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         clear |= kit::icon_btn_at(ui, c, r, icon::X, "Effacer", Btn { d: 32.0, ..Btn::default() }).clicked();
     }
     if clear {
-        s.query.clear();
-        s.last_query.clear();
-        s.results = None;
-        s.error = None;
-        s.loading = false;
-        s.suggestions.clear();
-        s.suggest_open = false;
+        s.clear();
         edit.request_focus();
     }
     if let Some(at) = s.typed_at {
@@ -225,7 +220,7 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 fn recent_searches(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
-    if app.searches.items().is_empty() {
+    if app.search.history.items().is_empty() {
         let text = "Cherche un titre, un artiste, un album ou une playlist.";
         kit::empty_state(ui, icon::MAGNIFYING_GLASS, "Que veux-tu écouter ?", text, None);
         return;
@@ -235,7 +230,7 @@ fn recent_searches(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         actions.push(Action::ClearSearches);
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    for q in app.searches.items().to_vec() {
+    for q in app.search.history.items().to_vec() {
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
         kit::named(&r, &q);
         let t = kit::hover_t(ui, &r);
