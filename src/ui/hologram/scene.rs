@@ -420,8 +420,14 @@ impl Relief<'_> {
             + 0.2 * (a * 23.0 + self.t * 0.8).sin();
         let r = (g.x.abs().powi(4) + g.y.abs().powi(4)).powf(0.25) + rough * 0.07;
         // Déchiré comme un nuage, et pas seulement flou.
-        let torn = noise(g.x * 6.5 + 20.0, g.y * 8.5 + self.t * 0.25) - 0.5;
-        let k = ((0.97 - r - torn * 0.42) / 0.2).clamp(0.0, 1.0);
+        // Deux tailles de bruit, de biais : on ne voit pas de carrés.
+        let p = vec2(g.x * 0.8 - g.y * 0.6, g.x * 0.6 + g.y * 0.8);
+        let bend = vec2((p.y * 5.0 + self.t * 0.2).sin(), (p.x * 5.0).sin()) * 0.12;
+        let layer = |k: f32| noise((p.x + bend.x) * k + 20.0, (p.y + bend.y) * k + self.t * 0.25) - 0.5;
+        let torn = layer(3.6) * 0.34 + layer(8.0) * 0.2;
+        // Toujours éteint avant le bord de l'image, qui se verrait.
+        let rim = ((1.0 - g.x.abs().max(g.y.abs())) / 0.16).clamp(0.0, 1.0);
+        let k = ((0.95 - r - torn) / 0.26).clamp(0.0, 1.0).min(rim);
         k * k * (3.0 - 2.0 * k)
     }
 }
