@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.10.0](https://github.com/RedSnoww12/my-music/compare/v1.9.0...v1.10.0) (2026-12-15)
+
+
+### ✨ Nouveautés
+
+* **ui:** afficher les paroles dans « En lecture » ([#157](https://github.com/RedSnoww12/my-music/issues/157)) ([7df909c](https://github.com/RedSnoww12/my-music/commit/7df909c4d390876a6ba611ff774895594454657de91e2e7457b5f7176d8c503b)), closes [#153](https://github.com/RedSnoww12/my-music/issues/153)
+
+
+### 🐛 Corrections
+
+* **ui:** garder le thème sombre quand le système est en clair ([#158](https://github.com/RedSnoww12/my-music/issues/158)) ([89abcfa](https://github.com/RedSnoww12/my-music/commit/89abcfa53c60ed70e5ecb838ac2ad707aad3d9765d189081466233f8b87ed84e))
+* **ui:** ne plus annuler le choix de la radio depuis les réglages ([#152](https://github.com/RedSnoww12/my-music/issues/152)) ([d194f17](https://github.com/RedSnoww12/my-music/commit/d194f176f656554a4e8773c08d4d1e06c962592296d868c03998a06235ef23b7))
+* **ui:** rendre à « En lecture » son fond fixe, sans pulsation ([#155](https://github.com/RedSnoww12/my-music/issues/155)) ([06ed444](https://github.com/RedSnoww12/my-music/commit/06ed444e91d76609b03ef776f8edeafc9b86d230b742e1f6cccc25954f049445))
+
+
+### ♻️ Refactorisation
+
+* découper app.rs et views.rs par sujet ([#154](https://github.com/RedSnoww12/my-music/issues/154)) ([46cd3a0](https://github.com/RedSnoww12/my-music/commit/46cd3a06ccd10643ee357fb3a87a0f46fe73f421ca3e033b6be7942b600b911e))
+
 ## [1.9.0](https://github.com/RedSnoww12/my-music/compare/v1.8.1...v1.9.0) (2026-12-15)
 
 
