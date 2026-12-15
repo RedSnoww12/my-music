@@ -59,6 +59,14 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 );
                 separator(ui);
                 quality_row(ui, &mut draft.audio_quality);
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::SPEAKER_HIFI,
+                    "Mode hologramme",
+                    "Dans « En lecture » : pochette projetée par un haut-parleur au lieu de la vue simple",
+                    &mut draft.hologram,
+                );
             });
 
             section(ui, "Application");
@@ -147,6 +155,7 @@ fn changed(draft: &Config, saved: &Config) -> bool {
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
         || draft.audio_quality != saved.audio_quality
+        || draft.hologram != saved.hologram
 }
 
 // ---------------------------------------------------------------------------

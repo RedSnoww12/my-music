@@ -18,9 +18,41 @@ const SAMPLE: u32 = 32;
 #[derive(Clone, Default)]
 pub struct CoverColors {
     cache: Arc<Mutex<HashMap<String, Option<Color32>>>>,
+    /// Images réduites, pour le relief de l'hologramme (3 Ko chacune).
+    pixels: Arc<Mutex<HashMap<String, Arc<Pixels>>>>,
+}
+
+/// Pochette réduite à quelques centaines de pixels.
+pub struct Pixels {
+    width: usize,
+    rgb: Vec<[u8; 3]>,
+    /// Couleur dominante, sauf si la pochette est presque grise.
+    pub bright: Option<Color32>,
+}
+
+impl Pixels {
+    /// Couleur (de 0 à 255) en `p`, repéré de 0 à 1 dans le carré central.
+    pub fn at(&self, p: egui::Vec2) -> [f32; 3] {
+        let (w, h) = (self.width as f32, (self.rgb.len() / self.width.max(1)) as f32);
+        let side = w.min(h);
+        let pos = (egui::vec2(w, h) - egui::Vec2::splat(side)) / 2.0 + p * side - egui::Vec2::splat(0.5);
+        let at = |x: f32, y: f32| {
+            let (x, y) = (x.clamp(0.0, w - 1.0) as usize, y.clamp(0.0, h - 1.0) as usize);
+            self.rgb.get(y * self.width + x).map_or([0.0; 3], |c| c.map(f32::from))
+        };
+        let (x, y) = (pos.x.floor(), pos.y.floor());
+        let (fx, fy) = (pos.x - x, pos.y - y);
+        let (a, b, c, d) = (at(x, y), at(x + 1.0, y), at(x, y + 1.0), at(x + 1.0, y + 1.0));
+        std::array::from_fn(|i| egui::lerp(egui::lerp(a[i]..=b[i], fx)..=egui::lerp(c[i]..=d[i], fx), fy))
+    }
 }
 
 impl CoverColors {
+    /// Pochette réduite, une fois que [`CoverColors::get`] l'a analysée.
+    pub fn pixels(&self, url: &str) -> Option<Arc<Pixels>> {
+        self.pixels.lock().unwrap_or_else(|p| p.into_inner()).get(url).cloned()
+    }
+
     /// Teinte de fond pour la pochette `url`, si elle est déjà connue.
     /// Lance le calcul la première fois que les octets sont disponibles.
     pub fn get(&self, ctx: &egui::Context, rt: &tokio::runtime::Handle, url: &str) -> Option<Color32> {
@@ -38,8 +70,15 @@ impl CoverColors {
         };
         cache.insert(url.to_owned(), None);
         let (cache, ctx, url) = (self.cache.clone(), ctx.clone(), url.to_owned());
+        let pixels = self.pixels.clone();
         rt.spawn_blocking(move || {
-            let color = decode(&bytes).and_then(|px| dominant(&px)).and_then(background);
+            let small = decode(&bytes);
+            let color = small.as_ref().and_then(|px| dominant(&px.rgb)).and_then(background);
+            if let Some(mut px) = small {
+                let bright = dominant(&px.rgb).filter(|c| sat_val(*c).0 >= 0.15);
+                px.bright = bright.map(|[r, g, b]| Color32::from_rgb(r, g, b));
+                pixels.lock().unwrap_or_else(|p| p.into_inner()).insert(url.clone(), Arc::new(px));
+            }
             cache.lock().unwrap_or_else(|p| p.into_inner()).insert(url, color);
             ctx.request_repaint();
         });
@@ -48,9 +87,16 @@ impl CoverColors {
 }
 
 /// Pixels RVB de l'image réduite.
-fn decode(bytes: &[u8]) -> Option<Vec<[u8; 3]>> {
+fn decode(bytes: &[u8]) -> Option<Pixels> {
     match image::load_from_memory(bytes) {
-        Ok(img) => Some(img.thumbnail(SAMPLE, SAMPLE).to_rgb8().pixels().map(|p| p.0).collect()),
+        Ok(img) => {
+            let small = img.thumbnail(SAMPLE, SAMPLE).to_rgb8();
+            Some(Pixels {
+                width: small.width() as usize,
+                rgb: small.pixels().map(|p| p.0).collect(),
+                bright: None,
+            })
+        }
         Err(e) => {
             log::debug!("Pochette illisible pour la couleur dominante : {e}");
             None
@@ -172,8 +218,8 @@ mod tests {
         let img = image::RgbImage::from_pixel(64, 64, image::Rgb([20, 160, 90]));
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap_or_default();
         let px = decode(&png).expect("PNG valide");
-        assert_eq!(px.len(), (SAMPLE * SAMPLE) as usize);
-        assert_eq!(dominant(&px), Some([20, 160, 90]));
+        assert_eq!(px.rgb.len(), (SAMPLE * SAMPLE) as usize);
+        assert_eq!(dominant(&px.rgb), Some([20, 160, 90]));
         assert!(decode(b"pas une image").is_none());
     }
 }

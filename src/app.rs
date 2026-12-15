@@ -298,6 +298,7 @@ pub struct App {
     /// PO token affiché en clair.
     pub show_po_token: bool,
     pub queue_cache: (u64, Vec<Track>),
+    pub hologram: crate::ui::hologram::Hologram,
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub update: Option<crate::update::Update>,
     pub update_status: UpdateStatus,
@@ -418,6 +419,7 @@ impl App {
             settings_advanced: None,
             show_po_token: false,
             queue_cache: (u64::MAX, Vec::new()),
+            hologram: Default::default(),
             update: None,
             update_status: UpdateStatus::Idle,
             update_check: CheckStatus::Idle,
@@ -1278,7 +1280,7 @@ mod tests {
     fn app() -> (App, tokio::runtime::Runtime) {
         let rt = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
         let (tx, _) = crossbeam_channel::unbounded();
-        let player = PlayerHandle { tx, state: Default::default() };
+        let player = PlayerHandle { tx, state: Default::default(), scope: Default::default() };
         let dir = std::env::temp_dir().join("my-music-test-sans-donnees");
         let channel = crossbeam_channel::unbounded();
         let app = App::build(Default::default(), rt.handle().clone(), dir, player, channel, None, None);
