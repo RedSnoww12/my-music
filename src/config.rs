@@ -34,6 +34,8 @@ pub struct Config {
     pub search_history: bool,
     /// Notification système à chaque nouveau titre (fenêtre en arrière-plan).
     pub notify_track_change: bool,
+    /// « En lecture » : pochette projetée par un haut-parleur qui suit le son.
+    pub hologram: bool,
 }
 
 impl Default for Config {
@@ -51,6 +53,7 @@ impl Default for Config {
             check_updates: true,
             search_history: true,
             notify_track_change: false,
+            hologram: false,
         }
     }
 }
@@ -91,6 +94,7 @@ mod tests {
         assert_eq!(cfg.audio_quality, AudioQuality::High);
         assert!(!cfg.radio);
         assert!(!cfg.notify_track_change);
+        assert!(!cfg.hologram);
     }
 
     #[test]
