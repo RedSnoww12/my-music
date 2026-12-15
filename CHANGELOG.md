@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/RedSnoww12/my-music/compare/v1.7.0...v1.8.0) (2026-12-15)
+
+
+### ✨ Nouveautés
+
+* **ui:** réorganiser l'interface autour du lecteur en pilule ([#140](https://github.com/RedSnoww12/my-music/issues/140)) ([6c35ca6](https://github.com/RedSnoww12/my-music/commit/6c35ca64da2ea8cebe6f05bdef4d4e0a7941616e80bcc17acf851cdb6d906143))
+
 ## [1.7.0](https://github.com/RedSnoww12/my-music/compare/v1.6.0...v1.7.0) (2026-12-15)
 
 
