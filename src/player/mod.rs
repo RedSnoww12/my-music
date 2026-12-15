@@ -82,7 +82,7 @@ pub enum Command {
     },
     Prefetched {
         video_id: String,
-        data: Option<Arc<Vec<u8>>>,
+        result: Result<Arc<Vec<u8>>, Error>,
     },
     RadioLoaded(Result<Vec<Track>, Error>),
 }
@@ -249,8 +249,11 @@ struct Controller {
     cache: Vec<(String, Arc<Vec<u8>>)>,
     /// Tâche qui télécharge le titre courant.
     load_task: Option<AbortHandle>,
-    /// Titre suivant en cours de préchargement, et sa tâche.
+    /// Titre en cours de préchargement, et sa tâche. Si on passe à ce titre
+    /// entre-temps, ce téléchargement devient le sien (`load_task` reste vide).
     prefetching: Option<(String, AbortHandle)>,
+    /// Préchargements échoués depuis le début du titre en cours : pas réessayés.
+    prefetch_failed: Vec<String>,
     /// Dernier numéro attribué à un chargement : invalide les réponses des
     /// titres abandonnés.
     generation: u64,
@@ -334,6 +337,7 @@ impl Controller {
             cache: Vec::new(),
             load_task: None,
             prefetching: None,
+            prefetch_failed: Vec::new(),
             generation: 0,
             playback: Playback::default(),
             duration: None,
@@ -384,7 +388,10 @@ impl Controller {
             | Command::Move { .. }
             | Command::ClearQueue
             | Command::Restore(_)
-            | Command::SetSource(_)) => self.handle_queue(cmd),
+            | Command::SetSource(_)) => {
+                self.handle_queue(cmd);
+                self.prefetch_next();
+            }
             cmd @ (Command::Toggle
             | Command::Play
             | Command::Pause
@@ -397,7 +404,10 @@ impl Controller {
             | Command::CycleRepeat
             | Command::SetRadio(_)
             | Command::SetConfig(_)
-            | Command::SetApi(_)) => self.handle_settings(cmd),
+            | Command::SetApi(_)) => {
+                self.handle_settings(cmd);
+                self.prefetch_next();
+            }
             Command::SetSleepTimer(mode) => self.set_sleep_timer(mode),
             Command::Quit | Command::QuitAndRun(_) => {}
             cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded(_)) => {
@@ -410,7 +420,7 @@ impl Controller {
     fn handle_results(&mut self, cmd: Command) {
         match cmd {
             Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
-            Command::Prefetched { video_id, data } => self.on_prefetched(video_id, data),
+            Command::Prefetched { video_id, result } => self.on_prefetched(video_id, result),
             Command::RadioLoaded(result) => self.on_radio_loaded(result),
             _ => unreachable!("commande hors du groupe « résultats »"),
         }
@@ -463,7 +473,6 @@ impl Controller {
             Command::Move { from, to } => {
                 if from != to && self.queue.move_item(from, to) {
                     self.queue_changed();
-                    self.prefetch_next();
                 }
             }
             Command::Restore(session) => {
@@ -536,7 +545,6 @@ impl Controller {
                 self.config.shuffle = on;
                 self.queue_changed();
                 self.mark_config_dirty();
-                self.prefetch_next();
             }
             Command::CycleRepeat => {
                 self.queue.repeat = self.queue.repeat.cycle();
@@ -724,7 +732,10 @@ impl Controller {
     /// Lance le titre courant, en pause si `paused`.
     fn start_current(&mut self, paused: bool) {
         let skipping = self.playback.is_loading();
+        let current = self.queue.current().map(|t| t.video_id.as_str());
+        let prefetch = self.prefetching.take_if(|(id, _)| Some(id.as_str()) == current);
         self.cancel_downloads();
+        self.prefetch_failed.clear();
         self.player.clear();
         self.playback = Playback::Idle { paused };
         self.error = None;
@@ -737,6 +748,11 @@ impl Controller {
             return;
         }
         self.playback = Playback::Loading { generation: self.generation, paused };
+        if prefetch.is_some() {
+            // Déjà en téléchargement : on attend `Prefetched`.
+            self.prefetching = prefetch;
+            return;
+        }
         let (tx, fetcher, generation, notify_id) =
             (self.tx.clone(), self.fetcher.clone(), self.generation, track.video_id.clone());
         let task = self.rt.spawn(async move {
@@ -773,13 +789,22 @@ impl Controller {
         }
     }
 
-    fn on_prefetched(&mut self, video_id: String, data: Option<Arc<Vec<u8>>>) {
-        if self.prefetching.as_ref().is_some_and(|(id, _)| *id == video_id) {
-            self.prefetching = None;
+    fn on_prefetched(&mut self, video_id: String, result: Result<Arc<Vec<u8>>, Error>) {
+        let expected = self.prefetching.take_if(|(id, _)| *id == video_id).is_some();
+        // On est passé à ce titre pendant son préchargement.
+        if expected && self.playback.is_loading() {
+            self.on_loaded(self.generation, video_id, result);
+            return;
         }
-        if let Some(data) = data {
-            self.cache_insert(video_id, data);
+        match result {
+            Ok(data) => self.cache_insert(video_id, data),
+            Err(e) => {
+                log::warn!("Préchargement impossible de {video_id} : {e}");
+                self.prefetch_failed.push(video_id);
+            }
         }
+        // La file a pu changer pendant ce préchargement.
+        self.prefetch_next();
     }
 
     fn on_radio_loaded(&mut self, result: Result<Vec<Track>, Error>) {
@@ -852,17 +877,23 @@ impl Controller {
         }
     }
 
+    /// Précharge le titre suivant, un seul à la fois. Sans effet s'il est déjà
+    /// prêt ou a échoué : peut être appelé après tout changement.
     fn prefetch_next(&mut self) {
-        let Some(i) = self.queue.current_index() else { return };
-        let Some(next) = self.queue.tracks().get(i + 1) else { return };
+        // Le titre en cours passe d'abord, et une session restaurée ne
+        // télécharge rien avant « Lecture ».
+        if self.prefetching.is_some() || self.playback.is_loading() || self.resume_at.is_some() {
+            return;
+        }
+        let Some(next) = self.queue.peek_next() else { return };
         let id = next.video_id.clone();
-        if self.prefetching.is_some() || self.cache.iter().any(|(k, _)| *k == id) {
+        if self.cache.iter().any(|(k, _)| *k == id) || self.prefetch_failed.contains(&id) {
             return;
         }
         let (tx, fetcher, video_id) = (self.tx.clone(), self.fetcher.clone(), id.clone());
         let task = self.rt.spawn(async move {
-            let data = fetcher.fetch(&video_id).await.ok().map(Arc::new);
-            let _ = tx.send(Command::Prefetched { video_id, data });
+            let result = fetcher.fetch(&video_id).await.map(Arc::new).map_err(Error::other);
+            let _ = tx.send(Command::Prefetched { video_id, result });
         });
         self.prefetching = Some((id, task.abort_handle()));
     }
@@ -1211,7 +1242,8 @@ mod tests {
         for command in commands {
             let mut h = harness();
             play_list(&mut h, &["a", "b", "c"]);
-            let tasks = fake_downloads(&mut h, &rt, "b");
+            // Un titre auquel aucune de ces commandes ne mène.
+            let tasks = fake_downloads(&mut h, &rt, "z");
             h.handle(command());
             // Sans remise à zéro, plus aucun titre ne serait préchargé.
             assert!(h.prefetching.is_none());
@@ -1221,10 +1253,155 @@ mod tests {
                 assert!(end.expect("tâche encore en cours").unwrap_err().is_cancelled());
             }
             h.handle(Command::ClearQueue);
-            play_list(&mut h, &["a", "b"]);
-            h.prefetch_next();
-            assert!(h.prefetching.as_ref().is_some_and(|(id, _)| id == "b"));
+            playing(&mut h, &["a", "b"]);
+            assert_eq!(prefetching(&h), Some("b"));
         }
+    }
+
+    fn prefetching(h: &Harness) -> Option<&str> {
+        h.prefetching.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    /// Simule la lecture du premier titre de `ids`, le suivant en préchargement.
+    fn playing(h: &mut Harness, ids: &[&str]) {
+        play_list(h, ids);
+        h.load_task = None;
+        h.playback = Playback::Playing;
+        h.cache_insert(ids[0].into(), Arc::new(vec![]));
+        h.prefetch_next();
+    }
+
+    /// Simule la fin du préchargement en cours.
+    fn prefetched(h: &mut Harness, result: Result<Arc<Vec<u8>>, Error>) {
+        let video_id = prefetching(h).expect("aucun préchargement en cours").to_owned();
+        h.handle(Command::Prefetched { video_id, result });
+    }
+
+    #[test]
+    fn every_queue_change_prefetches_the_new_next_track() {
+        type Case = (fn() -> Command, &'static str);
+        let commands: [Case; 4] = [
+            (|| Command::PlayNext(t("x")), "x"),
+            (|| Command::Remove(1), "c"),
+            (|| Command::Move { from: 2, to: 1 }, "c"),
+            (|| Command::RadioLoaded(Ok(tracks(&["r"]))), "b"),
+        ];
+        for (command, next) in commands {
+            // Préchargement de « b » terminé : le nouveau suivant part tout de suite.
+            let mut h = harness();
+            playing(&mut h, &["a", "b", "c"]);
+            prefetched(&mut h, Ok(Arc::new(vec![])));
+            assert_eq!(prefetching(&h), None);
+            h.handle(command());
+            assert_eq!(prefetching(&h), Some(next).filter(|n| *n != "b"));
+
+            // Encore en cours : il se termine, puis laisse la place.
+            let mut h = harness();
+            playing(&mut h, &["a", "b", "c"]);
+            h.handle(command());
+            assert_eq!(prefetching(&h), Some("b"));
+            prefetched(&mut h, Ok(Arc::new(vec![])));
+            assert_eq!(prefetching(&h), Some(next).filter(|n| *n != "b"));
+        }
+    }
+
+    #[test]
+    fn enqueue_after_the_last_track_prefetches_it() {
+        let mut h = harness();
+        playing(&mut h, &["a"]);
+        assert_eq!(prefetching(&h), None);
+        h.handle(Command::Enqueue(tracks(&["b", "c"])));
+        assert_eq!(prefetching(&h), Some("b"));
+    }
+
+    #[test]
+    fn repeat_all_prefetches_the_first_track_from_the_last_one() {
+        let mut h = harness();
+        playing(&mut h, &["a", "b"]);
+        h.cache.clear();
+        h.cancel_downloads();
+        h.queue.jump(1);
+        h.handle(Command::SetRadio(false));
+        assert_eq!(prefetching(&h), None);
+        h.handle(Command::CycleRepeat);
+        assert_eq!(h.queue.repeat, queue::Repeat::All);
+        assert_eq!(prefetching(&h), Some("a"));
+        // File d'un seul titre : il est déjà là.
+        let mut h = harness();
+        playing(&mut h, &["a"]);
+        h.handle(Command::CycleRepeat);
+        assert_eq!(prefetching(&h), None);
+    }
+
+    #[test]
+    fn next_waits_for_the_prefetch_already_running() {
+        let mut h = harness();
+        playing(&mut h, &["a", "b", "c"]);
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let task = rt.spawn(std::future::pending::<()>());
+        h.prefetching = Some(("b".into(), task.abort_handle()));
+        h.handle(Command::Next);
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(h.playback.is_loading());
+        // Un seul téléchargement, celui du préchargement, et il continue.
+        assert!(h.load_task.is_none());
+        assert_eq!(prefetching(&h), Some("b"));
+        rt.block_on(tokio::task::yield_now());
+        assert!(!task.is_finished());
+        // Son résultat est joué (ici illisible, donc compté comme une erreur).
+        prefetched(&mut h, Ok(Arc::new(vec![0; 64])));
+        assert!(h.cache.iter().any(|(k, _)| k == "b"));
+        assert_eq!(h.consecutive_errors, 1);
+        assert_eq!(current_id(&h), Some("c"));
+    }
+
+    #[test]
+    fn skipping_past_a_running_prefetch_cancels_it() {
+        let mut h = harness();
+        playing(&mut h, &["a", "b", "c"]);
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let task = rt.spawn(std::future::pending::<()>());
+        h.prefetching = Some(("b".into(), task.abort_handle()));
+        h.handle(Command::Next);
+        h.handle(Command::Next);
+        assert_eq!(current_id(&h), Some("c"));
+        assert!(h.load_task.is_some() && h.prefetching.is_none());
+        assert!(rt.block_on(task).unwrap_err().is_cancelled());
+        // Une réponse partie juste avant l'annulation ne remplace pas « c ».
+        h.handle(Command::Prefetched { video_id: "b".into(), result: Err(Error::other("x")) });
+        assert_eq!(current_id(&h), Some("c"));
+        assert!(h.playback.is_loading());
+        assert_eq!(h.consecutive_errors, 0);
+    }
+
+    #[test]
+    fn failed_prefetch_is_not_retried_until_the_track_changes() {
+        let mut h = harness();
+        playing(&mut h, &["a", "b", "c"]);
+        prefetched(&mut h, Err(Error::other("indisponible")));
+        assert_eq!(prefetching(&h), None);
+        // La lecture en cours continue, et changer la file ne le relance pas.
+        assert_eq!(h.playback, Playback::Playing);
+        h.handle(Command::Enqueue(tracks(&["d"])));
+        assert_eq!(prefetching(&h), None);
+        h.handle(Command::PlayNext(t("x")));
+        prefetched(&mut h, Err(Error::other("indisponible")));
+        h.handle(Command::Remove(1));
+        assert_eq!(prefetching(&h), None);
+        // Le moment venu, « b » a droit à un vrai chargement.
+        h.handle(Command::Next);
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(h.playback.is_loading() && h.load_task.is_some());
+        assert!(h.prefetch_failed.is_empty());
+    }
+
+    #[test]
+    fn restored_session_prefetches_nothing() {
+        let mut h = harness();
+        h.handle(Command::Restore(session(&["a", "b"], 0, 0.0)));
+        h.handle(Command::PlayNext(t("x")));
+        h.handle(Command::SetShuffle(true));
+        assert_eq!(prefetching(&h), None);
     }
 
     #[test]
@@ -1387,7 +1564,7 @@ mod tests {
     fn cache_keeps_the_most_recent_tracks() {
         let mut h = harness();
         for id in ["a", "b", "c", "d"] {
-            h.handle(Command::Prefetched { video_id: id.into(), data: Some(Arc::new(vec![])) });
+            h.handle(Command::Prefetched { video_id: id.into(), result: Ok(Arc::new(vec![])) });
         }
         let ids: Vec<&str> = h.cache.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(ids, ["b", "c", "d"]);

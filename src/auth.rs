@@ -75,10 +75,10 @@ fn netscape_to_header(input: &str) -> String {
 
 fn header_from_paste(input: &str) -> String {
     let joined = input.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-    let without_prefix = if joined.len() >= 7 && joined[..7].eq_ignore_ascii_case("cookie:") {
-        &joined[7..]
-    } else {
-        joined.as_str()
+    // `split_at_checked` : le 7e octet peut tomber au milieu d'un accent ou d'un emoji.
+    let without_prefix = match joined.split_at_checked(7) {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case("cookie:") => rest,
+        _ => joined.as_str(),
     };
     without_prefix.split(';').map(str::trim).filter(|p| p.contains('=')).collect::<Vec<_>>().join("; ")
 }
@@ -244,6 +244,19 @@ mod tests {
     fn header_paste_is_cleaned() {
         let got = normalize_cookie_input("Cookie: a=1; SAPISID=xyz;  b=2 ;").unwrap();
         assert_eq!(got, "a=1; SAPISID=xyz; b=2");
+    }
+
+    #[test]
+    fn paste_with_multibyte_characters_does_not_panic() {
+        // Le 7e octet tombe au milieu d'un caractère de 2, 3 ou 4 octets.
+        for text in ["abcdefé", "abcde€", "abcd🎵", "éééé", "Cookie\u{a0}: SID=faux"] {
+            assert!(normalize_cookie_input(text).is_err());
+        }
+        // Un accent après le préfixe ou dans un en-tête sans préfixe ne gêne pas.
+        let got = normalize_cookie_input("COOKIE:é=1; SAPISID=faux").unwrap();
+        assert_eq!(got, "é=1; SAPISID=faux");
+        let got = normalize_cookie_input("abcdefé=1; SAPISID=faux").unwrap();
+        assert_eq!(got, "abcdefé=1; SAPISID=faux");
     }
 
     #[test]
