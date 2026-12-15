@@ -9,8 +9,12 @@ use crate::stream::AudioQuality;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Volume de 0.0 à 1.0.
+    /// Position du curseur de volume, de 0.0 à 1.0 (le lecteur en déduit le gain).
     pub volume: f32,
+    /// `volume` suit la courbe adaptée à l'oreille. Absent des configs d'avant
+    /// cette courbe, où `volume` était directement le gain : voir [`Config::migrate`].
+    #[serde(default)]
+    volume_curve: bool,
     /// Ajouter automatiquement des titres similaires quand la file se termine.
     pub radio: bool,
     pub shuffle: bool,
@@ -36,6 +40,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             volume: 0.7,
+            volume_curve: true,
             radio: true,
             shuffle: false,
             repeat: Repeat::Off,
@@ -59,7 +64,18 @@ impl Config {
         std::fs::read_to_string(Self::path(dir))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
+            .map(Self::migrate)
             .unwrap_or_default()
+    }
+
+    /// Convertit une seule fois le volume d'une ancienne config, pour que le
+    /// son ne baisse pas d'un coup après la mise à jour.
+    fn migrate(mut self) -> Self {
+        if !self.volume_curve {
+            self.volume = self.volume.clamp(0.0, 1.0).cbrt();
+            self.volume_curve = true;
+        }
+        self
     }
 
     pub fn save(&self, dir: &Path) {
@@ -86,6 +102,18 @@ mod tests {
         assert_eq!(cfg.audio_quality, AudioQuality::High);
         assert!(!cfg.radio);
         assert!(!cfg.notify_track_change);
+    }
+
+    #[test]
+    fn old_volume_is_converted_once() {
+        let load = |json: &str| serde_json::from_str::<Config>(json).unwrap().migrate();
+        for old in [0.0, 0.1, 0.7, 1.0_f32] {
+            let cfg = load(&format!(r#"{{ "volume": {old} }}"#));
+            // Même son qu'avant une fois la courbe (cube) appliquée.
+            assert!((cfg.volume.powi(3) - old).abs() < 1e-5);
+            let again = load(&serde_json::to_string(&cfg).unwrap());
+            assert_eq!(again.volume, cfg.volume);
+        }
     }
 
     #[test]
