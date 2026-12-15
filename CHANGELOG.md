@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.0](https://github.com/RedSnoww12/my-music/compare/v1.8.1...v1.9.0) (2026-12-15)
+
+
+### ✨ Nouveautés
+
+* **ui:** animer « en lecture » au rythme du son ([#147](https://github.com/RedSnoww12/my-music/issues/147)) ([41f9e51](https://github.com/RedSnoww12/my-music/commit/41f9e51a4ee62d0632e5e47f3866139d9c354a0c214fd55bd8fcf120292b6915))
+
+
+### 🐛 Corrections
+
+* **auth:** garder la clé des cookies si le trousseau ne répond pas ([#150](https://github.com/RedSnoww12/my-music/issues/150)) ([56ce60f](https://github.com/RedSnoww12/my-music/commit/56ce60ff1927ec373ffef4813df6859a6e8f50f9f419aa1a67953fb9887d9545)), closes [#135](https://github.com/RedSnoww12/my-music/issues/135)
+* **ui:** proposer de réessayer si la connexion échoue au démarrage ([#149](https://github.com/RedSnoww12/my-music/issues/149)) ([ff178c9](https://github.com/RedSnoww12/my-music/commit/ff178c9af79390299796a969241bf403deba0415e66c9b34a0e40249ade1d63c)), closes [#130](https://github.com/RedSnoww12/my-music/issues/130)
+
 ## [1.8.1](https://github.com/RedSnoww12/my-music/compare/v1.8.0...v1.8.1) (2026-12-15)
 
 
