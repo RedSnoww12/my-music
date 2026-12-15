@@ -191,7 +191,8 @@ impl Frame<'_> {
     }
 
     /// Pochette en lumière : les parties sombres disparaissent, les bords se
-    /// défont en poussière, et les parties claires ressortent en relief.
+    /// défont en poussière, et les parties claires ressortent en relief. Elle
+    /// pivote lentement, et un rayon la redessine de bas en haut.
     #[allow(clippy::too_many_arguments)]
     fn art(
         &self,
@@ -205,30 +206,45 @@ impl Frame<'_> {
     ) {
         let t = self.t;
         let bulk = 1.0 + 0.025 * z;
-        let shape = Relief { px, t, u: u.clamp(-1.0, 1.0), depth: 1.0 + 0.9 * z, bulk };
+        // Les pochettes de côté regardent vers le milieu et bougent moins.
+        let turn = (t * 0.7).sin() * (0.25 + 0.37 * near) - u.clamp(-1.0, 1.0) * 0.4;
+        let shape = Relief { px, t, turn: turn.sin_cos(), depth: 1.0 + 0.7 * z, bulk };
         pen.glow(0.0, ART_BOTTOM - ART / 2.0, vec2(330.0, 270.0), c, 0.13 + 0.12 * z);
         self.swirls(pen, near, c, z);
 
         if let Some((texture, uv)) = image {
             const N: u32 = 36;
-            let color = blend(WHITE, c, 0.22);
-            // Une image fantôme, décalée, puis la vraie.
-            for (dx, tint, a) in [(7.0 + 6.0 * z, c, 0.2), (0.0, color, 0.92)] {
+            let points: Vec<(Vec2, f32, f32)> = (0..(N + 1) * (N + 1))
+                .map(|i| vec2((i % (N + 1)) as f32, (i / (N + 1)) as f32) / N as f32 * 2.0 - Vec2::splat(1.0))
+                .map(|g| (g, shape.lum(g), shape.mask(g) * shape.fresh(g.y)))
+                .collect();
+            let flicker = 0.92 + 0.08 * noise(t * 7.0, 3.0);
+            // Les couleurs se séparent un peu, et nettement pendant un parasite.
+            let split = 1.6 + 1.2 * z + if burst(t).is_some() { 7.0 } else { 0.0 };
+            let [red, green, blue] = blend(WHITE, c, 0.16);
+            // Deux tranches de lumière derrière l'image : l'épaisseur se voit
+            // quand elle pivote. Puis l'image, en rouge et en bleu-vert.
+            for (back, dx, tint, a) in [
+                (-64.0, 0.0, c, 0.13),
+                (-32.0, 0.0, c, 0.2),
+                (0.0, -split, [red, 0.0, 0.0], 1.0),
+                (0.0, split, [0.0, green, blue], 1.0),
+            ] {
                 let mut m = Mesh::with_texture(texture);
-                m.vertices.reserve(((N + 1) * (N + 1)) as usize);
-                for j in 0..=N {
-                    for i in 0..=N {
-                        let g = vec2(i as f32, j as f32) / N as f32 * 2.0 - Vec2::splat(1.0);
-                        let p = shape.at(g) + vec2(dx, 0.0);
-                        let uv = uv.lerp_inside((g + Vec2::splat(1.0)) / 2.0);
-                        let color = glowing(tint, a * shape.mask(g) * pen.alpha);
-                        m.vertices.push(Vertex { pos: pen.at(p.x, p.y), uv, color });
+                m.vertices.extend(points.iter().map(|(g, lum, light)| {
+                    let p = shape.place(*g, *lum, back) + vec2(dx, 0.0);
+                    let uv = uv.lerp_inside((*g + Vec2::splat(1.0)) / 2.0);
+                    Vertex {
+                        pos: pen.at(p.x, p.y),
+                        uv,
+                        color: glowing(tint, a * light * flicker * pen.alpha),
                     }
-                }
+                }));
                 sheet(&mut m, N, N);
                 pen.p.add(m);
             }
-            scan_lines(pen, bulk);
+            scan_lines(pen, t);
+            self.sweep(pen, &shape, c);
         }
         self.contours(pen, &shape, c, z);
         self.dust(pen, &shape, near, c, z);
@@ -243,11 +259,43 @@ impl Frame<'_> {
             let y = -0.9 + j as f32 * 0.18;
             let line = (0..=48).map(|i| {
                 let g = vec2(i as f32 / 24.0 - 1.0, y);
-                let p = shape.at(g) - vec2(0.0, shape.lum(g) * 13.0);
-                let a = shape.mask(g) * (0.05 + (0.28 + 0.2 * z) * shape.lum(g));
+                // Un peu devant l'image : les courbes glissent dessus.
+                let lum = shape.lum(g);
+                let p = shape.place(g, lum, 26.0);
+                let a = shape.mask(g) * (0.05 + (0.28 + 0.2 * z) * lum);
                 (pen.at(p.x, p.y), glowing(blend(c, WHITE, 0.35), a * pen.alpha))
             });
             ribbon(&mut m, line, 1.0);
+        }
+        pen.p.add(m);
+    }
+
+    /// Rayon qui monte et redessine la pochette : un trait vif qui suit le
+    /// relief, et sa traîne de lumière dessous.
+    fn sweep(&self, pen: &Pen, shape: &Relief, c: Light) {
+        const COLS: u32 = 48;
+        const TRAIL: [(f32, f32); 4] = [(0.0, 0.5), (0.05, 0.22), (0.16, 0.08), (0.36, 0.0)];
+        let y = sweep_y(self.t);
+        if y.abs() > 1.0 {
+            return;
+        }
+        let spot = |i: u32, dy: f32| {
+            let g = vec2(i as f32 / COLS as f32 * 2.0 - 1.0, (y + dy).min(1.0));
+            let (lum, side) = (shape.lum(g), 1.0 - g.x.powi(6));
+            let p = shape.place(g, lum, 14.0);
+            (pen.at(p.x, p.y), (0.3 + 0.7 * shape.mask(g)) * side * (1.0 - y.powi(8)) * pen.alpha)
+        };
+        let mut m = Mesh::default();
+        for (dy, a) in TRAIL {
+            for i in 0..=COLS {
+                let (p, k) = spot(i, dy);
+                m.colored_vertex(p, glowing(c, a * k));
+            }
+        }
+        sheet(&mut m, COLS, TRAIL.len() as u32 - 1);
+        for (w, tint, a) in [(7.0, c, 0.35), (2.0, blend(c, WHITE, 0.75), 0.95)] {
+            let line = (0..=COLS).map(|i| spot(i, 0.0)).map(|(p, k)| (p, glowing(tint, a * k)));
+            ribbon(&mut m, line, w * pen.s.max(0.5));
         }
         pen.p.add(m);
     }
@@ -375,12 +423,29 @@ fn wave_radius(q: f32) -> f32 {
     125.0 + 290.0 * q
 }
 
+/// Durée d'un passage du rayon, et d'un cycle de parasites, en secondes.
+const SWEEP: f32 = 3.4;
+const BURST: f32 = 4.7;
+
+/// Hauteur du rayon, de 1 (bas de la pochette) à -1 (haut), et un peu au-delà.
+fn sweep_y(t: f32) -> f32 {
+    1.15 - 2.5 * (t / SWEEP).fract()
+}
+
+/// Parasite en cours : un numéro qui change plusieurs fois pendant les
+/// quelques dixièmes de seconde qu'il dure.
+fn burst(t: f32) -> Option<u32> {
+    let cycle = (t / BURST) as u32;
+    let into = (t / BURST).fract() * BURST - (1.0 + 2.5 * hash(cycle + 600));
+    (0.0..0.32).contains(&into).then(|| cycle * 8 + (into * 11.0) as u32)
+}
+
 /// Forme de la pochette. Les points sont repérés de -1 à 1.
 struct Relief<'a> {
     px: Option<&'a Pixels>,
     t: f32,
-    /// Côté de la scène : la pochette s'y tourne vers le milieu.
-    u: f32,
+    /// Sinus et cosinus de l'angle de la pochette, qui pivote sur elle-même.
+    turn: (f32, f32),
     depth: f32,
     bulk: f32,
 }
@@ -397,19 +462,34 @@ impl Relief<'_> {
     }
 
     fn at(&self, g: Vec2) -> Vec2 {
-        let d = (self.lum(g) - 0.4) * self.depth;
-        // La pochette se balance un peu : le relief glisse sur le fond.
-        let sway = (self.t * 0.55).sin() * 0.7 - self.u;
-        let mut x = g.x * ART / 2.0 * self.bulk + d * 17.0 * sway;
-        let mut y = g.y * (1.0 + self.u * g.x * -0.06) * ART / 2.0 * self.bulk - d * 7.0;
-        y += (g.y * 5.0 + g.x * 2.0 + self.t * 1.5).sin() * 1.8;
-        // De temps en temps, une bande se décale un instant.
-        let tick = (self.t * 2.5) as u32;
-        let band = hash(tick) * 2.0 - 1.0;
-        if hash(tick + 77) < 0.22 && (g.y - band).abs() < 0.07 {
-            x += 15.0 * (hash(tick + 5) - 0.5);
+        self.place(g, self.lum(g), 0.0)
+    }
+
+    /// Place dans la scène d'un point de clarté `lum`, avancé de `front`.
+    fn place(&self, g: Vec2, lum: f32, front: f32) -> Vec2 {
+        let half = ART / 2.0 * self.bulk;
+        let mut x = g.x * half;
+        let y = g.y * half + (g.y * 5.0 + g.x * 2.0 + self.t * 1.5).sin() * 1.8;
+        if let Some(n) = burst(self.t) {
+            // Trois bandes se décalent un instant, comme un signal perdu.
+            for i in 0..3 {
+                let band = hash(n * 3 + i) * 1.8 - 0.9;
+                if (g.y - band).abs() < 0.05 + 0.09 * hash(n * 3 + i + 50) {
+                    x += 46.0 * (hash(n * 3 + i + 90) - 0.5);
+                }
+            }
         }
-        vec2(x, y + ART_BOTTOM - ART / 2.0)
+        let depth = (lum - 0.4) * 46.0 * self.depth + front;
+        let (sin, cos) = self.turn;
+        // Ce qui est plus près de nous est plus grand.
+        let near = 900.0 / (900.0 - (depth * cos - x * sin));
+        vec2((x * cos + depth * sin) * near, y * near + ART_BOTTOM - ART / 2.0)
+    }
+
+    /// Éclat à la hauteur `y` : vif au passage du rayon, puis il retombe.
+    fn fresh(&self, y: f32) -> f32 {
+        let since = (y - sweep_y(self.t)).rem_euclid(2.5) / 2.5;
+        0.76 + 0.24 * (-since * 2.6).exp()
     }
 
     /// Opacité : pleine au milieu, bord irrégulier qui se défait.
@@ -432,19 +512,23 @@ impl Relief<'_> {
     }
 }
 
-/// Fines lignes sombres, comme sur un écran de projection.
-fn scan_lines(pen: &Pen, bulk: f32) {
-    let half = ART / 2.0 * bulk;
-    let step = 3.0;
-    let height = half * 2.0 * pen.s;
-    let top = pen.at(0.0, ART_BOTTOM - half - ART / 2.0).y;
-    let dark = Color32::from_black_alpha((62.0 * pen.alpha) as u8);
+/// Fines lignes sombres qui montent lentement, comme sur un écran de
+/// projection, avec des bandes plus marquées qui défilent.
+fn scan_lines(pen: &Pen, t: f32) {
+    const STEP: f32 = 3.0;
+    let half = ART * 0.58;
+    let (w, height) = (half * pen.s, half * 2.0 * pen.s);
+    let top = pen.at(0.0, ART_BOTTOM - ART / 2.0 - half).y - (t * 4.0).fract() * STEP;
     let mut m = Mesh::default();
-    for i in 0..(height / step) as u32 {
-        let y = top + i as f32 * step;
-        let x = pen.o.x;
-        let w = half * pen.s;
-        m.add_colored_rect(Rect::from_min_max(pos2(x - w, y), pos2(x + w, y + 1.0)), dark);
+    for i in 0..(height / STEP) as u32 {
+        let y = top + i as f32 * STEP;
+        let band = ((y - pen.o.y) / pen.s * 0.035 + t * 2.2).sin().max(0.0).powi(3);
+        // Éteintes vers les bords, sinon on devine un carré.
+        let rim = (1.0 - ((y - top) / height * 2.0 - 1.0).abs()) * 4.0;
+        let a = (66.0 + 60.0 * band) * pen.alpha * rim.clamp(0.0, 1.0);
+        let dark = Color32::from_black_alpha(a as u8);
+        let ends = [(-1.0, Color32::TRANSPARENT), (-0.7, dark), (0.7, dark), (1.0, Color32::TRANSPARENT)];
+        ribbon(&mut m, ends.into_iter().map(|(x, color)| (pos2(pen.o.x + x * w, y + 0.5), color)), 1.0);
     }
     pen.p.add(m);
 }
@@ -850,6 +934,20 @@ mod tests {
             let v = noise(i as f32 * 0.37 - 60.0, i as f32 * -1.7);
             assert!((0.0..=1.0).contains(&v), "{v}");
         }
+    }
+
+    #[test]
+    fn bursts_are_short_and_rare() {
+        let on = (0..10_000).filter(|i| burst(*i as f32 * 0.01).is_some()).count();
+        assert!((400..1000).contains(&on), "{on} centièmes de seconde sur 100 s");
+    }
+
+    #[test]
+    fn cover_turns_and_stays_in_place() {
+        let shape = |a: f32| Relief { px: None, t: 0.0, turn: a.sin_cos(), depth: 1.0, bulk: 1.0 };
+        let width = |a: f32| (shape(a).at(vec2(1.0, 0.0)) - shape(a).at(vec2(-1.0, 0.0))).x;
+        assert!(width(0.6) < width(0.0) * 0.9, "de biais, elle paraît plus étroite");
+        assert!(shape(0.6).at(Vec2::ZERO).x.abs() < 10.0);
     }
 
     #[test]
