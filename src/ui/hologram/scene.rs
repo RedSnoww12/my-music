@@ -461,22 +461,22 @@ fn background(p: &Painter, rect: Rect, horizon: f32, c: Light) {
 }
 
 /// Halo de la vue épurée : un grand disque de lumière derrière la pochette
-/// `cover`. Il gonfle en entier avec les basses, et chaque coup envoie une
-/// onde plus claire du centre vers le bord.
+/// `cover`. Il gonfle lentement en entier, et une onde plus claire va du
+/// centre vers le bord.
 pub fn halo(p: &Painter, cover: Rect, color: Color32, sound: &Sound) {
     const SEG: u32 = 96;
     const RINGS: u32 = 28;
     /// Temps que met l'onde pour atteindre le bord, en secondes.
-    const TRAVEL: f32 = 0.5;
+    const TRAVEL: f32 = 1.5;
     let c = blend(light(color), WHITE, 0.12);
-    let radius = cover.width() * 1.12 * (1.0 + 0.3 * sound.swell(0.0));
+    let radius = cover.width() * 1.12 * (1.0 + 0.16 * sound.swell(0.0));
     let mut m = Mesh::default();
     for n in 0..=RINGS {
         let t = n as f32 / RINGS as f32;
         // Plein au centre, puis de plus en plus doux jusqu'au bord.
         let body = 0.56 * (1.0 - t).powf(1.5);
         let wave = sound.swell(t * TRAVEL) * (1.0 - t).powf(0.6);
-        let tone = solid(c, body + 0.62 * wave * (1.0 - body));
+        let tone = solid(c, body + 0.5 * wave * (1.0 - body));
         for i in 0..SEG {
             let (sin, cos) = (i as f32 / SEG as f32 * TAU).sin_cos();
             m.colored_vertex(cover.center() + vec2(cos, sin) * radius * t, tone);

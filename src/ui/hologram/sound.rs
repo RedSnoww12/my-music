@@ -2,7 +2,7 @@
 //! rayons et cercles au sol. Rien n'est dessiné ici.
 
 use crate::player::scope::{LEN, Scope};
-use std::f32::consts::{SQRT_2, TAU};
+use std::f32::consts::{PI, SQRT_2, TAU};
 
 /// Nombre de points de la ligne lumineuse.
 pub const LINE: usize = 90;
@@ -11,9 +11,12 @@ pub const RAYS: usize = 14;
 /// Durée d'un cercle qui part sur le sol, en secondes.
 pub const WAVE: f32 = 1.5;
 
-/// Force des basses gardée un instant, 60 fois par seconde : le halo s'en sert
-/// pour faire partir une onde du centre.
-const PAST: usize = 40;
+/// Souffle du halo gardé un instant, 60 fois par seconde : il s'en sert pour
+/// faire partir une onde du centre.
+const PAST: usize = 100;
+/// Durée d'un souffle du halo, en secondes. Plus long qu'un battement : le
+/// halo ondule lentement au lieu de clignoter à chaque coup de basse.
+const BREATH: f32 = 2.2;
 
 pub struct Sound {
     /// Position de la membrane : 0 au repos, 1 tout en haut.
@@ -27,7 +30,9 @@ pub struct Sound {
     pub waves: Vec<f32>,
     /// Basses les plus fortes entendues récemment : s'adapte à chaque titre.
     peak: f32,
-    /// Souffle du halo : monte vite, redescend doucement. Le plus récent d'abord.
+    /// Temps écoulé depuis le début du souffle en cours, et sa force.
+    breath: (f32, f32),
+    /// Derniers instants du souffle, le plus récent d'abord.
     swell: [f32; PAST],
     /// Temps pas encore versé dans `swell`.
     rest: f32,
@@ -46,6 +51,7 @@ impl Default for Sound {
             rays: [0.0; RAYS],
             waves: Vec::new(),
             peak: 0.05,
+            breath: (BREATH, 0.0),
             swell: [0.0; PAST],
             rest: 0.0,
             since_kick: 1.0,
@@ -63,7 +69,7 @@ impl Sound {
         self.written = written;
         let heard = playing && self.silent < 0.15;
 
-        let (mut force, mut shake, mut breath) = (0.0, 0.0, 0.0);
+        let (mut force, mut shake) = (0.0, 0.0);
         let mut line = [0.0; LINE];
         let mut rays = [0.0; RAYS];
         if heard {
@@ -84,7 +90,6 @@ impl Sound {
             let rms = (bass.iter().map(|v| v * v).sum::<f32>() / 1024.0).sqrt();
             self.peak = (self.peak * (1.0 - 0.09 * dt)).max(rms).max(0.01);
             force = (rms / self.peak).min(1.0).powf(1.5);
-            breath = (rms / self.peak).min(1.0).powf(2.2);
             // Un peu de l'onde elle-même, pour le tremblement.
             shake = (bass[1023] / self.peak / 1.5).clamp(-1.0, 1.0);
         }
@@ -98,12 +103,19 @@ impl Sound {
             self.since_kick = 0.0;
             self.waves.push(0.0);
         }
+        // Un souffle part sur un temps fort, une fois le précédent fini. Sans
+        // temps fort, les basses d'un titre calme finissent par en lancer un.
+        let late = self.breath.0 - BREATH;
+        if late >= 0.0 && (self.since_kick == 0.0 || (late > 1.0 && force > 0.15)) {
+            self.breath = (0.0, 0.6 + 0.4 * force);
+        }
         self.rest += dt * 60.0;
         while self.rest >= 1.0 {
             self.rest -= 1.0;
-            let v = self.swell[0];
+            self.breath.0 += 1.0 / 60.0;
+            let (age, strength) = self.breath;
             self.swell.copy_within(..PAST - 1, 1);
-            self.swell[0] = v + (breath - v) * if breath > v { 0.45 } else { 0.1 };
+            self.swell[0] = strength * (PI * (age / BREATH).min(1.0)).sin().max(0.0).powi(2);
         }
         let k = ease(0.45, dt);
         for (v, to) in self.line.iter_mut().zip(line) {
@@ -220,7 +232,7 @@ mod tests {
     #[test]
     fn membrane_rests_when_the_sound_stops() {
         let mut sound = Sound { cone: 1.0, waves: vec![0.0], ..Sound::default() };
-        for _ in 0..120 {
+        for _ in 0..240 {
             sound.update(&Scope::default(), false, 1.0 / 60.0);
         }
         assert!(sound.at_rest());
