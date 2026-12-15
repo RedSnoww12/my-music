@@ -17,6 +17,7 @@ mod auth;
 mod config;
 mod error;
 mod history;
+mod liked;
 mod paths;
 mod platform;
 mod player;
