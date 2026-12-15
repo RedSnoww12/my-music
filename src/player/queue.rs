@@ -90,6 +90,13 @@ impl Queue {
         self.tracks.insert(pos, track);
     }
 
+    /// Titre qui suivra celui en cours, sans y passer : le premier de la file
+    /// après le dernier avec « répéter toute la file ».
+    pub fn peek_next(&self) -> Option<&Track> {
+        let next = self.current? + 1;
+        self.tracks.get(next).or_else(|| self.tracks.first().filter(|_| self.repeat == Repeat::All))
+    }
+
     /// Passe au titre suivant. `manual` = l'utilisateur a cliqué « suivant »
     /// (dans ce cas « répéter un titre » est ignoré).
     pub fn next(&mut self, manual: bool) -> Option<&Track> {
@@ -200,6 +207,19 @@ mod tests {
     }
     fn ids(q: &Queue) -> Vec<&str> {
         q.tracks().iter().map(|t| t.video_id.as_str()).collect()
+    }
+
+    #[test]
+    fn peek_next_matches_the_next_button() {
+        for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+            for start in 0..3 {
+                let mut q = Queue { repeat, ..Default::default() };
+                q.set(vec![t("a"), t("b"), t("c")], start);
+                let expected = q.peek_next().cloned();
+                assert_eq!(q.next(true).cloned(), expected, "{repeat:?}, {start}");
+            }
+        }
+        assert!(Queue::default().peek_next().is_none());
     }
 
     #[test]
