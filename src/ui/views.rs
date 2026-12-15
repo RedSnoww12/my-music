@@ -1,11 +1,11 @@
-//! Morceaux des pages (voir `pages`) : champs de filtre, suggestions, état et
+//! Morceaux des pages (voir `pages`) : champs de filtre, état et
 //! infos des listes de titres.
 
-use super::{theme, widgets};
-use crate::api::{SearchResults, Track, resize_google_thumb};
-use crate::app::{App, SearchFilter, View};
+use super::theme;
+use crate::api::{Track, resize_google_thumb};
+use crate::app::{App, View};
 use crate::error::Error;
-use egui::{Color32, RichText, Ui, vec2};
+use egui::{Color32, RichText, Ui};
 
 /// Pochette d'en-tête d'une liste : la sienne, sinon celle du premier titre.
 fn list_cover(thumbnail: Option<&str>, tracks: &[Track]) -> Option<String> {
@@ -28,71 +28,6 @@ pub fn header_tint(app: &App) -> Option<Color32> {
         _ => None,
     }?;
     app.cover_colors.get(&app.ctx, &app.rt, &url)
-}
-
-/// Ligne d'une suggestion : loupe et texte, fond violet si choisie au clavier.
-pub fn suggestion_row(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        let t = widgets::hover_t(ui, &response);
-        let painter = ui.painter();
-        let fill = if selected { theme::TINT } else { widgets::mix(Color32::TRANSPARENT, theme::HOVER, t) };
-        painter.rect_filled(rect, theme::RADIUS_S, fill);
-        painter.text(
-            egui::pos2(rect.left() + 20.0, rect.center().y),
-            egui::Align2::CENTER_CENTER,
-            theme::icon::MAGNIFYING_GLASS,
-            egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-            if selected { theme::ACCENT } else { theme::MUTED },
-        );
-        let x = rect.left() + 40.0;
-        let galley = widgets::line(
-            painter,
-            text,
-            theme::size::BODY_L,
-            theme::weight::MEDIUM,
-            theme::TEXT,
-            rect.right() - x - 12.0,
-        );
-        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
-    }
-    response
-}
-
-/// Suggestion suivante (`down`) ou précédente parmi `len`. Dépasser la
-/// première ou la dernière revient au texte tapé (`None`).
-pub fn step_selection(selected: Option<usize>, len: usize, down: bool) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    match (selected, down) {
-        (None, true) => Some(0),
-        (None, false) => Some(len - 1),
-        (Some(i), true) => (i + 1 < len).then_some(i + 1),
-        (Some(i), false) => i.checked_sub(1),
-    }
-}
-
-/// Pause dans la frappe avant de demander des suggestions.
-pub const SUGGEST_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Puces proposées pour des résultats : « Tout », puis chaque type présent.
-/// Une seule puce (« Tout ») : aucun résultat.
-pub fn search_tabs(r: &SearchResults) -> Vec<(SearchFilter, &'static str)> {
-    let mut tabs = vec![(SearchFilter::All, "Tout")];
-    for (f, label, any) in [
-        (SearchFilter::Songs, "Titres", !r.songs.is_empty()),
-        (SearchFilter::Artists, "Artistes", !r.artists.is_empty()),
-        (SearchFilter::Albums, "Albums", !r.albums.is_empty()),
-        (SearchFilter::Playlists, "Playlists", !r.playlists.is_empty()),
-        (SearchFilter::Videos, "Vidéos", !r.videos.is_empty()),
-    ] {
-        if any {
-            tabs.push((f, label));
-        }
-    }
-    tabs
 }
 
 /// Message d'erreur avec une icône d'alerte.
@@ -232,43 +167,7 @@ pub fn filter_field(ui: &mut Ui, filter: &mut String) {
 }
 
 #[cfg(test)]
-mod page_tests {
-    use super::{SearchFilter, search_tabs, step_selection};
-    use crate::api::{PlaylistInfo, SearchResults, Track};
-
-    #[test]
-    fn arrows_walk_through_suggestions() {
-        assert_eq!(step_selection(None, 3, true), Some(0));
-        assert_eq!(step_selection(Some(0), 3, true), Some(1));
-        assert_eq!(step_selection(Some(2), 3, true), None);
-        assert_eq!(step_selection(None, 3, false), Some(2));
-        assert_eq!(step_selection(Some(0), 3, false), None);
-        assert_eq!(step_selection(None, 0, true), None);
-    }
-
-    #[test]
-    fn search_tabs_only_offer_found_types() {
-        let mut r = SearchResults::default();
-        assert_eq!(search_tabs(&r), vec![(SearchFilter::All, "Tout")]);
-        let s = String::new;
-        r.songs.push(Track {
-            video_id: s(),
-            title: s(),
-            artist: s(),
-            album: None,
-            duration: None,
-            thumbnail: None,
-            artist_id: None,
-            album_id: None,
-        });
-        r.playlists.push(PlaylistInfo { id: s(), title: s(), subtitle: s(), thumbnail: None });
-        let tabs: Vec<_> = search_tabs(&r).into_iter().map(|(f, _)| f).collect();
-        assert_eq!(tabs, vec![SearchFilter::All, SearchFilter::Songs, SearchFilter::Playlists]);
-    }
-}
-
-#[cfg(test)]
-mod list_tests {
+mod tests {
     use super::{Placeholder, filtered, list_placeholder, meta_line, total_duration};
 
     #[test]

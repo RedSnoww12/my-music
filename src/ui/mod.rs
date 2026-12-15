@@ -11,6 +11,7 @@ pub mod now_playing;
 pub mod pages;
 pub mod player_bar;
 pub mod queue;
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod theme;
