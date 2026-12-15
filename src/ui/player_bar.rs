@@ -89,7 +89,7 @@ fn pill(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     }
     match &pv.current {
         Some(track) => {
-            let liked = app.liked_ids.contains(&track.video_id);
+            let liked = app.liked.ids.contains(&track.video_id);
             let tip = if liked { "Retirer des titres aimés" } else { "J'aime" };
             if widgets::icon_button(ui, icon::HEART, liked, liked, tip).clicked() {
                 actions.push(Action::SetLiked(track.clone(), !liked));
