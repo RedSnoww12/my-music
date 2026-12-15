@@ -99,6 +99,8 @@ pub enum View {
     Home,
     Search,
     Library,
+    /// Artistes suivis : recherche, tri, grille ou liste.
+    Artists,
     Liked,
     Playlist(String),
     Album(String),
@@ -200,13 +202,6 @@ pub enum SearchFilter {
     Videos,
 }
 
-/// Onglet de la bibliothèque.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LibraryTab {
-    Playlists,
-    Artists,
-}
-
 /// Genre d'une notification : donne son icône et sa couleur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -254,6 +249,11 @@ pub struct App {
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
     pub library_artists: Vec<ArtistInfo>,
+    pub artists_loading: bool,
+    /// Tri, affichage et dernières écoutes de l'onglet Artistes.
+    pub artists: crate::artists::Artists,
+    /// Dernier titre lu dont on a noté les artistes.
+    last_track: Option<String>,
     pub artist: Option<ArtistState>,
     pub liked: Vec<Track>,
     pub liked_loading: bool,
@@ -264,8 +264,6 @@ pub struct App {
     pub list: ListState,
     pub settings_draft: Option<Config>,
     pub toasts: Vec<Toast>,
-    /// Onglet de la bibliothèque.
-    pub library_tab: LibraryTab,
     /// Section « Avancé » des réglages ouverte (`None` : ouverte seulement si yt-dlp manque).
     pub settings_advanced: Option<bool>,
     /// PO token affiché en clair.
@@ -282,7 +280,8 @@ pub struct App {
     pub searches: SearchHistory,
     /// Couleur dominante des pochettes (haut des pages teinté).
     pub cover_colors: ui::cover_color::CoverColors,
-    /// Texte du champ « Filtrer » de la liste ouverte.
+    /// Texte du champ « Filtrer » de la liste ouverte (ou de la recherche
+    /// de l'onglet Artistes).
     pub list_filter: String,
     /// Vue à retrouver en quittant « En lecture ».
     pub previous_view: View,
@@ -318,6 +317,7 @@ impl App {
 
         let history = History::load(&data_dir);
         let searches = SearchHistory::load(&data_dir);
+        let artists = crate::artists::Artists::load(&data_dir);
         // Reprise de la dernière session, en pause.
         if let Some(session) = crate::session::Session::load(&data_dir) {
             player.send(Command::Restore(session));
@@ -336,6 +336,9 @@ impl App {
             library: Vec::new(),
             library_loading: false,
             library_artists: Vec::new(),
+            artists_loading: false,
+            artists,
+            last_track: None,
             artist: None,
             liked: Vec::new(),
             liked_loading: false,
@@ -357,7 +360,6 @@ impl App {
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
             toasts: Vec::new(),
-            library_tab: LibraryTab::Playlists,
             settings_advanced: None,
             show_po_token: false,
             queue_cache: (u64::MAX, Vec::new()),
@@ -449,13 +451,37 @@ impl App {
         let Some(api) = self.api.clone() else { return };
         self.library_loading = true;
         self.spawn(async move { UiMsg::Library(api.library_playlists().await) });
+        self.reload_artists();
+    }
+
+    /// Recharge les artistes suivis.
+    pub fn reload_artists(&mut self) {
         let Some(api) = self.api.clone() else { return };
+        self.artists_loading = true;
         self.spawn(async move { UiMsg::LibraryArtists(api.library_artists().await) });
+    }
+
+    /// Appelé à chaque image avec le titre en cours : au début de la lecture
+    /// d'un nouveau titre, note l'écoute des artistes suivis qu'il crédite.
+    pub fn track_seen(&mut self, track: Option<&Track>, playing: bool) {
+        let Some(track) = track.filter(|_| playing) else { return };
+        if self.last_track.as_deref() == Some(track.video_id.as_str()) {
+            return;
+        }
+        self.last_track = Some(track.video_id.clone());
+        let ids: Vec<String> = crate::artists::credited(&track.artist, &self.library_artists)
+            .into_iter()
+            .map(|a| a.id.clone())
+            .collect();
+        for id in ids {
+            self.artists.note_played(&id);
+        }
     }
 
     fn open_artist(&mut self, info: ArtistInfo) {
         let Some(api) = self.api.clone() else { return };
         let id = info.id.clone();
+        self.artists.note_played(&id);
         self.artist = Some(ArtistState {
             info,
             loading: true,
@@ -528,6 +554,9 @@ impl App {
     /// Lance `tracks` à partir de `start`, en retenant d'où ils viennent.
     fn play(&mut self, source: Option<Collection>, tracks: Vec<Track>, start: usize) {
         if let Some(c) = &source {
+            if let Collection::Artist(a) = c {
+                self.artists.note_played(&a.id);
+            }
             self.remember(c.clone());
         }
         self.player.send(Command::SetSource(source));
@@ -637,11 +666,14 @@ impl App {
                     }
                 }
             }
-            UiMsg::LibraryArtists(result) => match result {
-                Ok(list) => self.library_artists = list,
-                // Les playlists signalent déjà les erreurs de bibliothèque : pas de second toast.
-                Err(e) => log::warn!("Artistes suivis : {e}"),
-            },
+            UiMsg::LibraryArtists(result) => {
+                self.artists_loading = false;
+                match result {
+                    Ok(list) => self.library_artists = list,
+                    // Les playlists signalent déjà les erreurs de bibliothèque : pas de second toast.
+                    Err(e) => log::warn!("Artistes suivis : {e}"),
+                }
+            }
             UiMsg::Artist { id, result } => {
                 let Some(state) = self.artist.as_mut().filter(|s| s.info.id == id) else { return };
                 state.loading = false;
@@ -764,10 +796,8 @@ impl App {
                             format!("Tu ne suis plus « {name} »")
                         };
                         self.toast(ToastKind::Success, msg);
-                        // La Bibliothèque reflète le changement.
-                        if let Some(api) = self.api.clone() {
-                            self.spawn(async move { UiMsg::LibraryArtists(api.library_artists().await) });
-                        }
+                        // L'onglet Artistes reflète le changement.
+                        self.reload_artists();
                     }
                     Err(e) => {
                         // Retour à l'état d'avant la bascule optimiste.
@@ -802,6 +832,9 @@ impl App {
             Action::Navigate(v) => {
                 if v == View::Liked && self.liked.is_empty() && !self.liked_loading {
                     self.reload_liked();
+                }
+                if v == View::Artists && self.library_artists.is_empty() && !self.artists_loading {
+                    self.reload_artists();
                 }
                 if v == View::Search && self.search.results.is_none() && self.search.query.is_empty() {
                     self.search.focus_search = true;
@@ -938,6 +971,8 @@ impl App {
                 self.liked_ids.clear();
                 self.history.clear();
                 self.searches.clear();
+                self.artists.clear_played();
+                self.last_track = None;
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;

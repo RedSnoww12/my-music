@@ -382,6 +382,19 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     response
 }
 
+/// Pastille d'information non cliquable (« 24 suivis ») : texte violet sur
+/// fond violet sombre.
+pub fn pill(ui: &mut Ui, label: &str) -> Response {
+    let galley = line(ui.painter(), label, size::SMALL, weight::SEMIBOLD, theme::ACCENT, 400.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 28.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(14), theme::SELECTED);
+        painter.galley(rect.center() - galley.size() / 2.0, galley, theme::ACCENT);
+    }
+    response
+}
+
 /// Touche de clavier dessinée (« Ctrl », « Espace »…).
 pub fn keycap(ui: &mut Ui, key: &str) -> Response {
     let galley = line(ui.painter(), key, size::CAPTION, weight::SEMIBOLD, theme::TEXT, 200.0);

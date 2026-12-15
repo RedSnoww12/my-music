@@ -72,12 +72,14 @@ fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
             sleep: s.sleep,
         }
     };
+    app.track_seen(pv.current.as_ref(), pv.playing);
     if pv.playing || pv.sleep.is_some() {
         // Avance de la barre de progression, sans redessiner en continu.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    // Sur une liste de titres, Ctrl+F place le curseur dans « Filtrer » (voir `views::filter_field`).
-    let has_filter = matches!(app.view, View::Liked | View::Playlist(_) | View::Album(_));
+    // Sur une liste de titres et dans l'onglet Artistes, Ctrl+F place le curseur
+    // dans le champ de filtre (voir `views::filter_field` et `views::search_pill`).
+    let has_filter = matches!(app.view, View::Liked | View::Playlist(_) | View::Album(_) | View::Artists);
     handle_shortcuts(ui, &pv, has_filter, actions);
 
     if app.view == View::NowPlaying {
