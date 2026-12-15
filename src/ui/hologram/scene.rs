@@ -192,7 +192,7 @@ impl Frame<'_> {
 
     /// Pochette en lumière : les parties sombres disparaissent, les bords se
     /// défont en poussière, et les parties claires ressortent en relief. Elle
-    /// pivote lentement, et un rayon la redessine de bas en haut.
+    /// pivote lentement sur elle-même.
     #[allow(clippy::too_many_arguments)]
     fn art(
         &self,
@@ -216,7 +216,7 @@ impl Frame<'_> {
             const N: u32 = 36;
             let points: Vec<(Vec2, f32, f32)> = (0..(N + 1) * (N + 1))
                 .map(|i| vec2((i % (N + 1)) as f32, (i / (N + 1)) as f32) / N as f32 * 2.0 - Vec2::splat(1.0))
-                .map(|g| (g, shape.lum(g), shape.mask(g) * shape.fresh(g.y)))
+                .map(|g| (g, shape.lum(g), shape.mask(g)))
                 .collect();
             let flicker = 0.92 + 0.08 * noise(t * 7.0, 3.0);
             // Les couleurs se séparent un peu, et nettement pendant un parasite.
@@ -244,7 +244,6 @@ impl Frame<'_> {
                 pen.p.add(m);
             }
             scan_lines(pen, t);
-            self.sweep(pen, &shape, c);
         }
         self.contours(pen, &shape, c, z);
         self.dust(pen, &shape, near, c, z);
@@ -266,36 +265,6 @@ impl Frame<'_> {
                 (pen.at(p.x, p.y), glowing(blend(c, WHITE, 0.35), a * pen.alpha))
             });
             ribbon(&mut m, line, 1.0);
-        }
-        pen.p.add(m);
-    }
-
-    /// Rayon qui monte et redessine la pochette : un trait vif qui suit le
-    /// relief, et sa traîne de lumière dessous.
-    fn sweep(&self, pen: &Pen, shape: &Relief, c: Light) {
-        const COLS: u32 = 48;
-        const TRAIL: [(f32, f32); 4] = [(0.0, 0.5), (0.05, 0.22), (0.16, 0.08), (0.36, 0.0)];
-        let y = sweep_y(self.t);
-        if y.abs() > 1.0 {
-            return;
-        }
-        let spot = |i: u32, dy: f32| {
-            let g = vec2(i as f32 / COLS as f32 * 2.0 - 1.0, (y + dy).min(1.0));
-            let (lum, side) = (shape.lum(g), 1.0 - g.x.powi(6));
-            let p = shape.place(g, lum, 14.0);
-            (pen.at(p.x, p.y), (0.3 + 0.7 * shape.mask(g)) * side * (1.0 - y.powi(8)) * pen.alpha)
-        };
-        let mut m = Mesh::default();
-        for (dy, a) in TRAIL {
-            for i in 0..=COLS {
-                let (p, k) = spot(i, dy);
-                m.colored_vertex(p, glowing(c, a * k));
-            }
-        }
-        sheet(&mut m, COLS, TRAIL.len() as u32 - 1);
-        for (w, tint, a) in [(7.0, c, 0.35), (2.0, blend(c, WHITE, 0.75), 0.95)] {
-            let line = (0..=COLS).map(|i| spot(i, 0.0)).map(|(p, k)| (p, glowing(tint, a * k)));
-            ribbon(&mut m, line, w * pen.s.max(0.5));
         }
         pen.p.add(m);
     }
@@ -423,14 +392,8 @@ fn wave_radius(q: f32) -> f32 {
     125.0 + 290.0 * q
 }
 
-/// Durée d'un passage du rayon, et d'un cycle de parasites, en secondes.
-const SWEEP: f32 = 3.4;
+/// Durée d'un cycle de parasites, en secondes.
 const BURST: f32 = 4.7;
-
-/// Hauteur du rayon, de 1 (bas de la pochette) à -1 (haut), et un peu au-delà.
-fn sweep_y(t: f32) -> f32 {
-    1.15 - 2.5 * (t / SWEEP).fract()
-}
 
 /// Parasite en cours : un numéro qui change plusieurs fois pendant les
 /// quelques dixièmes de seconde qu'il dure.
@@ -484,12 +447,6 @@ impl Relief<'_> {
         // Ce qui est plus près de nous est plus grand.
         let near = 900.0 / (900.0 - (depth * cos - x * sin));
         vec2((x * cos + depth * sin) * near, y * near + ART_BOTTOM - ART / 2.0)
-    }
-
-    /// Éclat à la hauteur `y` : vif au passage du rayon, puis il retombe.
-    fn fresh(&self, y: f32) -> f32 {
-        let since = (y - sweep_y(self.t)).rem_euclid(2.5) / 2.5;
-        0.76 + 0.24 * (-since * 2.6).exp()
     }
 
     /// Opacité : pleine au milieu, bord irrégulier qui se défait.
