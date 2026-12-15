@@ -61,11 +61,7 @@ impl Config {
     }
 
     pub fn load(dir: &Path) -> Self {
-        std::fs::read_to_string(Self::path(dir))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .map(Self::migrate)
-            .unwrap_or_default()
+        crate::paths::read_json(&Self::path(dir)).map(Self::migrate).unwrap_or_default()
     }
 
     /// Convertit une seule fois le volume d'une ancienne config, pour que le
@@ -79,14 +75,7 @@ impl Config {
     }
 
     pub fn save(&self, dir: &Path) {
-        match serde_json::to_string_pretty(self) {
-            Ok(s) => {
-                if let Err(e) = std::fs::write(Self::path(dir), s) {
-                    log::warn!("Impossible d'enregistrer la config : {e}");
-                }
-            }
-            Err(e) => log::warn!("Config non sérialisable : {e}"),
-        }
+        crate::paths::write_json(&Self::path(dir), self);
     }
 }
 
@@ -114,6 +103,40 @@ mod tests {
             let again = load(&serde_json::to_string(&cfg).unwrap());
             assert_eq!(again.volume, cfg.volume);
         }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("my-music-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn save_replaces_the_file_instead_of_rewriting_it() {
+        let dir = temp_dir("config-atomic");
+        Config { volume: 0.25, ..Config::default() }.save(&dir);
+        // Second nom du même fichier : son contenu changerait si les réglages
+        // étaient réécrits sur place, donc perdus en cas de coupure.
+        let old = dir.join("old.json");
+        std::fs::hard_link(Config::path(&dir), &old).unwrap();
+        let before = std::fs::read(&old).unwrap();
+
+        Config { volume: 0.5, ..Config::default() }.save(&dir);
+
+        assert_eq!(std::fs::read(&old).unwrap(), before);
+        assert_eq!(Config::load(&dir).volume, 0.5);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn indented_file_from_previous_versions_is_still_read() {
+        let dir = temp_dir("config-indented");
+        let cfg = Config { volume: 0.25, radio: false, ..Config::default() };
+        std::fs::write(Config::path(&dir), serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+        let cfg = Config::load(&dir);
+        assert_eq!(cfg.volume, 0.25);
+        assert!(!cfg.radio);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
