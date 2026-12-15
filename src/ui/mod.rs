@@ -421,6 +421,9 @@ pub fn track_row(
             .max_rect(rect.shrink2(vec2(ROW_PAD, 5.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    // Espacement du thème, pas celui de l'appelant : la file le met à 0 pour
+    // coller sa poignée, ce qui collait la pochette au titre.
+    child.spacing_mut().item_spacing.x = ui.ctx().global_style().spacing.item_spacing.x;
     let mut play = false;
     if let Some(n) = number {
         let (cell, _) = child.allocate_exact_size(vec2(NUM_W, 28.0), Sense::hover());
