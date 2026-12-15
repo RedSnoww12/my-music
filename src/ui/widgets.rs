@@ -107,14 +107,8 @@ pub fn button_sized(
     response
 }
 
-/// Bouton rond avec une seule icône (44 px, fond au survol).
-/// `active` colore l'icône en violet (aléatoire activé…), `filled` utilise
-/// la variante pleine de l'icône.
-pub fn icon_button(ui: &mut Ui, icon: &str, active: bool, filled: bool, tip: &str) -> Response {
-    icon_button_sized(ui, icon, active, filled, tip, 44.0)
-}
-
-/// [`icon_button`] de taille `diameter`.
+/// Bouton rond de taille `diameter` avec une seule icône (fond au survol).
+/// `active` colore l'icône en violet, `filled` utilise sa variante pleine.
 pub fn icon_button_sized(
     ui: &mut Ui,
     icon: &str,
@@ -139,62 +133,6 @@ pub fn icon_button_sized(
         );
     }
     response.on_hover_text(tip)
-}
-
-/// Bouton rond plein (lecture) : fond `fill`, icône `color`.
-pub fn round_button(
-    ui: &mut Ui,
-    icon: &str,
-    fill: Color32,
-    color: Color32,
-    diameter: f32,
-    tip: &str,
-) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let t = hover_t(ui, &response);
-        let painter = ui.painter();
-        let r = diameter / 2.0 * (1.0 + 0.04 * t);
-        painter.circle_filled(rect.center(), r, mix(fill, Color32::WHITE, 0.15 * t));
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            icon,
-            FontId::new(diameter * 0.42, egui::FontFamily::Name(theme::ICON_FILL_FAMILY.into())),
-            color,
-        );
-    }
-    response.on_hover_text(tip)
-}
-
-// ---------------------------------------------------------------------------
-// Navigation
-
-/// Entrée de la barre latérale : icône facultative et libellé alignés à
-/// gauche, fond violet sombre si `selected`.
-pub fn nav_item(ui: &mut Ui, icon: Option<&str>, label: &str, selected: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let t = hover_t(ui, &response);
-        let fill = if selected { theme::SELECTED } else { mix(Color32::TRANSPARENT, theme::HOVER, t) };
-        let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(theme::RADIUS_M), fill);
-        let color = if selected { theme::TEXT } else { mix(theme::MUTED, theme::TEXT, t) };
-        let mut x = rect.left() + 14.0;
-        if let Some(icon) = icon {
-            painter.text(
-                pos2(x, rect.center().y),
-                Align2::LEFT_CENTER,
-                icon,
-                FontId::new(size::ICON, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-                if selected { theme::ACCENT } else { color },
-            );
-            x += size::ICON + 14.0;
-        }
-        let galley = line(painter, label, size::LABEL, weight::MEDIUM, color, rect.right() - x - 10.0);
-        painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
-    }
-    response
 }
 
 /// Texte sur une seule ligne, coupé avec « … » au-delà de `max_width`,
@@ -282,84 +220,6 @@ pub fn slider(ui: &mut Ui, value: f32, width: f32, fill: Color32, enabled: bool)
 }
 
 // ---------------------------------------------------------------------------
-// Carte
-
-/// Résultat d'une [`card`].
-pub struct CardOutput {
-    /// Clic sur la carte : ouvrir.
-    pub open: bool,
-    /// Clic sur le bouton ▶ qui apparaît au survol : lire.
-    pub play: bool,
-}
-
-/// Largeur des cartes de pochettes.
-pub const CARD_W: f32 = 168.0;
-
-/// Carte : pochette, titre, sous-titre. `round` : pochette ronde (artiste),
-/// texte centré. Un bouton ▶ apparaît au survol si `playable`.
-pub fn card(
-    ui: &mut Ui,
-    title: &str,
-    subtitle: &str,
-    thumb: Option<&str>,
-    round: bool,
-    playable: bool,
-) -> CardOutput {
-    let pad = 10.0;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(CARD_W + 2.0 * pad, CARD_W + 2.0 * pad + 46.0), Sense::click());
-    let mut out = CardOutput { open: false, play: false };
-    if !ui.is_rect_visible(rect) {
-        return out;
-    }
-    let t = hover_t(ui, &response);
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(theme::RADIUS_L),
-        mix(Color32::TRANSPARENT, theme::HOVER, t),
-    );
-    let inner = rect.shrink(pad);
-    let cover_rect = Rect::from_min_size(inner.min, Vec2::splat(CARD_W));
-    let radius = if round { CARD_W / 2.0 } else { f32::from(theme::RADIUS_M) };
-    let mut child =
-        ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(if round {
-            egui::Align::Center
-        } else {
-            egui::Align::Min
-        })));
-    let big = thumb.map(|u| crate::api::resize_google_thumb(u, 300));
-    super::rounded_cover(&mut child, big.as_deref(), CARD_W, radius);
-    child.add_space(4.0);
-    child.add(egui::Label::new(theme::text(title, size::BODY_L, weight::SEMIBOLD)).truncate());
-    child.add(
-        egui::Label::new(theme::text(subtitle, size::SMALL, weight::REGULAR).color(theme::MUTED)).truncate(),
-    );
-
-    let mut play_clicked = false;
-    if playable && t > 0.0 {
-        let d = 44.0;
-        let offset = 6.0 * (1.0 - t);
-        let center = cover_rect.right_bottom() - vec2(d / 2.0 + 8.0, d / 2.0 + 8.0 - offset);
-        let play_rect = Rect::from_center_size(center, Vec2::splat(d));
-        let play = ui.interact(play_rect, response.id.with("play"), Sense::click());
-        let painter = ui.painter();
-        painter.circle_filled(center + vec2(0.0, 3.0), d / 2.0, Color32::from_black_alpha((60.0 * t) as u8));
-        painter.circle_filled(center, d / 2.0, theme::ACCENT.gamma_multiply(t));
-        painter.text(
-            center,
-            Align2::CENTER_CENTER,
-            theme::icon::PLAY,
-            FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FILL_FAMILY.into())),
-            theme::ON_ACCENT.gamma_multiply(t),
-        );
-        play_clicked = play.clicked();
-    }
-    out.play = play_clicked;
-    out.open = response.clicked() && !play_clicked;
-    out
-}
-
-// ---------------------------------------------------------------------------
 // Puces, touches, états vides et blocs de chargement
 
 /// Puce cliquable (filtre, onglet) : violette si `selected`.
@@ -415,54 +275,6 @@ pub fn keycap(ui: &mut Ui, key: &str) -> Response {
     response
 }
 
-/// État vide centré : icône dans un rond violet, titre, texte et un bouton
-/// facultatif `(icône, libellé)`. Renvoie `true` si on a cliqué le bouton.
-pub fn empty_state(ui: &mut Ui, icon: &str, title: &str, text: &str, action: Option<(&str, &str)>) -> bool {
-    let width = ui.available_width();
-    let text_w = width.min(360.0);
-    let painter = ui.painter();
-    let title_g = line(painter, title, size::TITLE - 2.0, weight::BOLD, theme::TEXT, width);
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(FontId::proportional(size::BODY), theme::MUTED),
-    );
-    job.wrap.max_width = text_w;
-    job.halign = egui::Align::Center;
-    let text_g = painter.layout_job(job);
-    let (circle, button_h) = (72.0, if action.is_some() { 40.0 + 16.0 } else { 0.0 });
-    let height = 48.0 + circle + 18.0 + title_g.size().y + 6.0 + text_g.size().y + button_h + 24.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let cx = rect.center().x;
-    let mut y = rect.top() + 48.0;
-    let painter = ui.painter();
-    painter.circle_filled(pos2(cx, y + circle / 2.0), circle / 2.0, theme::ACCENT.gamma_multiply(0.16));
-    painter.text(
-        pos2(cx, y + circle / 2.0),
-        Align2::CENTER_CENTER,
-        icon,
-        FontId::new(32.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-        theme::ACCENT,
-    );
-    y += circle + 18.0;
-    let title_h = title_g.size().y;
-    painter.galley(pos2(cx - title_g.size().x / 2.0, y), title_g, theme::TEXT);
-    y += title_h + 6.0;
-    // Le texte est centré dans sa boîte de largeur `text_w`.
-    let text_h = text_g.size().y;
-    painter.galley(pos2(cx, y), text_g, theme::MUTED);
-    y += text_h + 16.0;
-    let Some((icon, label)) = action else { return false };
-    let mut clicked = false;
-    let area = Rect::from_min_max(pos2(rect.left(), y), pos2(rect.right(), y + 40.0));
-    ui.scope_builder(
-        egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Center)),
-        |ui| {
-            clicked = button(ui, Kind::Primary, Some(icon), label, true).clicked();
-        },
-    );
-    clicked
-}
-
 /// Largeurs des barres des blocs de chargement, pour varier les lignes.
 const SKELETON_WIDTHS: [f32; 5] = [0.62, 0.45, 0.7, 0.52, 0.38];
 
@@ -493,40 +305,6 @@ pub fn skeleton_rows(ui: &mut Ui, count: usize) {
         let dur = Rect::from_min_size(pos2(rect.right() - 70.0, rect.center().y - 4.5), vec2(34.0, 9.0));
         painter.rect_filled(dur, CornerRadius::same(4), theme::HOVER);
     }
-}
-
-/// `count` cartes en cours de chargement, de la taille des [`card`].
-pub fn skeleton_cards(ui: &mut Ui, count: usize, round: bool) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for i in 0..count {
-            let pad = 10.0;
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(CARD_W + 2.0 * pad, CARD_W + 2.0 * pad + 46.0), Sense::hover());
-            if !ui.is_rect_visible(rect) {
-                continue;
-            }
-            let painter = ui.painter();
-            let cover = Rect::from_min_size(rect.min + vec2(pad, pad), Vec2::splat(CARD_W));
-            let radius = if round { CARD_W / 2.0 } else { f32::from(theme::RADIUS_M) };
-            painter.rect_filled(cover, CornerRadius::same(radius as u8), theme::HOVER);
-            let w = CARD_W * SKELETON_WIDTHS[i % SKELETON_WIDTHS.len()];
-            let x = if round { cover.center().x - w / 2.0 } else { cover.left() };
-            let y = cover.bottom() + 12.0;
-            painter.rect_filled(
-                Rect::from_min_size(pos2(x, y), vec2(w, 11.0)),
-                CornerRadius::same(5),
-                theme::SKELETON,
-            );
-            let w2 = w * 0.6;
-            let x2 = if round { cover.center().x - w2 / 2.0 } else { cover.left() };
-            painter.rect_filled(
-                Rect::from_min_size(pos2(x2, y + 19.0), vec2(w2, 9.0)),
-                CornerRadius::same(4),
-                theme::HOVER,
-            );
-        }
-    });
 }
 
 #[cfg(test)]

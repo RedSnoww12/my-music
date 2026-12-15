@@ -57,6 +57,8 @@ mod tests {
             album: None,
             duration: Some(200),
             thumbnail: None,
+            artist_id: None,
+            album_id: None,
         }
     }
 

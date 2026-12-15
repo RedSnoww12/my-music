@@ -1,124 +1,190 @@
-//! Barre latérale : deux panneaux arrondis, la navigation en haut et les
-//! playlists de la bibliothèque (avec miniatures) en dessous.
+//! Barre latérale : les pages, puis les playlists de la bibliothèque. Les
+//! réglages sont à côté du logo. Dans une petite fenêtre, elle se réduit à
+//! une colonne d'icônes et de pochettes.
 
+use super::kit::{self, Btn};
 use super::theme::{self, icon, size, weight};
-use super::widgets;
-use crate::api::PlaylistInfo;
+use super::{rounded_cover, widgets};
 use crate::app::{Action, App, UpdateStatus, View};
-use egui::{Align2, Color32, CornerRadius, FontId, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
 
-pub fn draw(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
-    panel(egui::Margin { left: 10, right: 10, top: 18, bottom: 10 }).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 2.0;
-        logo(ui);
-        ui.add_space(14.0);
+pub const W: f32 = 248.0;
+pub const COMPACT_W: f32 = 68.0;
 
-        let entries = [
-            (View::Home, icon::HOUSE, "Accueil"),
-            (View::Search, icon::MAGNIFYING_GLASS, "Rechercher"),
-            (View::Library, icon::BOOKS, "Bibliothèque"),
-            (View::Artists, icon::MICROPHONE_STAGE, "Artistes"),
-            (View::Liked, icon::HEART, "Titres aimés"),
-            (View::Queue, icon::QUEUE, "File d'attente"),
-            (View::Settings, icon::GEAR_SIX, "Réglages"),
-        ];
-        for (view, ic, label) in entries {
-            let selected = app.view == view;
-            if widgets::nav_item(ui, Some(ic), label, selected).clicked() {
-                actions.push(Action::Navigate(view));
-            }
+const NAV: [(View, &str, &str); 5] = [
+    (View::Home, icon::HOUSE, "Accueil"),
+    (View::Search, icon::MAGNIFYING_GLASS, "Rechercher"),
+    (View::Library, icon::BOOKS, "Bibliothèque"),
+    (View::Artists, icon::MICROPHONE_STAGE, "Artistes"),
+    (View::Liked, icon::HEART, "Titres aimés"),
+];
+
+pub fn draw(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec<Action>) {
+    let nav_h =
+        if compact { 12.0 + NAV.len() as f32 * 42.0 + 10.0 } else { 58.0 + NAV.len() as f32 * 40.0 + 8.0 };
+    let top = rect.with_max_y(rect.top() + nav_h);
+    let mut lists = rect.with_min_y(top.bottom() + theme::GAP);
+    if !compact && app.update.is_some() {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lists));
+        update(app, &mut child, actions);
+        lists.set_top(child.min_rect().bottom() + theme::GAP);
+    }
+    for r in [top, lists] {
+        ui.painter().rect_filled(r, theme::RADIUS_XL, theme::PANEL);
+    }
+
+    let mut y = top.top() + 12.0;
+    if !compact {
+        logo(ui, pos2(top.left() + 18.0, top.top() + 13.0));
+        let gear = Rect::from_center_size(pos2(top.right() - 28.0, top.top() + 29.0), Vec2::splat(36.0));
+        settings(app, ui, gear, actions);
+        y = top.top() + 58.0;
+    }
+    for (view, ic, label) in NAV {
+        let h = if compact { 42.0 } else { 40.0 };
+        let r = Rect::from_min_size(pos2(rect.left() + 8.0, y), vec2(rect.width() - 16.0, h - 2.0));
+        if nav(ui, r, ic, label, app.view == view, compact).clicked() {
+            actions.push(Action::Navigate(view));
         }
+        y += h;
+    }
 
-        if let Some(update) = &app.update {
-            ui.add_space(10.0);
-            update_banner(
-                ui,
-                &update.version,
-                &update.url,
-                update.install.is_some(),
-                &app.update_status,
-                actions,
-            );
+    playlists(app, ui, lists, compact, actions);
+}
+
+fn logo(ui: &Ui, min: egui::Pos2) {
+    let p = ui.painter();
+    let tile = Rect::from_min_size(min, Vec2::splat(32.0));
+    p.rect_filled(tile, theme::RADIUS_M, theme::ACCENT);
+    kit::glyph(p, tile.center(), icon::MUSIC_NOTES, 18.0, theme::ON_ACCENT, false);
+    let g = kit::line(p, "My Music", size::SUBTITLE, weight::EXTRABOLD, theme::TEXT, 140.0);
+    p.galley(pos2(tile.right() + 12.0, tile.center().y - g.size().y / 2.0), g, theme::TEXT);
+}
+
+fn settings(app: &App, ui: &Ui, rect: Rect, actions: &mut Vec<Action>) {
+    let r = ui.interact(rect, egui::Id::unique("settings"), Sense::click());
+    let o = Btn { active: app.view == View::Settings, ..Btn::default() };
+    if kit::icon_btn_at(ui, rect, r, icon::GEAR_SIX, "Réglages", o).clicked() {
+        actions.push(Action::Navigate(View::Settings));
+    }
+}
+
+/// La loupe pleine est illisible : elle reste au trait.
+fn view_fill(ic: &str) -> bool {
+    ic != icon::MAGNIFYING_GLASS
+}
+
+fn nav(ui: &Ui, rect: Rect, ic: &str, label: &str, on: bool, compact: bool) -> egui::Response {
+    let r = ui.interact(rect, ui.scope_id().with(("nav", label)), Sense::click());
+    kit::named(&r, label);
+    let t = kit::hover_t(ui, &r);
+    let p = ui.painter();
+    let fill = if on { theme::SELECTED } else { kit::mix(Color32::TRANSPARENT, theme::HOVER, t) };
+    p.rect_filled(rect, theme::RADIUS_M, fill);
+    let color = if on { theme::TEXT } else { kit::mix(theme::MUTED, theme::TEXT, t) };
+    let x = if compact { rect.center().x } else { rect.left() + 22.0 };
+    let ink = if on { theme::ACCENT } else { color };
+    kit::glyph(p, pos2(x, rect.center().y), ic, size::ICON, ink, on && view_fill(ic));
+    kit::focus_ring(ui, &r, rect.shrink(1.0), theme::RADIUS_M);
+    if compact {
+        return r.on_hover_text(label);
+    }
+    let g = kit::line(p, label, size::BODY_L, weight::MEDIUM, color, rect.width() - 50.0);
+    p.galley(pos2(rect.left() + 44.0, rect.center().y - g.size().y / 2.0), g, color);
+    r
+}
+
+fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec<Action>) {
+    let mut inner = rect.shrink2(vec2(8.0, 10.0));
+    if compact {
+        // Pas de place à côté du logo : les réglages vont tout en bas.
+        let gear = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 26.0), Vec2::splat(36.0));
+        settings(app, ui, gear, actions);
+        inner.set_bottom(gear.top() - 6.0);
+        if app.update.is_some() {
+            let spot = gear.translate(vec2(0.0, -40.0));
+            let r = ui.interact(spot, egui::Id::unique("update"), Sense::click());
+            let o = Btn { active: true, ..Btn::default() };
+            let r = kit::icon_btn_at(ui, spot, r, icon::ARROW_CIRCLE_UP, "Nouvelle version disponible", o);
+            egui::Popup::menu(&r)
+                .align(egui::RectAlign::RIGHT_END)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_width(W);
+                    update(app, ui, actions);
+                });
+            inner.set_bottom(spot.top() - 6.0);
         }
-    });
-
-    ui.add_space(theme::GAP);
-
-    panel(egui::Margin { left: 10, right: 6, top: 16, bottom: 10 }).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.set_min_height(ui.available_height());
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(theme::text("TES PLAYLISTS", size::CAPTION, weight::SEMIBOLD).color(theme::MUTED));
-        });
-        ui.add_space(6.0);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for p in &app.library {
-                let selected = app.view == View::Playlist(p.id.clone());
-                if playlist_item(ui, p, selected).clicked() {
-                    actions.push(Action::OpenPlaylist(p.clone()));
+    } else {
+        let g =
+            kit::line(ui.painter(), "Playlists", size::SMALL, weight::SEMIBOLD, theme::MUTED, inner.width());
+        ui.painter().galley(inner.min + vec2(10.0, 4.0), g, theme::MUTED);
+        inner.set_top(inner.top() + 30.0);
+    }
+    let h = if compact { 48.0 } else { 50.0 };
+    let mut ui = super::child(ui, inner);
+    egui::ScrollArea::vertical().id_salt("playlists").auto_shrink([false, false]).show(&mut ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if app.library.is_empty() && app.library_loading {
+            for _ in 0..6 {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+                let c = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 19.0), Vec2::splat(38.0));
+                ui.painter().rect_filled(c, theme::RADIUS_S, theme::HOVER);
+                if !compact {
+                    let b = Rect::from_min_size(c.right_center() + vec2(12.0, -5.0), vec2(110.0, 10.0));
+                    ui.painter().rect_filled(b, 5, theme::HOVER);
                 }
             }
-        });
+        } else if app.library.is_empty() && !compact {
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let text = theme::text("Aucune playlist.", size::SMALL, weight::REGULAR);
+                ui.label(text.color(theme::MUTED));
+            });
+        }
+        for p in &app.library {
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+            kit::named(&resp, &p.title);
+            if !ui.is_rect_visible(r) {
+                continue;
+            }
+            let on = app.view == View::Playlist(p.id.clone());
+            let t = kit::hover_t(ui, &resp);
+            let fill = if on { theme::SELECTED } else { kit::mix(Color32::TRANSPARENT, theme::HOVER, t) };
+            ui.painter().rect_filled(r.shrink2(vec2(0.0, 1.0)), theme::RADIUS_M, fill);
+            let c = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 19.0), Vec2::splat(38.0));
+            let mut cover = ui.new_child(egui::UiBuilder::new().max_rect(c));
+            rounded_cover(&mut cover, p.thumbnail.as_deref(), 38.0, f32::from(theme::RADIUS_S));
+            kit::focus_ring(ui, &resp, r.shrink(2.0), theme::RADIUS_M);
+            if compact {
+                resp.clone().on_hover_text(&p.title);
+            } else {
+                let x = c.right() + 10.0;
+                let w = r.right() - 8.0 - x;
+                let color = if on { theme::ACCENT } else { theme::TEXT };
+                let painter = ui.painter();
+                let title = widgets::line(painter, &p.title, size::BODY, weight::MEDIUM, color, w);
+                let cut = title.elided;
+                let sub = p.subtitle.rsplit(" • ").next().unwrap_or_default();
+                let sub = widgets::line(painter, sub, size::CAPTION, weight::REGULAR, theme::MUTED, w);
+                let y = r.center().y - (title.size().y + sub.size().y) / 2.0;
+                let th = title.size().y;
+                painter.galley(pos2(x, y), title, color);
+                painter.galley(pos2(x, y + th), sub, theme::MUTED);
+                if cut {
+                    resp.clone().on_hover_text(&p.title);
+                }
+            }
+            if resp.clicked() {
+                actions.push(Action::OpenPlaylist(p.clone()));
+            }
+        }
     });
 }
 
-fn panel(margin: egui::Margin) -> egui::Frame {
-    egui::Frame::new().fill(theme::PANEL).corner_radius(theme::RADIUS_XL).inner_margin(margin)
-}
-
-/// Logo : note de musique sur un carré violet, puis le nom.
-fn logo(ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
-        ui.painter().rect_filled(rect, theme::RADIUS_M, theme::ACCENT);
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            icon::MUSIC_NOTES,
-            FontId::new(18.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-            theme::ON_ACCENT,
-        );
-        ui.add_space(4.0);
-        ui.label(theme::text("My Music", size::SUBTITLE, weight::EXTRABOLD));
-    });
-}
-
-/// Playlist de la barre latérale : miniature 42 px, nom et description.
-fn playlist_item(ui: &mut Ui, p: &PlaylistInfo, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let t = widgets::hover_t(ui, &response);
-    let fill = if selected { theme::SELECTED } else { widgets::mix(Color32::TRANSPARENT, theme::HOVER, t) };
-    ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_M), fill);
-
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(8.0, 6.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    super::rounded_cover(&mut child, p.thumbnail.as_deref(), 42.0, f32::from(theme::RADIUS_S));
-    child.add_space(4.0);
-    let x = child.cursor().left();
-    let width = rect.right() - 8.0 - x;
-    let painter = ui.painter();
-    let title_color = if selected { theme::ACCENT } else { theme::TEXT };
-    let title = widgets::line(painter, &p.title, size::BODY, weight::SEMIBOLD, title_color, width);
-    let sub = (!p.subtitle.is_empty())
-        .then(|| widgets::line(painter, &p.subtitle, size::CAPTION, weight::REGULAR, theme::MUTED, width));
-    let title_h = title.size().y;
-    let total = title_h + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
-    let y = rect.center().y - total / 2.0;
-    painter.galley(pos2(x, y), title, title_color);
-    if let Some(sub) = sub {
-        painter.galley(pos2(x, y + title_h + 2.0), sub, theme::MUTED);
-    }
-    response.on_hover_text(&p.title)
+fn update(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let Some(update) = &app.update else { return };
+    update_banner(ui, &update.version, &update.url, update.install.is_some(), &app.update_status, actions);
 }
 
 /// Bandeau « nouvelle version » : mise à jour sur place quand le format le
@@ -245,9 +311,7 @@ mod tests {
     fn update_banner_fits_the_sidebar() {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
-        // Largeur utile du panneau de navigation : largeur de la barre, moins
-        // sa marge de gauche et les marges intérieures du panneau.
-        let inner = super::super::SIDEBAR_W - theme::GAP - 20.0;
+        let inner = W;
         let progress = std::sync::Arc::new(crate::update::Progress::default());
         let cases = [
             ("installable", true, UpdateStatus::Idle),

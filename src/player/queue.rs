@@ -194,6 +194,8 @@ mod tests {
             album: None,
             duration: None,
             thumbnail: None,
+            artist_id: None,
+            album_id: None,
         }
     }
     fn ids(q: &Queue) -> Vec<&str> {

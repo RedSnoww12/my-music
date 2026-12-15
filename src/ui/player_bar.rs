@@ -1,192 +1,355 @@
-//! Lecteur flottant : une pilule posée en bas de la zone centrale.
-//! Pochette, titre, progression, ⏮ ⏯ ⏭, ♥ et un menu « ⋯ » qui regroupe
-//! aléatoire, répéter, radio, volume, file d'attente et playlists.
+//! Lecteur flottant en pilule : titre et artiste, commandes, volume, file
+//! d'attente et « ⋯ ». La page s'arrête au-dessus de lui.
 
+use super::kit::{self, Btn, Link};
 use super::theme::{self, icon, size, weight};
-use super::{PlayerView, widgets};
-use crate::api::format_duration;
+use super::{PlayerView, rounded_cover, widgets};
+use crate::api::{PlaylistInfo, Track, format_duration};
 use crate::app::{Action, App, View};
 use crate::player::Command;
 use crate::player::queue::Repeat;
 use crate::player::sleep::{PRESETS_MIN, SleepMode, SleepStatus, format_remaining};
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 use std::time::Duration;
 
-/// Hauteur de la pilule (marges comprises).
-const HEIGHT: f32 = 70.0;
-/// Écart entre la pilule et le bas de la zone centrale.
-const BOTTOM: f32 = 20.0;
+pub const HEIGHT: f32 = 78.0;
+/// En dessous, le curseur de volume passe dans une bulle.
+const WIDE: f32 = 780.0;
 
-/// Ombre portée de la pilule et de son menu.
-fn shadow() -> egui::Shadow {
-    egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(140) }
-}
+pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let p = ui.painter();
+    let shadow = egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(90) };
+    p.add(shadow.as_shape(rect, theme::RADIUS_PILL));
+    p.rect_filled(rect, theme::RADIUS_PILL, theme::FLOATING);
 
-/// Haut de la pilule dans `content` : ce qui flotte au-dessus (notifications,
-/// barre d'enregistrement) se pose plus haut.
-pub fn top(content: Rect) -> f32 {
-    content.bottom() - BOTTOM - HEIGHT
-}
+    let inner = rect.shrink2(vec2(12.0, 8.0));
+    let wide = inner.width() >= WIDE;
+    let right_w = if wide { 36.0 * 3.0 + 96.0 + 12.0 } else { 36.0 * 3.0 + 8.0 };
+    // Le titre prend tout ce que les commandes n'utilisent pas.
+    let center_w = (inner.width() * 0.39).clamp(204.0, 280.0);
+    let left_w = (inner.width() - right_w - 24.0 - center_w).clamp(170.0, 320.0);
+    // Commandes au centre du lecteur, ou du reste si la place manque.
+    let free = Rect::from_min_max(
+        pos2(inner.left() + left_w + 12.0, inner.top()),
+        pos2(inner.right() - right_w - 12.0, inner.bottom()),
+    );
+    let half = (inner.center().x - free.left()).min(free.right() - inner.center().x);
+    let center = if half > 150.0 {
+        Rect::from_center_size(inner.center(), vec2((half * 2.0).min(560.0), inner.height()))
+    } else {
+        free
+    };
 
-/// Dessine la pilule centrée en bas de `content` (la zone centrale).
-pub fn draw(app: &App, ctx: &egui::Context, content: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let width = (content.width() - 40.0).min(760.0);
-    let pos = pos2(content.center().x - width / 2.0, top(content));
-    egui::Area::new(egui::Id::unique("player_pill")).fixed_pos(pos).show(ctx, |ui| {
-        // Clic sur la pilule (hors boutons et curseur, ajoutés après et donc
-        // prioritaires) : ouvre « En lecture ».
-        if pv.current.is_some() {
-            let whole = Rect::from_min_size(pos, vec2(width, HEIGHT - 2.0));
-            let open = ui
-                .interact(whole, ui.scope_id().with("open_now_playing"), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if open.clicked() {
-                actions.push(Action::Navigate(View::NowPlaying));
-            }
+    track_info(app, ui, inner.with_max_x(inner.left() + left_w), pv, actions);
+    let transport = Rect::from_min_size(center.min, vec2(center.width(), 40.0));
+    controls(ui, transport, pv, 40.0, 34.0, actions);
+    progress(ui, center.with_min_y(center.bottom() - 18.0), pv, theme::ACCENT, actions);
+
+    let mut right = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner.with_min_x(inner.right() - right_w))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    right.spacing_mut().item_spacing.x = 4.0;
+    more(app, &mut right, pv, actions);
+    let side = ui.ctx().content_rect().width() >= super::SIDE_QUEUE;
+    let on = if side { app.queue_open } else { app.view == View::Queue };
+    let tip = format!("File d'attente ({})", app.queue_cache.1.len());
+    if kit::icon_btn(&mut right, icon::QUEUE, &tip, Btn { active: on, ..Btn::default() }).clicked() {
+        match (side, on) {
+            (true, _) => app.queue_open = !app.queue_open,
+            (false, true) => actions.push(Action::Back),
+            (false, false) => actions.push(Action::Navigate(View::Queue)),
         }
-        egui::Frame::new()
-            .fill(theme::FLOATING)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(theme::RADIUS_PILL)
-            .shadow(shadow())
-            .inner_margin(egui::Margin { left: 8, right: 10, top: 8, bottom: 8 })
-            .show(ui, |ui| {
-                ui.set_width(width - 20.0);
-                ui.set_height(HEIGHT - 18.0);
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.horizontal_centered(|ui| pill(app, ui, pv, actions));
-            });
-    });
+    }
+    volume(&mut right, pv, wide, actions);
 }
 
-fn pill(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+/// Pochette (ouvre « En lecture »), titre, artiste cliquable et ♥.
+fn track_info(app: &App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let cover = Rect::from_min_size(pos2(rect.left(), rect.center().y - 27.0), Vec2::splat(54.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cover));
     let thumb = pv.current.as_ref().and_then(|t| t.thumbnail.as_deref());
-    super::rounded_cover(ui, thumb, 52.0, f32::from(theme::RADIUS_L));
+    rounded_cover(&mut child, thumb, 54.0, f32::from(theme::RADIUS_M));
+    let x = cover.right() + 12.0;
+    let w = rect.right() - x - 40.0;
+    let Some(track) = &pv.current else {
+        let g =
+            kit::line(ui.painter(), "Rien en lecture", size::BODY, weight::MEDIUM, theme::MUTED, w + 40.0);
+        ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, theme::MUTED);
+        return;
+    };
+    // Pochette et titre ouvrent « En lecture » ; l'artiste ouvre sa page.
+    let zone = Rect::from_min_max(cover.min, pos2(x + w, rect.center().y));
+    let hit = zone.union(cover);
+    let r = ui.interact(hit, ui.scope_id().with("open_np"), Sense::click());
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    kit::named(&r, "Ouvrir En lecture");
+    let t = kit::hover_t(ui, &r);
+    if t > 0.0 {
+        ui.painter().rect_filled(cover, theme::RADIUS_M, Color32::from_black_alpha((130.0 * t) as u8));
+        kit::glyph(
+            ui.painter(),
+            cover.center(),
+            icon::CARET_UP,
+            22.0,
+            Color32::WHITE.gamma_multiply(t),
+            false,
+        );
+    }
+    kit::focus_ring(ui, &r, cover, theme::RADIUS_M);
+    let g = kit::line(ui.painter(), &track.title, size::BODY_L, weight::SEMIBOLD, theme::TEXT, w);
+    let cut = g.elided;
+    ui.painter().galley(pos2(x, rect.center().y - g.size().y - 0.5), g, theme::TEXT);
+    let r = if cut { r.on_hover_text(&track.title) } else { r };
+    if r.clicked() {
+        actions.push(Action::Navigate(View::NowPlaying));
+    }
+    let y = rect.center().y + 2.0;
+    if let Some(err) = &pv.error {
+        let g = kit::line(ui.painter(), "Lecture impossible", size::SMALL, weight::MEDIUM, theme::DANGER, w);
+        let r = Rect::from_min_size(pos2(x, y), g.size());
+        ui.painter().galley(r.min, g, theme::DANGER);
+        ui.interact(r, ui.scope_id().with("p_err"), Sense::hover()).on_hover_text(err);
+    } else {
+        let o = Link { size: size::SMALL, color: theme::MUTED, max_w: w, on: track.artist_id.is_some() };
+        if kit::link_at(ui, ui.scope_id().with("p_artist"), pos2(x, y), &track.artist, o).clicked() {
+            actions.push(Action::OpenArtistOf(track.clone()));
+        }
+    }
+    let c = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(34.0));
+    let b = ui.interact(c, ui.scope_id().with("p_like"), Sense::click());
+    like(app, ui, c, b, track, actions);
+}
 
-    // Boutons à droite : 4 de 44 px + lecture.
-    let buttons_w = 5.0 * 44.0 + 5.0 * ui.spacing().item_spacing.x;
-    let info_w = (ui.available_width() - buttons_w).max(80.0);
-    ui.add_space(4.0);
-    info(ui, pv, info_w - 4.0, actions);
+pub fn like(app: &App, ui: &Ui, rect: Rect, r: egui::Response, track: &Track, actions: &mut Vec<Action>) {
+    let liked = app.liked.ids.contains(&track.video_id);
+    let tip = if liked { "Retirer des titres aimés" } else { "J'aime" };
+    let o = Btn { active: liked, filled: liked, d: rect.width(), ..Btn::default() };
+    if kit::icon_btn_at(ui, rect, r, icon::HEART, tip, o).clicked() {
+        actions.push(Action::SetLiked(track.clone(), !liked));
+    }
+}
 
-    if widgets::icon_button(ui, icon::SKIP_BACK, false, true, "Précédent (Ctrl+←)").clicked() {
+/// Aléatoire, précédent, lecture, suivant, répéter, centrés dans `rect`.
+pub fn controls(ui: &mut Ui, rect: Rect, pv: &PlayerView, play: f32, small: f32, actions: &mut Vec<Action>) {
+    let gap = if play > 50.0 { 14.0 } else { 6.0 };
+    let w = 4.0 * small + play + 4.0 * gap;
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_center_size(rect.center(), vec2(w, play)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    ui.spacing_mut().item_spacing.x = gap;
+    let ui = &mut ui;
+    let cfg = &pv.config;
+    let has = pv.current.is_some();
+    let o = Btn { d: small, enabled: has, ..Btn::default() };
+    let tip = if cfg.shuffle { "Désactiver l'aléatoire" } else { "Aléatoire" };
+    if kit::icon_btn(ui, icon::SHUFFLE, tip, Btn { active: cfg.shuffle, ..o }).clicked() {
+        actions.push(Action::Player(Command::SetShuffle(!cfg.shuffle)));
+    }
+    let solid = Btn { filled: true, ..o };
+    if kit::icon_btn(ui, icon::SKIP_BACK, "Précédent (Ctrl+←)", solid).clicked() {
         actions.push(Action::Player(Command::Prev));
     }
-    let main = if pv.loading {
-        icon::CIRCLE_NOTCH
+    let (ic, tip) = if pv.error.is_some() {
+        (icon::ARROW_CLOCKWISE, "Réessayer")
+    } else if pv.loading {
+        (icon::DOTS_THREE, "Chargement…")
     } else if pv.playing {
-        icon::PAUSE
+        (icon::PAUSE, "Pause (Espace)")
     } else {
-        icon::PLAY
+        (icon::PLAY, "Lecture (Espace)")
     };
-    if widgets::round_button(ui, main, Color32::WHITE, theme::ON_ACCENT, 44.0, "Lecture / Pause (Espace)")
-        .clicked()
-    {
+    if kit::play_btn(ui, ic, Color32::WHITE, play, has, tip).clicked() {
         actions.push(Action::Player(Command::Toggle));
     }
-    if widgets::icon_button(ui, icon::SKIP_FORWARD, false, true, "Suivant (Ctrl+→)").clicked() {
+    if kit::icon_btn(ui, icon::SKIP_FORWARD, "Suivant (Ctrl+→)", solid).clicked() {
         actions.push(Action::Player(Command::Next));
     }
-    match &pv.current {
-        Some(track) => {
-            let liked = app.liked.ids.contains(&track.video_id);
-            let tip = if liked { "Retirer des titres aimés" } else { "J'aime" };
-            if widgets::icon_button(ui, icon::HEART, liked, liked, tip).clicked() {
-                actions.push(Action::SetLiked(track.clone(), !liked));
-            }
-        }
-        None => {
-            ui.add_space(44.0);
-        }
+    let (ic, tip) = match cfg.repeat {
+        Repeat::Off => (icon::REPEAT, "Répéter : non"),
+        Repeat::All => (icon::REPEAT, "Répéter : toute la file"),
+        Repeat::One => (icon::REPEAT_ONCE, "Répéter : ce titre"),
+    };
+    if kit::icon_btn(ui, ic, tip, Btn { active: cfg.repeat != Repeat::Off, ..o }).clicked() {
+        actions.push(Action::Player(Command::CycleRepeat));
     }
-    more_menu(app, ui, pv, actions);
 }
 
-/// Titre, artiste, temps et barre de progression.
-fn info(ui: &mut Ui, pv: &PlayerView, width: f32, actions: &mut Vec<Action>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 44.0), Sense::hover());
-    let total = pv.duration.unwrap_or_default().as_secs_f32();
-    let current = pv.position.as_secs_f32().min(total.max(0.0));
-    let fraction = if total > 0.0 { current / total } else { 0.0 };
-
-    // Barre de progression en bas ; le rail du curseur est 6 px plus court
-    // de chaque côté que sa zone : on l'élargit pour l'aligner sur le texte.
-    let bar = Rect::from_min_max(
-        pos2(rect.left() - 6.0, rect.bottom() - 16.0),
-        pos2(rect.right() + 6.0, rect.bottom()),
-    );
-    let enabled = total > 0.0 && pv.current.is_some();
+/// Temps écoulé, curseur, durée, sur une ligne.
+pub fn progress(ui: &mut Ui, rect: Rect, pv: &PlayerView, fill: Color32, actions: &mut Vec<Action>) {
+    let total = pv.duration.filter(|_| pv.current.is_some()).unwrap_or_default().as_secs_f32();
+    let now = pv.position.as_secs_f32().min(total);
+    let time_w = if total >= 3600.0 { 54.0 } else { 38.0 };
+    let bar = rect.shrink2(vec2(time_w, 1.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-    let out = widgets::slider(&mut child, fraction, bar.width(), theme::ACCENT, enabled);
+    let value = if total > 0.0 { now / total } else { 0.0 };
+    let out = widgets::slider(&mut child, value, bar.width(), fill, total > 0.0);
     if let Some(f) = out.committed {
         actions.push(Action::Player(Command::Seek(Duration::from_secs_f32(f * total))));
     }
-    // Pendant le glisser, le temps affiché suit le curseur, pas la lecture.
-    let shown = out.dragging.map_or(current, |f| f * total);
+    if total <= 0.0 {
+        return;
+    }
+    let shown = out.dragging.map_or(now, |f| f * total);
+    let font = FontId::proportional(size::CAPTION);
+    let y = rect.center().y;
+    let text = |x, a, s: f32| {
+        ui.painter().text(pos2(x, y), a, format_duration(s as u64), font.clone(), theme::MUTED);
+    };
+    text(bar.left() - 2.0, Align2::RIGHT_CENTER, shown);
+    text(bar.right() + 2.0, Align2::LEFT_CENTER, total);
+}
 
-    let painter = ui.painter();
-    let baseline_y = rect.top() + 12.0;
-    let time = if pv.current.is_some() && total > 0.0 {
-        format!("{} / {}", format_duration(shown as u64), format_duration(total as u64))
+/// Haut-parleur (clic : couper le son ; molette : régler) et curseur. Sans la
+/// place pour le curseur, le haut-parleur l'ouvre dans une bulle.
+pub fn volume(ui: &mut Ui, pv: &PlayerView, wide: bool, actions: &mut Vec<Action>) {
+    let v = pv.config.volume;
+    let set = |x: f32| Action::Player(Command::SetVolume(x));
+    let ic = match v {
+        0.0 => icon::SPEAKER_X,
+        v if v < 0.5 => icon::SPEAKER_LOW,
+        _ => icon::SPEAKER_HIGH,
+    };
+    let mute = if v == 0.0 { "Rétablir le son (M)" } else { "Couper le son (M)" };
+    let mut zone = Rect::NOTHING;
+    if wide {
+        let before = ui.cursor();
+        let s = widgets::slider(ui, v, 92.0, theme::TEXT, true);
+        actions.extend(s.dragging.or(s.committed).map(set));
+        let b = kit::icon_btn(ui, ic, mute, Btn::default());
+        if b.clicked() {
+            actions.push(Action::ToggleMute);
+        }
+        zone = b.rect.union(Rect::from_min_max(b.rect.min, pos2(before.right(), b.rect.bottom())));
     } else {
-        String::new()
-    };
-    let time = widgets::line(painter, &time, size::CAPTION, weight::REGULAR, theme::MUTED, width);
-    let mut time_w = time.size().x;
-    painter.galley(pos2(rect.right() - time_w, baseline_y - time.size().y / 2.0), time, theme::MUTED);
-
-    // Minuterie de sommeil : lune et temps restant, à gauche du temps.
-    let mut sleep_rect = None;
-    if let Some(sleep) = &pv.sleep {
-        let g = widgets::line(
-            painter,
-            &sleep_label(sleep),
-            size::CAPTION,
-            weight::SEMIBOLD,
-            theme::ACCENT,
-            120.0,
-        );
-        let gap = if time_w > 0.0 { 12.0 } else { 0.0 };
-        let x = rect.right() - time_w - gap - g.size().x;
-        let text_rect = Rect::from_min_size(pos2(x, baseline_y - g.size().y / 2.0), g.size());
-        painter.galley(text_rect.min, g, theme::ACCENT);
-        let moon = painter.text(
-            pos2(x - 4.0, baseline_y),
-            Align2::RIGHT_CENTER,
-            icon::MOON,
-            FontId::new(size::SMALL, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-            theme::ACCENT,
-        );
-        time_w = rect.right() - moon.left();
-        sleep_rect = Some(moon.union(text_rect));
+        let b = kit::icon_btn(ui, ic, &format!("Volume : {:.0} %", v * 100.0), Btn::default());
+        zone = zone.union(b.rect);
+        egui::Popup::menu(&b)
+            .align(egui::RectAlign::TOP)
+            .gap(12.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.horizontal(|ui| {
+                    if kit::icon_btn(ui, ic, mute, Btn::default()).clicked() {
+                        actions.push(Action::ToggleMute);
+                    }
+                    let s = widgets::slider(ui, v, 140.0, theme::TEXT, true);
+                    actions.extend(s.dragging.or(s.committed).map(set));
+                });
+            });
     }
-
-    let text_w = (width - time_w - 12.0).max(0.0);
-    let (title, sub, sub_color) = match (&pv.current, &pv.error) {
-        (_, Some(err)) => (
-            pv.current.as_ref().map_or("Erreur de lecture", |t| t.title.as_str()),
-            err.as_str(),
-            theme::DANGER,
-        ),
-        (Some(t), None) => (t.title.as_str(), t.artist.as_str(), theme::MUTED),
-        (None, None) => ("Rien en lecture", "", theme::MUTED),
-    };
-    let title = widgets::line(painter, title, size::BODY_L, weight::SEMIBOLD, theme::TEXT, text_w * 0.65);
-    let title_w = title.size().x;
-    painter.galley(pos2(rect.left(), baseline_y - title.size().y / 2.0), title, theme::TEXT);
-    let sub_x = rect.left() + title_w + 8.0;
-    let sub_g =
-        widgets::line(painter, sub, size::SMALL, weight::REGULAR, sub_color, rect.left() + text_w - sub_x);
-    painter.galley(pos2(sub_x, baseline_y - sub_g.size().y / 2.0), sub_g, sub_color);
-
-    if let Some(err) = &pv.error {
-        ui.interact(rect.with_max_y(bar.top()), ui.scope_id().with("player_error"), Sense::hover())
-            .on_hover_text(err);
-    }
-    if let (Some(r), Some(sleep)) = (sleep_rect, &pv.sleep) {
-        ui.interact(r, ui.scope_id().with("sleep_timer"), Sense::hover()).on_hover_text(sleep_tip(sleep));
+    if ui.rect_contains_pointer(zone) {
+        let wheel = ui.input(|i| {
+            let up = |e: &egui::Event| match e {
+                egui::Event::MouseWheel { delta, .. } => delta.y,
+                _ => 0.0,
+            };
+            i.events.iter().map(up).sum::<f32>()
+        });
+        if wheel != 0.0 {
+            actions.push(set(super::step_volume(v, super::VOLUME_STEP * wheel.signum())));
+        }
     }
 }
+
+/// « ⋯ » : ce qui sert moins souvent (radio, minuterie, page de l'artiste…).
+pub fn more(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let on = pv.sleep.is_some();
+    let tip = match &pv.sleep {
+        Some(s) => sleep_tip(s),
+        None => "Plus d'options".into(),
+    };
+    let b = kit::icon_btn(ui, icon::DOTS_THREE, &tip, Btn { active: on, ..Btn::default() });
+    egui::Popup::menu(&b)
+        .align(egui::RectAlign::TOP_END)
+        .gap(14.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(
+            egui::Frame::new()
+                .fill(theme::FLOATING)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(theme::RADIUS_XL)
+                .inner_margin(egui::Margin::same(8)),
+        )
+        .show(|ui| {
+            ui.set_width(264.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            menu(app, ui, pv, actions);
+        });
+}
+
+fn menu(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
+    let mut radio = pv.config.radio;
+    if toggle_row(ui, icon::RADIO, if pv.radio_loading { "Radio (recherche…)" } else { "Radio" }, &mut radio)
+    {
+        actions.push(Action::Player(Command::SetRadio(radio)));
+    }
+    sleep_rows(ui, pv, actions);
+    let Some(track) = &pv.current else { return };
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    ui.painter().hline(line.x_range().shrink(8.0), line.center().y, egui::Stroke::new(1.0, theme::BORDER));
+    if track.artist_id.is_some()
+        && row(ui, icon::MICROPHONE_STAGE, false, "Aller à l'artiste", true, |_| {}).clicked()
+    {
+        actions.push(Action::OpenArtistOf(track.clone()));
+        ui.close();
+    }
+    if track.album_id.is_some()
+        && row(ui, icon::VINYL_RECORD, false, "Aller à l'album", true, |_| {}).clicked()
+    {
+        actions.push(Action::OpenAlbumOf(track.clone()));
+        ui.close();
+    }
+    add_to_playlist(ui, &app.library, track, actions);
+}
+
+/// « Ajouter à une playlist » : déplie la liste sur place, comme la minuterie.
+fn add_to_playlist(ui: &mut Ui, library: &[PlaylistInfo], track: &Track, actions: &mut Vec<Action>) {
+    let id = ui.scope_id().with("add_open");
+    let mut open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    let caret = if open { icon::CARET_UP } else { icon::CARET_DOWN };
+    let r = row(ui, icon::PLAYLIST, false, "Ajouter à une playlist", true, |ui| {
+        ui.label(theme::ic(caret, 14.0).color(theme::MUTED));
+    });
+    if r.clicked() {
+        open = !open;
+    }
+    if open {
+        egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+            for p in kit::editable(library) {
+                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                let t = kit::hover_t(ui, &r);
+                let fill = kit::mix(Color32::TRANSPARENT, theme::BORDER.gamma_multiply(0.6), t);
+                ui.painter().rect_filled(rect, theme::RADIUS_S, fill);
+                let g = kit::line(
+                    ui.painter(),
+                    &p.title,
+                    size::BODY,
+                    weight::REGULAR,
+                    theme::TEXT,
+                    rect.width() - 56.0,
+                );
+                ui.painter().galley(
+                    pos2(rect.left() + 44.0, rect.center().y - g.size().y / 2.0),
+                    g,
+                    theme::TEXT,
+                );
+                if r.clicked() {
+                    actions.push(Action::AddToPlaylist { playlist: p.clone(), track: track.clone() });
+                    open = false;
+                    ui.close();
+                }
+            }
+        });
+    }
+    ui.data_mut(|d| d.insert_temp(id, open));
+}
+
+// ---------------------------------------------------------------------------
+// Lignes du menu « ⋯ »
 
 /// Texte court de la minuterie : temps restant, ou « Fin du titre ».
 pub fn sleep_label(sleep: &SleepStatus) -> String {
@@ -207,105 +370,6 @@ pub fn sleep_tip(sleep: &SleepStatus) -> String {
         (false, d) => {
             format!("Minuterie de sommeil : pause dans {}", format_remaining(d.unwrap_or_default()))
         }
-    }
-}
-
-/// Bouton « ⋯ » et son menu de réglages de lecture.
-fn more_menu(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let more = widgets::icon_button(ui, icon::DOTS_THREE, false, false, "Plus d'options");
-    // Fond plus clair tant que le menu est ouvert.
-    if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more)) {
-        ui.painter().circle_filled(more.rect.center(), 22.0, theme::BORDER);
-        ui.painter().text(
-            more.rect.center(),
-            Align2::CENTER_CENTER,
-            icon::DOTS_THREE,
-            FontId::new(size::ICON, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-            Color32::WHITE,
-        );
-    }
-    egui::Popup::menu(&more)
-        .align(egui::RectAlign::TOP_END)
-        .gap(14.0)
-        .width(280.0)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(
-            egui::Frame::new()
-                .fill(theme::FLOATING)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(theme::RADIUS_XL)
-                .shadow(shadow())
-                .inner_margin(egui::Margin::same(8)),
-        )
-        .show(|ui| {
-            ui.set_width(264.0);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            menu_content(app, ui, pv, actions);
-        });
-}
-
-fn menu_content(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let cfg = &pv.config;
-
-    let mut shuffle = cfg.shuffle;
-    if toggle_row(ui, icon::SHUFFLE, "Aléatoire", &mut shuffle) {
-        actions.push(Action::Player(Command::SetShuffle(shuffle)));
-    }
-
-    let (repeat_icon, repeat_label) = match cfg.repeat {
-        Repeat::Off => (icon::REPEAT, "Non"),
-        Repeat::All => (icon::REPEAT, "Toute la file"),
-        Repeat::One => (icon::REPEAT_ONCE, "Ce titre"),
-    };
-    let repeat = row(ui, repeat_icon, cfg.repeat != Repeat::Off, "Répéter", true, |ui| {
-        ui.label(theme::text(repeat_label, size::BODY, weight::REGULAR).color(theme::MUTED));
-    });
-    if repeat.clicked() {
-        actions.push(Action::Player(Command::CycleRepeat));
-    }
-
-    let mut radio = cfg.radio;
-    let radio_label = if pv.radio_loading { "Radio (recherche…)" } else { "Radio" };
-    if toggle_row(ui, icon::RADIO, radio_label, &mut radio) {
-        actions.push(Action::Player(Command::SetRadio(radio)));
-    }
-
-    // Volume : icône, curseur, pourcentage.
-    let volume = cfg.volume;
-    let speaker = if volume == 0.0 { icon::SPEAKER_X } else { icon::SPEAKER_HIGH };
-    row(ui, speaker, false, "", false, |ui| {
-        ui.label(
-            theme::text(format!("{:.0}", volume * 100.0), size::CAPTION, weight::REGULAR).color(theme::MUTED),
-        );
-        let slider = widgets::slider(ui, volume, ui.available_width(), theme::TEXT, true);
-        if let Some(v) = slider.dragging.or(slider.committed) {
-            actions.push(Action::Player(Command::SetVolume(v)));
-        }
-    });
-
-    sleep_rows(ui, pv, actions);
-
-    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    ui.painter().hline(line.x_range().shrink(8.0), line.center().y, egui::Stroke::new(1.0, theme::BORDER));
-
-    let count = app.queue_cache.1.len();
-    let queue_label = match count {
-        0 => "vide".to_owned(),
-        1 => "1 titre".to_owned(),
-        n => format!("{n} titres"),
-    };
-    let queue = row(ui, icon::QUEUE, false, "File d'attente", true, |ui| {
-        ui.label(theme::text(queue_label, size::BODY, weight::REGULAR).color(theme::MUTED));
-    });
-    if queue.clicked() {
-        actions.push(Action::Navigate(View::Queue));
-        ui.close();
-    }
-    if let Some(track) = &pv.current {
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            super::add_to_playlist_menu(ui, &app.library, track, actions);
-        });
     }
 }
 

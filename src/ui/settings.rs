@@ -3,7 +3,7 @@
 //! enregistrées » apparaît au-dessus du lecteur dès qu'un réglage change.
 
 use super::theme::{self, icon, size, weight};
-use super::{PlayerView, views, widgets};
+use super::{PlayerView, widgets};
 use crate::app::{Action, App, CheckStatus, UpdateStatus};
 use crate::config::Config;
 use crate::stream::AudioQuality;
@@ -20,9 +20,6 @@ const PAD: f32 = 18.0;
 
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let view = ui.max_rect();
-    views::page_title(ui, "Réglages");
-    ui.add_space(14.0);
-
     let ytdlp = crate::stream::ytdlp_path();
     let App {
         settings_draft,
@@ -605,7 +602,7 @@ const BAR_FILL: Color32 = Color32::from_rgb(46, 40, 64);
 /// `Some(false)` : annuler.
 fn save_bar(ui: &Ui, view: Rect) -> Option<bool> {
     let mut choice = None;
-    let bottom = pos2(view.center().x, super::player_bar::top(view) - 12.0);
+    let bottom = pos2(view.center().x, view.bottom() - 8.0);
     egui::Area::new(egui::Id::unique("settings_save_bar"))
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(bottom)

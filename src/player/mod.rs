@@ -1016,6 +1016,8 @@ mod tests {
             album: None,
             duration: None,
             thumbnail: None,
+            artist_id: None,
+            album_id: None,
         }
     }
 

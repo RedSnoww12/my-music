@@ -13,6 +13,7 @@ use crate::search_history::SearchHistory;
 use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -168,7 +169,16 @@ pub enum Action {
     CancelUpdate,
     /// « Rechercher une mise à jour » (réglages).
     CheckUpdate,
-    ReloadLibrary,
+    /// F5 et « Réessayer » : recharge la page affichée.
+    Reload,
+    /// Page précédente, puis « Suivant » pour y revenir.
+    Back,
+    Forward,
+    /// Ouvre l'artiste ou l'album d'un titre, si YouTube Music a donné son identifiant.
+    OpenArtistOf(Track),
+    OpenAlbumOf(Track),
+    /// Coupe le son, ou rend le volume d'avant.
+    ToggleMute,
     Hide,
 }
 
@@ -223,6 +233,7 @@ pub struct Toast {
     pub at: Instant,
 }
 
+#[derive(Clone)]
 pub struct ListState {
     pub view: View,
     pub loading: bool,
@@ -231,6 +242,7 @@ pub struct ListState {
 }
 
 /// Page d'artiste affichée.
+#[derive(Clone)]
 pub struct ArtistState {
     pub info: ArtistInfo,
     pub loading: bool,
@@ -241,6 +253,21 @@ pub struct ArtistState {
     /// Requête « Suivre » / « Ne plus suivre » en cours : on ignore les clics.
     pub follow_pending: bool,
 }
+
+/// Page de l'historique de navigation.
+pub struct Page {
+    pub view: View,
+    /// Identifie le défilement de cette page : « Retour » le retrouve, une
+    /// nouvelle ouverture repart du haut.
+    pub visit: u64,
+    filter: String,
+    /// Titres ou artiste déjà chargés, si une autre page a pris leur place.
+    list: Option<Rc<ListState>>,
+    artist: Option<Rc<ArtistState>>,
+}
+
+/// Nombre de pages gardées par « Retour » : leurs titres restent en mémoire.
+const PAGES: usize = 20;
 
 pub struct App {
     pub rt: tokio::runtime::Handle,
@@ -285,8 +312,16 @@ pub struct App {
     /// Texte du champ « Filtrer » de la liste ouverte (ou de la recherche
     /// de l'onglet Artistes).
     pub list_filter: String,
-    /// Vue à retrouver en quittant « En lecture ».
-    pub previous_view: View,
+    /// Pages quittées (« Retour ») et pages d'où l'on est revenu (« Suivant »).
+    pub back: Vec<Page>,
+    pub forward: Vec<Page>,
+    /// Numéro de la page affichée, unique : voir [`Page::visit`].
+    pub visit: u64,
+    visits: u64,
+    /// File d'attente ouverte à côté de la page (ou de « En lecture »).
+    pub queue_open: bool,
+    /// Volume à rendre quand on rétablit le son.
+    unmuted: f32,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -317,15 +352,36 @@ impl App {
         let media =
             platform::media_keys::start(window_hwnd(cc), media_updates, player.tx.clone(), move || show());
 
-        let history = History::load(&data_dir);
-        let searches = SearchHistory::load(&data_dir);
-        let artists = crate::artists::Artists::load(&data_dir);
         // Reprise de la dernière session, en pause.
         if let Some(session) = crate::session::Session::load(&data_dir) {
             player.send(Command::Restore(session));
         }
 
-        let mut app = Self {
+        let mut app = Self::build(ctx, rt, data_dir, player, (ui_tx, ui_rx), media, tray);
+        if let Some(cookie) = auth::load_cookie(&app.data_dir) {
+            app.connect(cookie, false);
+        }
+        let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
+        if check_updates {
+            app.check_update(false);
+        }
+        app
+    }
+
+    /// État de départ, sans rien lancer.
+    fn build(
+        ctx: egui::Context,
+        rt: tokio::runtime::Handle,
+        data_dir: PathBuf,
+        player: PlayerHandle,
+        (ui_tx, ui_rx): (Sender<UiMsg>, Receiver<UiMsg>),
+        media: Option<MediaKeys>,
+        tray: Option<Tray>,
+    ) -> Self {
+        let history = History::load(&data_dir);
+        let searches = SearchHistory::load(&data_dir);
+        let artists = crate::artists::Artists::load(&data_dir);
+        Self {
             rt,
             data_dir,
             player,
@@ -369,19 +425,16 @@ impl App {
             searches,
             cover_colors: Default::default(),
             list_filter: String::new(),
-            previous_view: View::Home,
+            back: Vec::new(),
+            forward: Vec::new(),
+            visit: 0,
+            visits: 0,
+            queue_open: false,
+            unmuted: 0.5,
             media,
             _tray: tray,
             hidden: false,
-        };
-        if let Some(cookie) = auth::load_cookie(&app.data_dir) {
-            app.connect(cookie, false);
         }
-        let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
-        if check_updates {
-            app.check_update(false);
-        }
-        app
     }
 
     // -----------------------------------------------------------------------
@@ -478,9 +531,20 @@ impl App {
     }
 
     fn open_artist(&mut self, info: ArtistInfo) {
-        let Some(api) = self.api.clone() else { return };
+        if self.api.is_none() {
+            return;
+        }
         let id = info.id.clone();
         self.artists.note_played(&id);
+        self.navigate(View::Artist(id));
+        self.load_artist(info);
+    }
+
+    /// Charge la page d'un artiste, sans changer de vue.
+    fn load_artist(&mut self, info: ArtistInfo) {
+        let Some(api) = self.api.clone() else { return };
+        let id = info.id.clone();
+        self.stash_artist();
         self.artist = Some(ArtistState {
             info,
             loading: true,
@@ -489,7 +553,6 @@ impl App {
             show_all: false,
             follow_pending: false,
         });
-        self.navigate(View::Artist(id.clone()));
         self.spawn(async move {
             let result = api.artist(&id).await;
             UiMsg::Artist { id, result }
@@ -503,14 +566,18 @@ impl App {
     }
 
     fn open_list(&mut self, view: View, title: String, subtitle: String, thumbnail: Option<String>) {
-        let Some(api) = self.api.clone() else { return };
-        self.list = ListState {
-            view: view.clone(),
-            loading: true,
-            error: None,
-            list: TrackList { title, subtitle, thumbnail, tracks: Vec::new() },
-        };
+        if self.api.is_none() {
+            return;
+        }
         self.navigate(view.clone());
+        self.load_list(view, TrackList { title, subtitle, thumbnail, tracks: Vec::new() });
+    }
+
+    /// Charge les titres d'une playlist ou d'un album, sans changer de vue.
+    fn load_list(&mut self, view: View, list: TrackList) {
+        let Some(api) = self.api.clone() else { return };
+        self.stash_list();
+        self.list = ListState { view: view.clone(), loading: true, error: None, list };
         let header = self.list.list.clone();
         self.spawn(async move {
             let result = match &view {
@@ -593,22 +660,122 @@ impl App {
         self.toasts.push(Toast { kind, text: msg.into(), at: Instant::now() });
     }
 
+    /// Ouvre `view`. La page quittée passe dans l'historique.
     fn navigate(&mut self, view: View) {
-        // « En lecture » se pose par-dessus la vue ouverte : on garde celle-ci
-        // (filtre, pochettes) pour la retrouver telle quelle en revenant.
-        let overlay = view == View::NowPlaying || self.view == View::NowPlaying;
-        if view == View::NowPlaying && self.view != View::NowPlaying {
-            self.previous_view = self.view.clone();
-        }
-        if view != self.view && !overlay {
-            self.list_filter.clear();
-            // Libère les pochettes de la vue précédente pour garder peu de RAM.
-            self.ctx.forget_all_images();
-        }
         if view == View::Settings {
             self.settings_draft = None;
         }
+        if view == self.view {
+            return;
+        }
+        // « En lecture » se pose par-dessus la page ouverte et n'est pas une
+        // page : on en sort par où l'on est entré. L'écran de connexion non plus.
+        if !matches!(self.view, View::NowPlaying | View::Login) {
+            let page = self.page();
+            self.back.push(page);
+            if self.back.len() > PAGES {
+                self.back.remove(0);
+            }
+        }
+        self.forward.clear();
+        self.visits += 1;
+        self.visit = self.visits;
+        self.list_filter.clear();
+        if view != View::NowPlaying {
+            // Libère les pochettes de la vue précédente pour garder peu de RAM.
+            self.ctx.forget_all_images();
+        }
         self.view = view;
+    }
+
+    fn page(&self) -> Page {
+        Page {
+            view: self.view.clone(),
+            visit: self.visit,
+            filter: self.list_filter.clone(),
+            list: None,
+            artist: None,
+        }
+    }
+
+    /// « Retour » ou « Suivant ».
+    fn travel(&mut self, back: bool) {
+        let Some(page) = (if back { self.back.pop() } else { self.forward.pop() }) else { return };
+        if self.view != View::NowPlaying {
+            let here = self.page();
+            if back { &mut self.forward } else { &mut self.back }.push(here);
+            self.ctx.forget_all_images();
+        }
+        self.view = page.view;
+        self.visit = page.visit;
+        self.list_filter = page.filter;
+        match &self.view {
+            View::Playlist(_) | View::Album(_) if self.list.view != self.view => match page.list {
+                Some(list) => {
+                    self.stash_list();
+                    self.list = Rc::unwrap_or_clone(list);
+                }
+                None => self.view = View::Home,
+            },
+            View::Artist(id) if self.artist.as_ref().is_none_or(|a| a.info.id != *id) => match page.artist {
+                Some(artist) => {
+                    self.stash_artist();
+                    self.artist = Some(Rc::unwrap_or_clone(artist));
+                }
+                None => self.view = View::Home,
+            },
+            _ => {}
+        }
+        // Page quittée pendant son chargement : sa réponse a été ignorée.
+        let loading = match &self.view {
+            View::Playlist(_) | View::Album(_) => self.list.loading,
+            View::Artist(_) => self.artist.as_ref().is_some_and(|a| a.loading),
+            _ => false,
+        };
+        if loading {
+            self.reload();
+        }
+    }
+
+    /// Range les titres affichés dans la page de l'historique à laquelle ils
+    /// appartiennent, avant de les remplacer.
+    fn stash_list(&mut self) {
+        let empty =
+            ListState { view: View::Library, loading: false, error: None, list: TrackList::default() };
+        let old = Rc::new(std::mem::replace(&mut self.list, empty));
+        for p in self.back.iter_mut().chain(&mut self.forward).filter(|p| p.view == old.view) {
+            p.list = Some(old.clone());
+        }
+    }
+
+    /// Même chose que [`Self::stash_list`] pour la page d'un artiste.
+    fn stash_artist(&mut self) {
+        let Some(old) = self.artist.take().map(Rc::new) else { return };
+        let view = View::Artist(old.info.id.clone());
+        for p in self.back.iter_mut().chain(&mut self.forward).filter(|p| p.view == view) {
+            p.artist = Some(old.clone());
+        }
+    }
+
+    /// Recharge la page affichée.
+    fn reload(&mut self) {
+        match self.view.clone() {
+            View::Library | View::Artists => self.reload_library(),
+            View::Liked => self.reload_liked(),
+            view @ (View::Playlist(_) | View::Album(_)) => {
+                let list = TrackList { tracks: Vec::new(), ..self.list.list.clone() };
+                self.load_list(view, list);
+            }
+            View::Artist(_) => {
+                if let Some(info) = self.artist.as_ref().map(|a| a.info.clone()) {
+                    self.load_artist(info);
+                }
+            }
+            View::Search if !self.search.last_query.is_empty() => {
+                self.apply(Action::Search(self.search.last_query.clone()));
+            }
+            _ => {}
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -916,6 +1083,7 @@ impl App {
                 }
                 self.search.last_query = query.clone();
                 self.search.loading = true;
+                self.search.error = None;
                 self.search.suggest_open = false;
                 self.search.typed_at = None;
                 if self.search_history_enabled() {
@@ -962,6 +1130,8 @@ impl App {
                 self.searches.clear();
                 self.artists.clear_played();
                 self.last_track = None;
+                self.back.clear();
+                self.forward.clear();
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
@@ -978,7 +1148,27 @@ impl App {
                     self.update_status = UpdateStatus::Idle;
                 }
             }
-            Action::ReloadLibrary => self.reload_library(),
+            Action::Reload => self.reload(),
+            Action::Back => self.travel(true),
+            Action::Forward => self.travel(false),
+            Action::OpenArtistOf(t) => {
+                let Some(id) = t.artist_id else { return };
+                let info = ArtistInfo { id, name: t.artist, subtitle: String::new(), thumbnail: None };
+                self.open_artist(info);
+            }
+            Action::OpenAlbumOf(t) => {
+                let Some(id) = t.album_id else { return };
+                let title = t.album.unwrap_or_default();
+                self.open_list(View::Album(id), title, t.artist, t.thumbnail);
+            }
+            Action::ToggleMute => {
+                let volume = self.player.state.lock().map_or(0.0, |s| s.config.volume);
+                if volume > 0.0 {
+                    self.unmuted = volume;
+                }
+                let volume = if volume > 0.0 { 0.0 } else { self.unmuted };
+                self.player.send(Command::SetVolume(volume));
+            }
             Action::SaveConfig(cfg) => {
                 // Le brouillon garde les nouvelles valeurs le temps que le lecteur
                 // les applique : sinon la page réafficherait un instant les anciennes.
@@ -1081,7 +1271,89 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
-    use super::watch_url;
+    use super::*;
+
+    /// App sans fenêtre, sans compte et sans lecteur. Le runtime doit vivre
+    /// aussi longtemps qu'elle.
+    fn app() -> (App, tokio::runtime::Runtime) {
+        let rt = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+        let (tx, _) = crossbeam_channel::unbounded();
+        let player = PlayerHandle { tx, state: Default::default() };
+        let dir = std::env::temp_dir().join("my-music-test-sans-donnees");
+        let channel = crossbeam_channel::unbounded();
+        let app = App::build(Default::default(), rt.handle().clone(), dir, player, channel, None, None);
+        (app, rt)
+    }
+
+    /// Ouvre une playlist déjà chargée, comme le ferait `open_list`.
+    fn open(app: &mut App, id: &str) {
+        let view = View::Playlist(id.into());
+        app.navigate(view.clone());
+        app.stash_list();
+        let list = TrackList { title: id.into(), ..TrackList::default() };
+        app.list = ListState { view, loading: false, error: None, list };
+    }
+
+    #[test]
+    fn back_restores_page_filter_and_scroll() {
+        let (mut app, _rt) = app();
+        app.navigate(View::Liked);
+        app.list_filter = "marée".into();
+        let visit = app.visit;
+        app.navigate(View::Search);
+        assert!(app.list_filter.is_empty());
+        app.apply(Action::Back);
+        assert_eq!((&app.view, app.list_filter.as_str(), app.visit), (&View::Liked, "marée", visit));
+        app.apply(Action::Forward);
+        assert_eq!(app.view, View::Search);
+        // Rien après : « Suivant » ne fait rien.
+        app.apply(Action::Forward);
+        assert_eq!(app.view, View::Search);
+        // Une nouvelle page oublie celles d'où l'on est revenu.
+        app.apply(Action::Back);
+        app.navigate(View::Library);
+        assert!(app.forward.is_empty());
+    }
+
+    #[test]
+    fn back_restores_lists_without_loading_them_again() {
+        let (mut app, _rt) = app();
+        open(&mut app, "a");
+        open(&mut app, "b");
+        app.navigate(View::Home);
+        open(&mut app, "c");
+        for expected in ["b", "a"] {
+            while !matches!(app.view, View::Playlist(_)) || app.list.list.title != expected {
+                app.apply(Action::Back);
+                assert!(!app.back.is_empty() || app.view == View::Playlist("a".into()), "{expected} perdue");
+            }
+            assert_eq!(app.list.view, app.view);
+        }
+        for _ in 0..3 {
+            app.apply(Action::Forward);
+        }
+        assert_eq!((&app.view, app.list.list.title.as_str()), (&View::Playlist("c".into()), "c"));
+    }
+
+    #[test]
+    fn leaving_now_playing_returns_to_the_page_below() {
+        let (mut app, _rt) = app();
+        app.navigate(View::Library);
+        let (visit, depth) = (app.visit, app.back.len());
+        app.navigate(View::NowPlaying);
+        app.apply(Action::Back);
+        assert_eq!((&app.view, app.visit, app.back.len()), (&View::Library, visit, depth));
+        assert!(app.forward.is_empty());
+    }
+
+    #[test]
+    fn history_is_bounded() {
+        let (mut app, _rt) = app();
+        for i in 0..3 * PAGES {
+            app.navigate(if i % 2 == 0 { View::Home } else { View::Library });
+        }
+        assert_eq!(app.back.len(), PAGES);
+    }
 
     #[test]
     fn watch_url_points_to_youtube_music() {
