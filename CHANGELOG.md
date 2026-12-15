@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.6.0](https://github.com/RedSnoww12/my-music/compare/v1.5.0...v1.6.0) (2026-12-15)
+
+
+### ✨ Nouveautés
+
+* **artistes:** onglet Artistes avec recherche, tri et grille/liste ([#117](https://github.com/RedSnoww12/my-music/issues/117)) ([9c56728](https://github.com/RedSnoww12/my-music/commit/9c5672833cbe12f247c29beaa5389747e830c00a343a13537264a4789ff5b9fc)), closes [#115](https://github.com/RedSnoww12/my-music/issues/115)
+
+
+### 🐛 Corrections
+
+* **ui:** ne plus afficher « liste vide » après une erreur ([#116](https://github.com/RedSnoww12/my-music/issues/116)) ([311007e](https://github.com/RedSnoww12/my-music/commit/311007e4d9c005ef55a51150cc5a9b16b1f1ab521087236ad76839c476f418eb))
+
 ## [1.5.0](https://github.com/RedSnoww12/my-music/compare/v1.4.0...v1.5.0) (2026-12-15)
 
 
