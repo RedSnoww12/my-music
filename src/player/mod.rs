@@ -22,6 +22,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::task::AbortHandle;
 
 /// Octets d'un titre téléchargé, partageables sans copie.
 #[derive(Clone)]
@@ -246,7 +247,10 @@ struct Controller {
     api: Option<Api>,
     fetcher: AudioFetcher,
     cache: Vec<(String, Arc<Vec<u8>>)>,
-    prefetching: Option<String>,
+    /// Tâche qui télécharge le titre courant.
+    load_task: Option<AbortHandle>,
+    /// Titre suivant en cours de préchargement, et sa tâche.
+    prefetching: Option<(String, AbortHandle)>,
     /// Dernier numéro attribué à un chargement : invalide les réponses des
     /// titres abandonnés.
     generation: u64,
@@ -268,6 +272,9 @@ struct Controller {
 }
 
 const CACHE_SIZE: usize = 3;
+/// Attente avant de télécharger quand le titre précédent n'a pas eu le temps de
+/// charger : en enchaînant les « Suivant », seul le dernier titre est demandé.
+const SKIP_DELAY: Duration = Duration::from_millis(200);
 /// Intervalle d'enregistrement de la session.
 const SESSION_SAVE_EVERY: Duration = Duration::from_secs(15);
 const MAX_CONSECUTIVE_ERRORS: u32 = 3;
@@ -325,6 +332,7 @@ impl Controller {
             last_media: None,
             api: None,
             cache: Vec::new(),
+            load_task: None,
             prefetching: None,
             generation: 0,
             playback: Playback::default(),
@@ -693,9 +701,21 @@ impl Controller {
         }
     }
 
-    /// Vide la sortie audio et abandonne le chargement en cours.
-    fn stop(&mut self) {
+    /// Arrête les téléchargements devenus inutiles (yt-dlp compris). Ces tâches
+    /// n'enverront pas de résultat : leur état est remis à zéro ici.
+    fn cancel_downloads(&mut self) {
         self.generation += 1;
+        if let Some(task) = self.load_task.take() {
+            task.abort();
+        }
+        if let Some((_, task)) = self.prefetching.take() {
+            task.abort();
+        }
+    }
+
+    /// Vide la sortie audio et abandonne les téléchargements en cours.
+    fn stop(&mut self) {
+        self.cancel_downloads();
         self.player.clear();
         self.playback = Playback::Idle { paused: self.playback.paused() };
         self.duration = None;
@@ -703,7 +723,8 @@ impl Controller {
 
     /// Lance le titre courant, en pause si `paused`.
     fn start_current(&mut self, paused: bool) {
-        self.generation += 1;
+        let skipping = self.playback.is_loading();
+        self.cancel_downloads();
         self.player.clear();
         self.playback = Playback::Idle { paused };
         self.error = None;
@@ -718,15 +739,20 @@ impl Controller {
         self.playback = Playback::Loading { generation: self.generation, paused };
         let (tx, fetcher, generation, notify_id) =
             (self.tx.clone(), self.fetcher.clone(), self.generation, track.video_id.clone());
-        self.rt.spawn(async move {
+        let task = self.rt.spawn(async move {
+            if skipping {
+                tokio::time::sleep(SKIP_DELAY).await;
+            }
             let result = fetcher.fetch(&notify_id).await.map(Arc::new).map_err(Error::other);
             let _ = tx.send(Command::Loaded { generation, video_id: notify_id, result });
         });
+        self.load_task = Some(task.abort_handle());
     }
 
     fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, Error>) {
         if !self.playback.awaits(generation) {
-            // Réponse d'un titre abandonné : on la garde quand même en cache.
+            // Titre abandonné juste après la fin de son téléchargement : on le
+            // garde quand même en cache.
             if let Ok(data) = result {
                 self.cache_insert(video_id, data);
             }
@@ -748,7 +774,7 @@ impl Controller {
     }
 
     fn on_prefetched(&mut self, video_id: String, data: Option<Arc<Vec<u8>>>) {
-        if self.prefetching.as_deref() == Some(video_id.as_str()) {
+        if self.prefetching.as_ref().is_some_and(|(id, _)| *id == video_id) {
             self.prefetching = None;
         }
         if let Some(data) = data {
@@ -833,12 +859,12 @@ impl Controller {
         if self.prefetching.is_some() || self.cache.iter().any(|(k, _)| *k == id) {
             return;
         }
-        self.prefetching = Some(id.clone());
-        let (tx, fetcher) = (self.tx.clone(), self.fetcher.clone());
-        self.rt.spawn(async move {
-            let data = fetcher.fetch(&id).await.ok().map(Arc::new);
-            let _ = tx.send(Command::Prefetched { video_id: id, data });
+        let (tx, fetcher, video_id) = (self.tx.clone(), self.fetcher.clone(), id.clone());
+        let task = self.rt.spawn(async move {
+            let data = fetcher.fetch(&video_id).await.ok().map(Arc::new);
+            let _ = tx.send(Command::Prefetched { video_id, data });
         });
+        self.prefetching = Some((id, task.abort_handle()));
     }
 
     fn maybe_load_radio(&mut self) {
@@ -1156,6 +1182,61 @@ mod tests {
         h.handle(Command::Loaded { generation: stale, video_id: "a".into(), result: Err(Error::other("x")) });
         assert_eq!(h.playback, expected);
         assert_eq!(h.consecutive_errors, 0);
+    }
+
+    /// Remplace les téléchargements en cours par deux tâches sans fin, lancées
+    /// sur `rt` (celles de `h` ne doivent pas s'exécuter : elles iraient sur le réseau).
+    fn fake_downloads(
+        h: &mut Harness,
+        rt: &tokio::runtime::Runtime,
+        prefetched: &str,
+    ) -> [tokio::task::JoinHandle<()>; 2] {
+        let tasks = [rt.spawn(std::future::pending()), rt.spawn(std::future::pending())];
+        h.load_task = Some(tasks[0].abort_handle());
+        h.prefetching = Some((prefetched.into(), tasks[1].abort_handle()));
+        tasks
+    }
+
+    #[test]
+    fn abandoned_downloads_are_cancelled() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let commands: [fn() -> Command; 4] = [
+            || Command::Next,
+            || Command::Jump(2),
+            || Command::PlayList { tracks: tracks(&["x"]), start: 0 },
+            || Command::ClearQueue,
+        ];
+        for command in commands {
+            let mut h = harness();
+            play_list(&mut h, &["a", "b", "c"]);
+            let tasks = fake_downloads(&mut h, &rt, "b");
+            h.handle(command());
+            // Sans remise à zéro, plus aucun titre ne serait préchargé.
+            assert!(h.prefetching.is_none());
+            assert_eq!(h.load_task.is_some(), h.playback.is_loading());
+            for task in tasks {
+                let end = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), task).await });
+                assert!(end.expect("tâche encore en cours").unwrap_err().is_cancelled());
+            }
+            h.handle(Command::ClearQueue);
+            play_list(&mut h, &["a", "b"]);
+            h.prefetch_next();
+            assert!(h.prefetching.as_ref().is_some_and(|(id, _)| id == "b"));
+        }
+    }
+
+    #[test]
+    fn queue_edits_keep_the_current_download() {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let mut h = harness();
+        play_list(&mut h, &["a", "b", "c"]);
+        let tasks = fake_downloads(&mut h, &rt, "b");
+        h.handle(Command::Pause);
+        h.handle(Command::Enqueue(tracks(&["d"])));
+        h.handle(Command::Remove(3));
+        rt.block_on(tokio::task::yield_now());
+        assert!(tasks.iter().all(|t| !t.is_finished()));
+        assert!(h.load_task.is_some() && h.prefetching.is_some());
     }
 
     #[test]
