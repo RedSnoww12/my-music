@@ -2,7 +2,7 @@
 //! rayons et cercles au sol. Rien n'est dessiné ici.
 
 use crate::player::scope::{LEN, Scope};
-use std::f32::consts::{PI, SQRT_2, TAU};
+use std::f32::consts::{SQRT_2, TAU};
 
 /// Nombre de points de la ligne lumineuse.
 pub const LINE: usize = 90;
@@ -10,13 +10,6 @@ pub const LINE: usize = 90;
 pub const RAYS: usize = 14;
 /// Durée d'un cercle qui part sur le sol, en secondes.
 pub const WAVE: f32 = 1.5;
-
-/// Souffle du halo gardé un instant, 60 fois par seconde : il s'en sert pour
-/// faire partir une onde du centre.
-const PAST: usize = 100;
-/// Durée d'un souffle du halo, en secondes. Plus long qu'un battement : le
-/// halo ondule lentement au lieu de clignoter à chaque coup de basse.
-const BREATH: f32 = 2.2;
 
 pub struct Sound {
     /// Position de la membrane : 0 au repos, 1 tout en haut.
@@ -30,12 +23,6 @@ pub struct Sound {
     pub waves: Vec<f32>,
     /// Basses les plus fortes entendues récemment : s'adapte à chaque titre.
     peak: f32,
-    /// Temps écoulé depuis le début du souffle en cours, et sa force.
-    breath: (f32, f32),
-    /// Derniers instants du souffle, le plus récent d'abord.
-    swell: [f32; PAST],
-    /// Temps pas encore versé dans `swell`.
-    rest: f32,
     since_kick: f32,
     written: usize,
     /// Temps passé sans nouvel échantillon.
@@ -51,9 +38,6 @@ impl Default for Sound {
             rays: [0.0; RAYS],
             waves: Vec::new(),
             peak: 0.05,
-            breath: (BREATH, 0.0),
-            swell: [0.0; PAST],
-            rest: 0.0,
             since_kick: 1.0,
             written: 0,
             silent: 1.0,
@@ -103,20 +87,6 @@ impl Sound {
             self.since_kick = 0.0;
             self.waves.push(0.0);
         }
-        // Un souffle part sur un temps fort, une fois le précédent fini. Sans
-        // temps fort, les basses d'un titre calme finissent par en lancer un.
-        let late = self.breath.0 - BREATH;
-        if late >= 0.0 && (self.since_kick == 0.0 || (late > 1.0 && force > 0.15)) {
-            self.breath = (0.0, 0.6 + 0.4 * force);
-        }
-        self.rest += dt * 60.0;
-        while self.rest >= 1.0 {
-            self.rest -= 1.0;
-            self.breath.0 += 1.0 / 60.0;
-            let (age, strength) = self.breath;
-            self.swell.copy_within(..PAST - 1, 1);
-            self.swell[0] = strength * (PI * (age / BREATH).min(1.0)).sin().max(0.0).powi(2);
-        }
         let k = ease(0.45, dt);
         for (v, to) in self.line.iter_mut().zip(line) {
             *v += (to - *v) * k;
@@ -133,19 +103,11 @@ impl Sound {
         (0.35 + 0.65 * (self.line_peak * 4.0).min(1.0)) / self.line_peak
     }
 
-    /// Souffle du halo il y a `ago` secondes, de 0 à 1.
-    pub fn swell(&self, ago: f32) -> f32 {
-        // `swell[0]` a déjà `rest` : on recule d'autant de moins.
-        let i = (ago * 60.0 - self.rest).clamp(0.0, (PAST - 1) as f32);
-        let (a, b) = (i as usize, (i as usize + 1).min(PAST - 1));
-        egui::lerp(self.swell[a]..=self.swell[b], i.fract())
-    }
-
     /// Plus rien ne bouge : inutile de redessiner.
     pub fn at_rest(&self) -> bool {
         self.cone.abs() < 0.004
             && self.waves.is_empty()
-            && self.rays.iter().chain(&self.line).chain(&self.swell).all(|v| v.abs() < 0.004)
+            && self.rays.iter().chain(&self.line).all(|v| v.abs() < 0.004)
     }
 }
 
@@ -216,35 +178,6 @@ mod tests {
     fn ease_does_not_depend_on_frame_rate() {
         let twice = 1.0 - (1.0 - ease(0.28, 1.0 / 60.0)).powi(2);
         assert!((twice - ease(0.28, 1.0 / 30.0)).abs() < 1e-5);
-    }
-
-    #[test]
-    fn swell_travels_back_in_time() {
-        let mut sound = Sound::default();
-        sound.swell[0] = 1.0;
-        for _ in 0..12 {
-            sound.update(&Scope::default(), false, 1.0 / 60.0);
-        }
-        // Le coup d'il y a 0,2 s est maintenant plus loin du centre.
-        assert!(sound.swell(0.2) > 0.9, "{}", sound.swell(0.2));
-        assert!(sound.swell(0.0) < 0.4);
-    }
-
-    #[test]
-    fn swell_is_smooth_at_any_frame_rate() {
-        // Images irrégulières, qui ne tombent pas sur les 1/60 s de `swell`.
-        let mut sound = Sound { breath: (0.0, 1.0), ..Sound::default() };
-        let mut time = 0.0;
-        for i in 0..150 {
-            let dt = if i % 3 == 0 { 1.0 / 90.0 } else { 1.0 / 144.0 };
-            sound.update(&Scope::default(), false, dt);
-            time += dt;
-            let ago = 0.3;
-            if time > ago + 0.05 {
-                let real = (PI * (time - ago) / BREATH).sin().powi(2);
-                assert!((sound.swell(ago) - real).abs() < 0.002, "{} au lieu de {real}", sound.swell(ago));
-            }
-        }
     }
 
     #[test]

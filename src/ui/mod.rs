@@ -73,7 +73,7 @@ fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         // Avance de la barre de progression, sans redessiner en continu.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    app.player.scope.listen(app.view == View::NowPlaying);
+    app.player.scope.listen(app.view == View::NowPlaying && pv.config.hologram);
     shortcuts(ui, app, &pv, actions);
 
     if app.view == View::NowPlaying {
