@@ -34,7 +34,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, head: Rect, body: Rect, pv: &PlayerView,
         View::Library => library(app, &mut h, &mut b, actions),
         View::Artists => {
             page_title(&mut h, "Artistes");
-            views::artists(app, &mut h, &mut b, actions);
+            super::artists::draw(app, &mut h, &mut b, actions);
         }
         View::Liked | View::Playlist(_) | View::Album(_) => list(app, &mut h, &mut b, pv, actions),
         View::Artist(_) => artist(app, &mut h, &mut b, pv, actions),
@@ -714,7 +714,7 @@ fn artist(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions: &
     let header = Header {
         item: Collection::Artist(info.clone()),
         kind: "Artiste",
-        meta: views::subscribers_label(&info.subtitle),
+        meta: super::artists::subscribers_label(&info.subtitle),
         tracks,
         follow: (!state.page.channel_id.is_empty()).then_some(state.page.subscribed),
     };
