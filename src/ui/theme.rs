@@ -118,6 +118,9 @@ pub fn ic(icon: &str, size: f32) -> RichText {
 
 pub fn apply(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
+    // L'application n'a qu'un thème sombre. Sans ce choix, egui suit le système et
+    // reprend ses propres couleurs claires quand celui-ci est en thème clair.
+    ctx.set_theme(egui::Theme::Dark);
 
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
@@ -222,6 +225,22 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// L'interface garde ses couleurs quand le système est en thème clair.
+    #[test]
+    fn colors_ignore_light_system_theme() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let expected = ctx.global_style().visuals.clone();
+
+        let input = egui::RawInput { system_theme: Some(egui::Theme::Light), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            assert_eq!(ui.visuals().strong_text_color(), TEXT);
+            assert_eq!(ui.visuals().window_stroke.color, BORDER);
+        });
+        out.textures_delta.clear();
+        assert_eq!(ctx.global_style().visuals, expected);
     }
 
     /// Contraste minimal (WCAG AA, 4,5:1) du texte sur les fonds.
