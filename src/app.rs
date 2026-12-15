@@ -1450,4 +1450,136 @@ mod tests {
     fn watch_url_points_to_youtube_music() {
         assert_eq!(watch_url("dQw4w9WgXcQ"), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
     }
+
+    #[test]
+    fn only_the_last_search_counts() {
+        let (mut app, _rt) = app();
+        app.search.last_query = "b".into();
+        app.search.loading = true;
+        app.search.filter = SearchFilter::Albums;
+        app.handle_msg(UiMsg::Search { query: "a".into(), result: Ok(SearchResults::default()) });
+        assert!(app.search.loading && app.search.results.is_none());
+        app.handle_msg(UiMsg::Search { query: "b".into(), result: Err(Error::other("hors ligne")) });
+        assert!(!app.search.loading);
+        assert_eq!(app.search.error.as_deref(), Some("hors ligne"));
+        app.handle_msg(UiMsg::Search { query: "b".into(), result: Ok(SearchResults::default()) });
+        assert!(app.search.error.is_none() && app.search.results.is_some());
+        assert_eq!(app.search.filter, SearchFilter::All);
+    }
+
+    #[test]
+    fn suggestions_for_an_older_text_are_ignored() {
+        let (mut app, _rt) = app();
+        app.search.query = " daft ".into();
+        app.search.selected = Some(1);
+        app.handle_msg(UiMsg::Suggestions { query: "da".into(), result: Ok(vec!["dalida".into()]) });
+        assert!(app.search.suggestions.is_empty());
+        app.handle_msg(UiMsg::Suggestions { query: "daft".into(), result: Ok(vec!["daft punk".into()]) });
+        assert_eq!(
+            (app.search.suggestions.as_slice(), app.search.selected),
+            (&["daft punk".into()][..], None)
+        );
+        // Un échec garde les suggestions affichées, sans notification.
+        app.handle_msg(UiMsg::Suggestions { query: "daft".into(), result: Err(Error::other("hors ligne")) });
+        assert_eq!(app.search.suggestions.len(), 1);
+        assert!(app.toasts.is_empty());
+    }
+
+    #[test]
+    fn refused_subscription_is_undone_on_the_same_artist_only() {
+        let (mut app, _rt) = app();
+        let info =
+            ArtistInfo { id: "1".into(), name: "Air".into(), subtitle: String::new(), thumbnail: None };
+        app.artist = Some(ArtistState {
+            info,
+            loading: false,
+            error: None,
+            page: ArtistPage { subscribed: true, ..ArtistPage::default() },
+            show_all: false,
+            follow_pending: true,
+        });
+        let refused = |id: &str| UiMsg::SubscriptionChanged {
+            artist_id: id.into(),
+            name: "Air".into(),
+            subscribed: true,
+            result: Err(Error::other("hors ligne")),
+        };
+        app.handle_msg(refused("2"));
+        assert!(app.artist.as_ref().is_some_and(|a| a.follow_pending && a.page.subscribed));
+        app.handle_msg(refused("1"));
+        assert!(app.artist.as_ref().is_some_and(|a| !a.follow_pending && !a.page.subscribed));
+        assert_eq!(app.toasts.last().map(|t| t.text.as_str()), Some("Suivre impossible : hors ligne"));
+    }
+
+    #[test]
+    fn plays_of_followed_artists_are_noted_once_per_track() {
+        let (mut app, _rt) = app();
+        let dir = std::env::temp_dir().join(format!("my-music-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.artists = crate::artists::Artists::load(&dir);
+        let artist = |id: &str, name: &str| ArtistInfo {
+            id: id.into(),
+            name: name.into(),
+            subtitle: String::new(),
+            thumbnail: None,
+        };
+        app.library_artists = vec![artist("1", "Angèle"), artist("2", "Damso")];
+        let track = Track {
+            video_id: "a".into(),
+            title: "a".into(),
+            artist: "Angèle".into(),
+            album: None,
+            duration: None,
+            thumbnail: None,
+            artist_id: None,
+            album_id: None,
+        };
+        // En pause : ce n'est pas une écoute.
+        app.track_seen(Some(&track), false);
+        assert!(app.artists.played().is_empty());
+        app.track_seen(Some(&track), true);
+        assert_eq!(app.artists.played().keys().collect::<Vec<_>>(), ["1"]);
+        // Même titre à l'image suivante : rien de plus.
+        app.artists.clear_played();
+        app.track_seen(Some(&track), true);
+        assert!(app.artists.played().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn version(v: &str) -> crate::update::Update {
+        crate::update::Update { version: v.into(), url: String::new(), install: None }
+    }
+
+    #[test]
+    fn check_result_shows_only_when_asked() {
+        let (mut app, _rt) = app();
+        app.handle_msg(UiMsg::UpdateChecked { manual: false, result: Err("hors ligne".into()) });
+        assert_eq!(app.update_check, CheckStatus::Idle);
+        app.handle_msg(UiMsg::UpdateChecked { manual: true, result: Err("hors ligne".into()) });
+        assert_eq!(app.update_check, CheckStatus::Failed("hors ligne".into()));
+        app.handle_msg(UiMsg::UpdateChecked { manual: true, result: Ok(None) });
+        assert_eq!(app.update_check, CheckStatus::UpToDate);
+        app.handle_msg(UiMsg::UpdateChecked { manual: true, result: Ok(Some(version("9.0.0"))) });
+        assert_eq!(app.update_check, CheckStatus::Idle);
+        assert_eq!(app.update, Some(version("9.0.0")));
+    }
+
+    #[test]
+    fn running_download_keeps_its_version_and_can_be_cancelled() {
+        let (mut app, _rt) = app();
+        let progress = Arc::new(crate::update::Progress::default());
+        app.update = Some(version("9.0.0"));
+        app.update_status = UpdateStatus::Downloading(progress.clone());
+        app.handle_msg(UiMsg::UpdateChecked { manual: false, result: Ok(Some(version("9.1.0"))) });
+        assert_eq!(app.update, Some(version("9.0.0")));
+        assert!(matches!(app.update_status, UpdateStatus::Downloading(_)));
+        app.apply(Action::DismissUpdate);
+        assert!(app.update.is_none() && matches!(app.update_status, UpdateStatus::Idle));
+        // Sa réponse arrive après l'annulation : ignorée.
+        app.handle_msg(UiMsg::UpdateInstalled { progress: progress.clone(), result: Err("annulé".into()) });
+        assert!(matches!(app.update_status, UpdateStatus::Idle));
+        app.update_status = UpdateStatus::Downloading(progress.clone());
+        app.handle_msg(UiMsg::UpdateInstalled { progress, result: Err("disque plein".into()) });
+        assert!(matches!(&app.update_status, UpdateStatus::Failed(e) if e == "disque plein"));
+    }
 }
