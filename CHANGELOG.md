@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/RedSnoww12/my-music/compare/v1.4.0...v1.5.0) (2026-12-15)
+
+
+### ✨ Nouveautés
+
+* **interface:** barre de titre intégrée au design de l'app ([#97](https://github.com/RedSnoww12/my-music/issues/97)) ([9cfdf01](https://github.com/RedSnoww12/my-music/commit/9cfdf0158af30ded1ce7a837316c9a2a4ef04d5b31995a5ade913f06026ea5b5)), closes [#96](https://github.com/RedSnoww12/my-music/issues/96)
+
+
+### 🐛 Corrections
+
+* **ui:** espacer la pochette du titre dans la file d'attente ([#112](https://github.com/RedSnoww12/my-music/issues/112)) ([2e7bec4](https://github.com/RedSnoww12/my-music/commit/2e7bec41cb02fee21b3edf7f092f1e835d971e995f2f39f9e4f3ba423d5339c6))
+
 ## [1.4.0](https://github.com/RedSnoww12/my-music/compare/v1.3.0...v1.4.0) (2026-12-14)
 
 
