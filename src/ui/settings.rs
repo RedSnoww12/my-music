@@ -43,13 +43,20 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
 
             section(ui, "Lecture");
             card(ui, |ui| {
+                // Appliqués tout de suite, la radio comme le mode hologramme :
+                // ils se règlent aussi dans « En lecture », et le brouillon
+                // pourrait annuler ce choix.
+                let mut radio = pv.config.radio;
                 toggle_row(
                     ui,
                     icon::RADIO,
                     "Radio",
                     "Continuer avec des titres similaires quand la file se termine",
-                    &mut draft.radio,
+                    &mut radio,
                 );
+                if radio != pv.config.radio {
+                    actions.push(Action::Player(Command::SetRadio(radio)));
+                }
                 separator(ui);
                 toggle_row(
                     ui,
@@ -61,8 +68,6 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 separator(ui);
                 quality_row(ui, &mut draft.audio_quality);
                 separator(ui);
-                // Appliqué tout de suite, comme le bouton de « En lecture » :
-                // dans le brouillon, il pourrait annuler ce bouton.
                 let mut hologram = pv.config.hologram;
                 toggle_row(
                     ui,
@@ -147,11 +152,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
 }
 
 /// `true` si un réglage de cette page diffère de la configuration en place
-/// (le volume, l'aléatoire et la répétition se règlent ailleurs, et le mode
-/// hologramme s'applique tout de suite).
+/// (le volume, l'aléatoire et la répétition se règlent ailleurs ; la radio et
+/// le mode hologramme s'appliquent tout de suite).
 fn changed(draft: &Config, saved: &Config) -> bool {
-    draft.radio != saved.radio
-        || draft.send_history != saved.send_history
+    draft.send_history != saved.send_history
         || draft.check_updates != saved.check_updates
         || draft.search_history != saved.search_history
         || draft.notify_track_change != saved.notify_track_change
@@ -166,6 +170,7 @@ fn to_save(mut draft: Config, saved: &Config) -> Config {
     draft.volume = saved.volume;
     draft.shuffle = saved.shuffle;
     draft.repeat = saved.repeat;
+    draft.radio = saved.radio;
     draft.hologram = saved.hologram;
     draft
 }
@@ -698,6 +703,19 @@ mod tests {
     }
 
     #[test]
+    fn old_draft_keeps_the_radio_chosen_in_the_player() {
+        let mut draft = Config::default();
+        // Menu « ⋯ » de « En lecture », après l'ouverture des réglages.
+        let mut saved = draft.clone();
+        saved.radio = !draft.radio;
+        assert!(!changed(&draft, &saved), "rien à enregistrer sur cette page");
+        draft.notify_track_change = !draft.notify_track_change;
+        let cfg = to_save(draft.clone(), &saved);
+        assert_eq!(cfg.radio, saved.radio);
+        assert_eq!(cfg.notify_track_change, draft.notify_track_change);
+    }
+
+    #[test]
     fn only_page_settings_count_as_changes() {
         let saved = Config::default();
         let mut draft = saved.clone();
@@ -706,7 +724,7 @@ mod tests {
         draft.volume = 0.1;
         draft.shuffle = !saved.shuffle;
         assert!(!changed(&draft, &saved));
-        draft.radio = !saved.radio;
+        draft.send_history = !saved.send_history;
         assert!(changed(&draft, &saved));
         let mut draft = saved.clone();
         draft.po_token = "abc".into();
