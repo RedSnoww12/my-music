@@ -87,7 +87,10 @@ pub enum Command {
         video_id: String,
         result: Result<Arc<Vec<u8>>, Error>,
     },
-    RadioLoaded(Result<Vec<Track>, Error>),
+    RadioLoaded {
+        queue_id: u64,
+        result: Result<Vec<Track>, Error>,
+    },
 }
 
 /// État lu par l'interface.
@@ -269,6 +272,9 @@ struct Controller {
     duration: Option<Duration>,
     /// Une demande de radio est en cours (indépendant de l'état de lecture).
     radio_pending: bool,
+    /// Change quand la file est remplacée ou vidée : invalide la réponse de la
+    /// radio demandée pour l'ancienne file.
+    queue_id: u64,
     consecutive_errors: u32,
     error: Option<String>,
     queue_version: u64,
@@ -351,6 +357,7 @@ impl Controller {
             playback: Playback::default(),
             duration: None,
             radio_pending: false,
+            queue_id: 0,
             consecutive_errors: 0,
             error: None,
             queue_version: 0,
@@ -420,7 +427,7 @@ impl Controller {
             }
             Command::SetSleepTimer(mode) => self.set_sleep_timer(mode),
             Command::Quit | Command::QuitAndRun(_) => {}
-            cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded(_)) => {
+            cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded { .. }) => {
                 self.handle_results(cmd);
             }
         }
@@ -431,7 +438,7 @@ impl Controller {
         match cmd {
             Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
             Command::Prefetched { video_id, result } => self.on_prefetched(video_id, result),
-            Command::RadioLoaded(result) => self.on_radio_loaded(result),
+            Command::RadioLoaded { queue_id, result } => self.on_radio_loaded(queue_id, result),
             _ => unreachable!("commande hors du groupe « résultats »"),
         }
     }
@@ -441,6 +448,7 @@ impl Controller {
         match cmd {
             Command::PlayList { tracks, start } => {
                 self.queue.set(tracks, start);
+                self.forget_radio();
                 self.queue_changed();
                 self.consecutive_errors = 0;
                 self.start_current(false);
@@ -471,6 +479,9 @@ impl Controller {
             }
             Command::Remove(i) => {
                 let was_current = self.queue.remove(i);
+                if self.queue.is_empty() {
+                    self.forget_radio();
+                }
                 self.queue_changed();
                 if was_current {
                     if self.queue.current().is_some() {
@@ -502,6 +513,7 @@ impl Controller {
             Command::ClearQueue => {
                 self.source = None;
                 self.queue.clear();
+                self.forget_radio();
                 self.queue_changed();
                 self.stop();
             }
@@ -821,7 +833,17 @@ impl Controller {
         self.prefetch_next();
     }
 
-    fn on_radio_loaded(&mut self, result: Result<Vec<Track>, Error>) {
+    /// La file n'est plus la même : la radio demandée pour l'ancienne sera
+    /// ignorée, et la nouvelle peut demander la sienne.
+    fn forget_radio(&mut self) {
+        self.queue_id += 1;
+        self.radio_pending = false;
+    }
+
+    fn on_radio_loaded(&mut self, queue_id: u64, result: Result<Vec<Track>, Error>) {
+        if queue_id != self.queue_id {
+            return;
+        }
         self.radio_pending = false;
         match result {
             Ok(tracks) => {
@@ -920,10 +942,10 @@ impl Controller {
             return;
         };
         self.radio_pending = true;
-        let tx = self.tx.clone();
+        let (tx, queue_id) = (self.tx.clone(), self.queue_id);
         self.rt.spawn(async move {
-            let r = api.radio(&seed.video_id).await;
-            let _ = tx.send(Command::RadioLoaded(r));
+            let result = api.radio(&seed.video_id).await;
+            let _ = tx.send(Command::RadioLoaded { queue_id, result });
         });
     }
 
@@ -1293,12 +1315,13 @@ mod tests {
 
     #[test]
     fn every_queue_change_prefetches_the_new_next_track() {
-        type Case = (fn() -> Command, &'static str);
+        // Chaque commande reçoit le numéro de la file en cours.
+        type Case = (fn(u64) -> Command, &'static str);
         let commands: [Case; 4] = [
-            (|| Command::PlayNext(t("x")), "x"),
-            (|| Command::Remove(1), "c"),
-            (|| Command::Move { from: 2, to: 1 }, "c"),
-            (|| Command::RadioLoaded(Ok(tracks(&["r"]))), "b"),
+            (|_| Command::PlayNext(t("x")), "x"),
+            (|_| Command::Remove(1), "c"),
+            (|_| Command::Move { from: 2, to: 1 }, "c"),
+            (|queue_id| Command::RadioLoaded { queue_id, result: Ok(tracks(&["r"])) }, "b"),
         ];
         for (command, next) in commands {
             // Préchargement de « b » terminé : le nouveau suivant part tout de suite.
@@ -1306,13 +1329,15 @@ mod tests {
             playing(&mut h, &["a", "b", "c"]);
             prefetched(&mut h, Ok(Arc::new(vec![])));
             assert_eq!(prefetching(&h), None);
-            h.handle(command());
+            let cmd = command(h.queue_id);
+            h.handle(cmd);
             assert_eq!(prefetching(&h), Some(next).filter(|n| *n != "b"));
 
             // Encore en cours : il se termine, puis laisse la place.
             let mut h = harness();
             playing(&mut h, &["a", "b", "c"]);
-            h.handle(command());
+            let cmd = command(h.queue_id);
+            h.handle(cmd);
             assert_eq!(prefetching(&h), Some("b"));
             prefetched(&mut h, Ok(Arc::new(vec![])));
             assert_eq!(prefetching(&h), Some(next).filter(|n| *n != "b"));
@@ -1554,6 +1579,64 @@ mod tests {
         h.handle(Command::Restore(session(&["a", "b"], 0, 0.0)));
         assert_eq!(current_id(&h), Some("x"));
         assert_eq!(h.queue.tracks().len(), 1);
+    }
+
+    fn queue_ids(h: &Harness) -> Vec<&str> {
+        h.queue.tracks().iter().map(|t| t.video_id.as_str()).collect()
+    }
+
+    /// Simule l'envoi d'une demande de radio.
+    fn request_radio(h: &mut Harness) -> u64 {
+        h.radio_pending = true;
+        h.queue_id
+    }
+
+    fn radio_result(h: &mut Harness, queue_id: u64, ids: &[&str]) {
+        h.handle(Command::RadioLoaded { queue_id, result: Ok(tracks(ids)) });
+    }
+
+    #[test]
+    fn radio_completes_the_queue_that_asked_for_it() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b"]);
+        let id = request_radio(&mut h);
+        // Modifier la file sans la remplacer ne périme pas la demande.
+        h.handle(Command::Enqueue(tracks(&["c"])));
+        h.handle(Command::Remove(1));
+        h.handle(Command::Next);
+        assert!(h.radio_pending);
+        radio_result(&mut h, id, &["a", "r"]);
+        assert_eq!(queue_ids(&h), ["a", "c", "r"]);
+        assert!(!h.radio_pending);
+    }
+
+    #[test]
+    fn late_radio_is_ignored_once_the_queue_is_replaced() {
+        let mut h = harness();
+        play_list(&mut h, &["a"]);
+        let old = request_radio(&mut h);
+        play_list(&mut h, &["x"]);
+        // La nouvelle file peut demander sa propre radio.
+        assert!(!h.radio_pending);
+        let new = request_radio(&mut h);
+        radio_result(&mut h, old, &["r1"]);
+        assert_eq!(queue_ids(&h), ["x"]);
+        assert!(h.radio_pending, "la demande de la nouvelle file reste en cours");
+        radio_result(&mut h, new, &["r2"]);
+        assert_eq!(queue_ids(&h), ["x", "r2"]);
+    }
+
+    #[test]
+    fn late_radio_does_not_refill_an_emptied_queue() {
+        for empty in [Command::ClearQueue, Command::Remove(0)] {
+            let mut h = harness();
+            play_list(&mut h, &["a"]);
+            let old = request_radio(&mut h);
+            h.handle(empty);
+            radio_result(&mut h, old, &["r"]);
+            assert!(h.queue.is_empty());
+            assert!(!h.radio_pending);
+        }
     }
 
     #[test]

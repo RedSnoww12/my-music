@@ -29,8 +29,13 @@ pub fn draw(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec
         update(app, &mut child, actions);
         lists.set_top(child.min_rect().bottom() + theme::GAP);
     }
-    for r in [top, lists] {
-        ui.painter().rect_filled(r, theme::RADIUS_XL, theme::PANEL);
+    if compact && no_playlists(app) {
+        // Rien à mettre dans la carte du bas : une seule carte, réglages en bas.
+        ui.painter().rect_filled(rect, theme::RADIUS_XL, theme::PANEL);
+    } else {
+        for r in [top, lists] {
+            ui.painter().rect_filled(r, theme::RADIUS_XL, theme::PANEL);
+        }
     }
 
     let mut y = top.top() + 12.0;
@@ -94,6 +99,10 @@ fn nav(ui: &Ui, rect: Rect, ic: &str, label: &str, on: bool, compact: bool) -> e
     r
 }
 
+fn no_playlists(app: &App) -> bool {
+    app.library.is_empty() && !app.library_loading
+}
+
 fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec<Action>) {
     let mut inner = rect.shrink2(vec2(8.0, 10.0));
     if compact {
@@ -115,6 +124,9 @@ fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Ve
                 });
             inner.set_bottom(spot.top() - 6.0);
         }
+        if no_playlists(app) {
+            return;
+        }
     } else {
         let g =
             kit::line(ui.painter(), "Playlists", size::SMALL, weight::SEMIBOLD, theme::MUTED, inner.width());
@@ -135,7 +147,7 @@ fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Ve
                     ui.painter().rect_filled(b, 5, theme::HOVER);
                 }
             }
-        } else if app.library.is_empty() && !compact {
+        } else if app.library.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 let text = theme::text("Aucune playlist.", size::SMALL, weight::REGULAR);
