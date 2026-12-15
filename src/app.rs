@@ -3,13 +3,15 @@
 //! lecteur et lui envoyer des commandes.
 
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
+use crate::artists::{ArtistState, Artists};
 use crate::config::Config;
 use crate::error::Error;
 use crate::history::History;
 use crate::liked::Liked;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
-use crate::search_history::SearchHistory;
+use crate::search::Search;
+use crate::update::Updates;
 use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
 use std::path::PathBuf;
@@ -79,25 +81,6 @@ pub enum UiMsg {
         progress: Arc<crate::update::Progress>,
         result: Result<crate::update::Relaunch, String>,
     },
-}
-
-/// Vérification lancée à la main depuis les réglages.
-#[derive(Debug, Clone, PartialEq)]
-pub enum CheckStatus {
-    Idle,
-    Checking,
-    UpToDate,
-    Failed(String),
-}
-
-/// Où en est la mise à jour sur place (bandeau du menu de gauche).
-pub enum UpdateStatus {
-    Idle,
-    Downloading(Arc<crate::update::Progress>),
-    /// Nouvelle version installée : l'app enregistre la session et redémarre.
-    Restarting,
-    /// Échec : message court, il reste le lien vers la release.
-    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,36 +178,6 @@ pub struct LoginState {
     pub reconnect: bool,
 }
 
-pub struct SearchState {
-    pub query: String,
-    pub last_query: String,
-    pub loading: bool,
-    pub results: Option<SearchResults>,
-    pub error: Option<String>,
-    pub focus_search: bool,
-    /// Type de résultat affiché (puces sous le champ).
-    pub filter: SearchFilter,
-    /// Suggestions affichées sous le champ pendant la frappe.
-    pub suggestions: Vec<String>,
-    /// Suggestion choisie avec ↑ / ↓.
-    pub selected: Option<usize>,
-    /// Liste des suggestions ouverte (fermée par Entrée, Échap ou un clic ailleurs).
-    pub suggest_open: bool,
-    /// Dernière frappe, pour n'interroger YouTube qu'après une pause.
-    pub typed_at: Option<Instant>,
-}
-
-/// Type de résultat affiché dans la recherche.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchFilter {
-    All,
-    Songs,
-    Artists,
-    Albums,
-    Playlists,
-    Videos,
-}
-
 /// Genre d'une notification : donne son icône et sa couleur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -246,19 +199,6 @@ pub struct ListState {
     pub loading: bool,
     pub error: Option<Error>,
     pub list: TrackList,
-}
-
-/// Page d'artiste affichée.
-#[derive(Clone)]
-pub struct ArtistState {
-    pub info: ArtistInfo,
-    pub loading: bool,
-    pub error: Option<String>,
-    pub page: ArtistPage,
-    /// Afficher tous les titres plutôt que les plus populaires.
-    pub show_all: bool,
-    /// Requête « Suivre » / « Ne plus suivre » en cours : on ignore les clics.
-    pub follow_pending: bool,
 }
 
 /// Page de l'historique de navigation.
@@ -288,15 +228,12 @@ pub struct App {
     pub login: LoginState,
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
-    pub library_artists: Vec<ArtistInfo>,
-    pub artists_loading: bool,
-    /// Tri, affichage et dernières écoutes de l'onglet Artistes.
-    pub artists: crate::artists::Artists,
-    /// Dernier titre lu dont on a noté les artistes.
-    last_track: Option<String>,
+    /// Artistes suivis, tri, affichage et dernières écoutes de l'onglet Artistes.
+    pub artists: Artists,
+    /// Page d'artiste affichée.
     pub artist: Option<ArtistState>,
     pub liked: Liked,
-    pub search: SearchState,
+    pub search: Search,
     pub list: ListState,
     pub settings_draft: Option<Config>,
     pub toasts: Vec<Toast>,
@@ -307,14 +244,9 @@ pub struct App {
     pub queue_cache: (u64, Vec<Track>),
     pub hologram: crate::ui::hologram::Hologram,
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
-    pub update: Option<crate::update::Update>,
-    pub update_status: UpdateStatus,
-    /// État du bouton « Rechercher une mise à jour » des réglages.
-    pub update_check: CheckStatus,
+    pub updates: Updates,
     /// Playlists, albums et artistes ouverts récemment (accueil).
     pub history: History,
-    /// Recherches récentes (sous le champ de recherche vide).
-    pub searches: SearchHistory,
     /// Couleur dominante des pochettes (haut des pages teinté).
     pub cover_colors: ui::cover_color::CoverColors,
     /// Texte du champ « Filtrer » de la liste ouverte (ou de la recherche
@@ -385,8 +317,8 @@ impl App {
         tray: Option<Tray>,
     ) -> Self {
         let history = History::load(&data_dir);
-        let searches = SearchHistory::load(&data_dir);
-        let artists = crate::artists::Artists::load(&data_dir);
+        let search = Search::load(&data_dir);
+        let artists = Artists::load(&data_dir);
         Self {
             rt,
             data_dir,
@@ -399,25 +331,10 @@ impl App {
             login: LoginState { input: String::new(), busy: false, error: None, reconnect: false },
             library: Vec::new(),
             library_loading: false,
-            library_artists: Vec::new(),
-            artists_loading: false,
             artists,
-            last_track: None,
             artist: None,
             liked: Liked::default(),
-            search: SearchState {
-                query: String::new(),
-                last_query: String::new(),
-                loading: false,
-                results: None,
-                error: None,
-                focus_search: false,
-                filter: SearchFilter::All,
-                suggestions: Vec::new(),
-                selected: None,
-                suggest_open: false,
-                typed_at: None,
-            },
+            search,
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
             toasts: Vec::new(),
@@ -425,11 +342,8 @@ impl App {
             show_po_token: false,
             queue_cache: (u64::MAX, Vec::new()),
             hologram: Default::default(),
-            update: None,
-            update_status: UpdateStatus::Idle,
-            update_check: CheckStatus::Idle,
+            updates: Updates::default(),
             history,
-            searches,
             cover_colors: Default::default(),
             list_filter: String::new(),
             back: Vec::new(),
@@ -491,11 +405,8 @@ impl App {
     /// faux), silencieux en cas d'erreur (hors ligne, limite de l'API) : ce
     /// n'est qu'une information. Depuis les réglages, le résultat s'affiche.
     fn check_update(&mut self, manual: bool) {
-        if manual {
-            if self.update_check == CheckStatus::Checking {
-                return;
-            }
-            self.update_check = CheckStatus::Checking;
+        if !self.updates.start_check(manual) {
+            return;
         }
         self.spawn(async move {
             let result = crate::update::check().await.map_err(|e| {
@@ -508,12 +419,7 @@ impl App {
 
     /// Télécharge, vérifie et installe la nouvelle version, sur clic seulement.
     fn install_update(&mut self) {
-        if matches!(self.update_status, UpdateStatus::Downloading(_) | UpdateStatus::Restarting) {
-            return;
-        }
-        let Some(installer) = self.update.as_ref().and_then(|u| u.install.clone()) else { return };
-        let progress = Arc::new(crate::update::Progress::default());
-        self.update_status = UpdateStatus::Downloading(progress.clone());
+        let Some((installer, progress)) = self.updates.start_install() else { return };
         self.spawn(async move {
             let result =
                 crate::update::download_and_install(installer, progress.clone()).await.map_err(|e| {
@@ -535,25 +441,8 @@ impl App {
     /// Recharge les artistes suivis.
     pub fn reload_artists(&mut self) {
         let Some(api) = self.api.clone() else { return };
-        self.artists_loading = true;
+        self.artists.loading = true;
         self.spawn(async move { UiMsg::LibraryArtists(api.library_artists().await) });
-    }
-
-    /// Appelé à chaque image avec le titre en cours : au début de la lecture
-    /// d'un nouveau titre, note l'écoute des artistes suivis qu'il crédite.
-    pub fn track_seen(&mut self, track: Option<&Track>, playing: bool) {
-        let Some(track) = track.filter(|_| playing) else { return };
-        if self.last_track.as_deref() == Some(track.video_id.as_str()) {
-            return;
-        }
-        self.last_track = Some(track.video_id.clone());
-        let ids: Vec<String> = crate::artists::credited(&track.artist, &self.library_artists)
-            .into_iter()
-            .map(|a| a.id.clone())
-            .collect();
-        for id in ids {
-            self.artists.note_played(&id);
-        }
     }
 
     fn open_artist(&mut self, info: ArtistInfo) {
@@ -571,14 +460,7 @@ impl App {
         let Some(api) = self.api.clone() else { return };
         let id = info.id.clone();
         self.stash_artist();
-        self.artist = Some(ArtistState {
-            info,
-            loading: true,
-            error: None,
-            page: ArtistPage::default(),
-            show_all: false,
-            follow_pending: false,
-        });
+        self.artist = Some(ArtistState::new(info));
         self.spawn(async move {
             let result = api.artist(&id).await;
             UiMsg::Artist { id, result }
@@ -853,27 +735,12 @@ impl App {
                     self.report_error("Titres aimés", e);
                 }
             }
-            UiMsg::LibraryArtists(result) => {
-                self.artists_loading = false;
-                match result {
-                    Ok(list) => self.library_artists = list,
-                    // Les playlists signalent déjà les erreurs de bibliothèque : pas de second toast.
-                    Err(e) => log::warn!("Artistes suivis : {e}"),
-                }
-            }
+            UiMsg::LibraryArtists(result) => self.artists.finish_load(result),
             UiMsg::Artist { id, result } => {
                 let Some(state) = self.artist.as_mut().filter(|s| s.info.id == id) else { return };
-                state.loading = false;
-                match result {
-                    Ok((info, page)) => {
-                        // Garde la miniature déjà affichée si la page n'en fournit pas.
-                        let thumbnail = info.thumbnail.or(state.info.thumbnail.take());
-                        state.info = ArtistInfo { thumbnail, ..info };
-                        state.page = page;
-                        let c = Collection::Artist(state.info.clone());
-                        self.remember(c);
-                    }
-                    Err(e) => state.error = Some(e.to_string()),
+                if state.finish_load(result) {
+                    let c = Collection::Artist(state.info.clone());
+                    self.remember(c);
                 }
             }
             UiMsg::List { view, result } => {
@@ -895,64 +762,13 @@ impl App {
                     }
                 }
             }
-            UiMsg::Search { query, result } => {
-                if query != self.search.last_query {
-                    return;
-                }
-                self.search.loading = false;
-                match result {
-                    Ok(r) => {
-                        self.search.results = Some(r);
-                        self.search.filter = SearchFilter::All;
-                        self.search.error = None;
-                    }
-                    Err(e) => self.search.error = Some(e.to_string()),
-                }
-            }
-            UiMsg::Suggestions { query, result } => {
-                // Réponse pour un texte déjà modifié : une plus récente arrive.
-                if query != self.search.query.trim() {
-                    return;
-                }
-                match result {
-                    Ok(list) => {
-                        self.search.suggestions = list;
-                        self.search.selected = None;
-                    }
-                    // Simple confort : pas de notification si elles échouent.
-                    Err(e) => log::debug!("Suggestions de recherche : {e}"),
-                }
-            }
+            UiMsg::Search { query, result } => self.search.finish(&query, result),
+            UiMsg::Suggestions { query, result } => self.search.suggest(&query, result),
             UiMsg::Toast(kind, msg) => self.toast(kind, msg),
-            UiMsg::UpdateChecked { manual, result } => {
-                if manual {
-                    self.update_check = match &result {
-                        Ok(Some(_)) => CheckStatus::Idle,
-                        Ok(None) => CheckStatus::UpToDate,
-                        Err(e) => CheckStatus::Failed(e.clone()),
-                    };
-                }
-                if let Ok(Some(update)) = result {
-                    log::info!("Nouvelle version disponible : {}", update.version);
-                    // Pendant un téléchargement ou un redémarrage, on garde la version en cours.
-                    if matches!(self.update_status, UpdateStatus::Idle | UpdateStatus::Failed(_)) {
-                        self.update_status = UpdateStatus::Idle;
-                        self.update = Some(update);
-                    }
-                }
-            }
+            UiMsg::UpdateChecked { manual, result } => self.updates.finish_check(manual, result),
             UiMsg::UpdateInstalled { progress, result } => {
-                // Résultat d'un téléchargement annulé entre-temps : ignoré.
-                if !matches!(&self.update_status, UpdateStatus::Downloading(p) if Arc::ptr_eq(p, &progress)) {
-                    return;
-                }
-                match result {
-                    Ok(relaunch) => {
-                        log::info!("Mise à jour installée, redémarrage");
-                        self.update_status = UpdateStatus::Restarting;
-                        self.player.send(Command::QuitAndRun(relaunch));
-                    }
-                    Err(e) => self.update_status = UpdateStatus::Failed(e),
+                if let Some(relaunch) = self.updates.finish_install(&progress, result) {
+                    self.player.send(Command::QuitAndRun(relaunch));
                 }
             }
             UiMsg::PlayTracks { collection, result } => match result {
@@ -972,7 +788,7 @@ impl App {
             UiMsg::SubscriptionChanged { artist_id, name, subscribed, result } => {
                 let state = self.artist.as_mut().filter(|s| s.info.id == artist_id);
                 if let Some(state) = state {
-                    state.follow_pending = false;
+                    state.settle(subscribed, result.is_ok());
                 }
                 match result {
                     Ok(()) => {
@@ -986,10 +802,6 @@ impl App {
                         self.reload_artists();
                     }
                     Err(e) => {
-                        // Retour à l'état d'avant la bascule optimiste.
-                        if let Some(state) = self.artist.as_mut().filter(|s| s.info.id == artist_id) {
-                            state.page.subscribed = !subscribed;
-                        }
                         let what = if subscribed { "Suivre impossible" } else { "Désabonnement impossible" };
                         self.report_error(what, e);
                     }
@@ -1019,7 +831,7 @@ impl App {
                 if v == View::Liked && self.liked.tracks.is_empty() && !self.liked.loading {
                     self.reload_liked();
                 }
-                if v == View::Artists && self.library_artists.is_empty() && !self.artists_loading {
+                if v == View::Artists && self.artists.followed.is_empty() && !self.artists.loading {
                     self.reload_artists();
                 }
                 if v == View::Search && self.search.results.is_none() && self.search.query.is_empty() {
@@ -1080,12 +892,9 @@ impl App {
             Action::SetSubscribed(subscribed) => {
                 let Some(api) = self.api.clone() else { return };
                 let Some(state) = self.artist.as_mut() else { return };
-                if state.follow_pending || state.page.channel_id.is_empty() {
+                if !state.set_subscribed(subscribed) {
                     return;
                 }
-                // Bascule optimiste : le bouton change tout de suite.
-                state.page.subscribed = subscribed;
-                state.follow_pending = true;
                 let (artist_id, name) = (state.info.id.clone(), state.info.name.clone());
                 let channel_id = state.page.channel_id.clone();
                 self.spawn(async move {
@@ -1111,14 +920,8 @@ impl App {
                 if query.is_empty() {
                     return;
                 }
-                self.search.last_query = query.clone();
-                self.search.loading = true;
-                self.search.error = None;
-                self.search.suggest_open = false;
-                self.search.typed_at = None;
-                if self.search_history_enabled() {
-                    self.searches.push(&query);
-                }
+                let remember = self.search_history_enabled();
+                self.search.start(&query, remember);
                 self.spawn(async move {
                     let result = api.search(&query).await;
                     UiMsg::Search { query, result }
@@ -1131,8 +934,8 @@ impl App {
                     UiMsg::Suggestions { query, result }
                 });
             }
-            Action::ForgetSearch(query) => self.searches.remove(&query),
-            Action::ClearSearches => self.searches.clear(),
+            Action::ForgetSearch(query) => self.search.history.remove(&query),
+            Action::ClearSearches => self.search.history.clear(),
             Action::Login(text) => match auth::normalize_cookie_input(&text) {
                 Ok(cookie) => self.connect(cookie, true),
                 Err(e) => self.login.error = Some(format!("{e:#}")),
@@ -1158,31 +961,21 @@ impl App {
                 auth::delete_cookie(&self.data_dir);
                 self.api = None;
                 self.library.clear();
-                self.library_artists.clear();
                 self.artist = None;
                 self.liked.clear();
                 self.history.clear();
-                self.searches.clear();
-                self.artists.clear_played();
-                self.last_track = None;
+                self.search.history.clear();
+                self.artists.clear();
                 self.back.clear();
                 self.forward.clear();
                 self.player.send(Command::SetApi(None));
                 self.player.send(Command::ClearQueue);
                 self.view = View::Login;
             }
-            Action::DismissUpdate => {
-                self.apply(Action::CancelUpdate);
-                self.update = None;
-            }
+            Action::DismissUpdate => self.updates.dismiss(),
             Action::InstallUpdate => self.install_update(),
             Action::CheckUpdate => self.check_update(true),
-            Action::CancelUpdate => {
-                if let UpdateStatus::Downloading(progress) = &self.update_status {
-                    progress.cancel();
-                    self.update_status = UpdateStatus::Idle;
-                }
-            }
+            Action::CancelUpdate => self.updates.cancel(),
             Action::Reload => self.reload(),
             Action::Back => self.travel(true),
             Action::Forward => self.travel(false),
@@ -1210,7 +1003,7 @@ impl App {
                 self.settings_draft = Some(cfg.clone());
                 // Historique désactivé : les recherches déjà gardées sont oubliées.
                 if !cfg.search_history {
-                    self.searches.clear();
+                    self.search.history.clear();
                 }
                 self.player.send(Command::SetConfig(cfg));
                 self.toast(ToastKind::Success, "Réglages enregistrés");
@@ -1311,6 +1104,8 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::SearchFilter;
+    use crate::update::{CheckStatus, UpdateStatus};
 
     /// App sans fenêtre, sans compte et sans lecteur. Le runtime doit vivre
     /// aussi longtemps qu'elle.
@@ -1449,5 +1244,102 @@ mod tests {
     #[test]
     fn watch_url_points_to_youtube_music() {
         assert_eq!(watch_url("dQw4w9WgXcQ"), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
+    }
+
+    #[test]
+    fn only_the_last_search_counts() {
+        let (mut app, _rt) = app();
+        app.search.last_query = "b".into();
+        app.search.loading = true;
+        app.search.filter = SearchFilter::Albums;
+        app.handle_msg(UiMsg::Search { query: "a".into(), result: Ok(SearchResults::default()) });
+        assert!(app.search.loading && app.search.results.is_none());
+        app.handle_msg(UiMsg::Search { query: "b".into(), result: Err(Error::other("hors ligne")) });
+        assert!(!app.search.loading);
+        assert_eq!(app.search.error.as_deref(), Some("hors ligne"));
+        app.handle_msg(UiMsg::Search { query: "b".into(), result: Ok(SearchResults::default()) });
+        assert!(app.search.error.is_none() && app.search.results.is_some());
+        assert_eq!(app.search.filter, SearchFilter::All);
+    }
+
+    #[test]
+    fn suggestions_for_an_older_text_are_ignored() {
+        let (mut app, _rt) = app();
+        app.search.query = " daft ".into();
+        app.search.selected = Some(1);
+        app.handle_msg(UiMsg::Suggestions { query: "da".into(), result: Ok(vec!["dalida".into()]) });
+        assert!(app.search.suggestions.is_empty());
+        app.handle_msg(UiMsg::Suggestions { query: "daft".into(), result: Ok(vec!["daft punk".into()]) });
+        assert_eq!(
+            (app.search.suggestions.as_slice(), app.search.selected),
+            (&["daft punk".into()][..], None)
+        );
+        // Un échec garde les suggestions affichées, sans notification.
+        app.handle_msg(UiMsg::Suggestions { query: "daft".into(), result: Err(Error::other("hors ligne")) });
+        assert_eq!(app.search.suggestions.len(), 1);
+        assert!(app.toasts.is_empty());
+    }
+
+    #[test]
+    fn refused_subscription_is_undone_on_the_same_artist_only() {
+        let (mut app, _rt) = app();
+        let info =
+            ArtistInfo { id: "1".into(), name: "Air".into(), subtitle: String::new(), thumbnail: None };
+        app.artist = Some(ArtistState {
+            info,
+            loading: false,
+            error: None,
+            page: ArtistPage { subscribed: true, ..ArtistPage::default() },
+            show_all: false,
+            follow_pending: true,
+        });
+        let refused = |id: &str| UiMsg::SubscriptionChanged {
+            artist_id: id.into(),
+            name: "Air".into(),
+            subscribed: true,
+            result: Err(Error::other("hors ligne")),
+        };
+        app.handle_msg(refused("2"));
+        assert!(app.artist.as_ref().is_some_and(|a| a.follow_pending && a.page.subscribed));
+        app.handle_msg(refused("1"));
+        assert!(app.artist.as_ref().is_some_and(|a| !a.follow_pending && !a.page.subscribed));
+        assert_eq!(app.toasts.last().map(|t| t.text.as_str()), Some("Suivre impossible : hors ligne"));
+    }
+
+    fn version(v: &str) -> crate::update::Update {
+        crate::update::Update { version: v.into(), url: String::new(), install: None }
+    }
+
+    #[test]
+    fn check_result_shows_only_when_asked() {
+        let (mut app, _rt) = app();
+        app.handle_msg(UiMsg::UpdateChecked { manual: false, result: Err("hors ligne".into()) });
+        assert_eq!(app.updates.check, CheckStatus::Idle);
+        app.handle_msg(UiMsg::UpdateChecked { manual: true, result: Err("hors ligne".into()) });
+        assert_eq!(app.updates.check, CheckStatus::Failed("hors ligne".into()));
+        app.handle_msg(UiMsg::UpdateChecked { manual: true, result: Ok(None) });
+        assert_eq!(app.updates.check, CheckStatus::UpToDate);
+        app.handle_msg(UiMsg::UpdateChecked { manual: true, result: Ok(Some(version("9.0.0"))) });
+        assert_eq!(app.updates.check, CheckStatus::Idle);
+        assert_eq!(app.updates.available, Some(version("9.0.0")));
+    }
+
+    #[test]
+    fn running_download_keeps_its_version_and_can_be_cancelled() {
+        let (mut app, _rt) = app();
+        let progress = Arc::new(crate::update::Progress::default());
+        app.updates.available = Some(version("9.0.0"));
+        app.updates.status = UpdateStatus::Downloading(progress.clone());
+        app.handle_msg(UiMsg::UpdateChecked { manual: false, result: Ok(Some(version("9.1.0"))) });
+        assert_eq!(app.updates.available, Some(version("9.0.0")));
+        assert!(matches!(app.updates.status, UpdateStatus::Downloading(_)));
+        app.apply(Action::DismissUpdate);
+        assert!(app.updates.available.is_none() && matches!(app.updates.status, UpdateStatus::Idle));
+        // Sa réponse arrive après l'annulation : ignorée.
+        app.handle_msg(UiMsg::UpdateInstalled { progress: progress.clone(), result: Err("annulé".into()) });
+        assert!(matches!(app.updates.status, UpdateStatus::Idle));
+        app.updates.status = UpdateStatus::Downloading(progress.clone());
+        app.handle_msg(UiMsg::UpdateInstalled { progress, result: Err("disque plein".into()) });
+        assert!(matches!(&app.updates.status, UpdateStatus::Failed(e) if e == "disque plein"));
     }
 }

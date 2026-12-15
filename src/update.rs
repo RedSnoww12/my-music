@@ -18,6 +18,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+mod state;
+pub use state::{CheckStatus, UpdateStatus, Updates};
+
 const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/RedSnoww12/my-music/releases/latest";
 const USER_AGENT: &str = concat!("my-music/", env!("CARGO_PKG_VERSION"));
 /// Nom du fichier de sommes joint à chaque release.

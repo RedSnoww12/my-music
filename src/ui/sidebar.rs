@@ -5,7 +5,8 @@
 use super::kit::{self, Btn};
 use super::theme::{self, icon, size, weight};
 use super::{rounded_cover, widgets};
-use crate::app::{Action, App, UpdateStatus, View};
+use crate::app::{Action, App, View};
+use crate::update::UpdateStatus;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 pub const W: f32 = 248.0;
@@ -24,7 +25,7 @@ pub fn draw(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec
         if compact { 12.0 + NAV.len() as f32 * 42.0 + 10.0 } else { 58.0 + NAV.len() as f32 * 40.0 + 8.0 };
     let top = rect.with_max_y(rect.top() + nav_h);
     let mut lists = rect.with_min_y(top.bottom() + theme::GAP);
-    if !compact && app.update.is_some() {
+    if !compact && app.updates.available.is_some() {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lists));
         update(app, &mut child, actions);
         lists.set_top(child.min_rect().bottom() + theme::GAP);
@@ -110,7 +111,7 @@ fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Ve
         let gear = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 26.0), Vec2::splat(36.0));
         settings(app, ui, gear, actions);
         inner.set_bottom(gear.top() - 6.0);
-        if app.update.is_some() {
+        if app.updates.available.is_some() {
             let spot = gear.translate(vec2(0.0, -40.0));
             let r = ui.interact(spot, egui::Id::unique("update"), Sense::click());
             let o = Btn { active: true, ..Btn::default() };
@@ -195,8 +196,8 @@ fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Ve
 }
 
 fn update(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let Some(update) = &app.update else { return };
-    update_banner(ui, &update.version, &update.url, update.install.is_some(), &app.update_status, actions);
+    let Some(update) = &app.updates.available else { return };
+    update_banner(ui, &update.version, &update.url, update.install.is_some(), &app.updates.status, actions);
 }
 
 /// Bandeau « nouvelle version » : mise à jour sur place quand le format le

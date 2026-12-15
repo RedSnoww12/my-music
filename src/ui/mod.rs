@@ -1,6 +1,8 @@
 //! Dessin de l'interface. Chaque vue reçoit l'application en lecture et
 //! pousse des [`Action`] que `App` applique ensuite.
 
+pub mod artist;
+pub mod artists;
 pub mod cover_color;
 pub mod hologram;
 pub mod home;
@@ -10,10 +12,12 @@ pub mod now_playing;
 pub mod pages;
 pub mod player_bar;
 pub mod queue;
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod theme;
 pub mod title_bar;
+pub mod track_list;
 pub mod views;
 pub mod widgets;
 
@@ -68,7 +72,7 @@ fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         return;
     }
     let pv = player_view(app);
-    app.track_seen(pv.current.as_ref(), pv.playing);
+    app.artists.track_seen(pv.current.as_ref(), pv.playing);
     if pv.playing || pv.sleep.is_some() {
         // Avance de la barre de progression, sans redessiner en continu.
         ui.ctx().request_repaint_after(Duration::from_millis(500));

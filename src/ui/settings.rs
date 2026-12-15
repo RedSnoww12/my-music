@@ -4,11 +4,11 @@
 
 use super::theme::{self, icon, size, weight};
 use super::{PlayerView, widgets};
-use crate::app::{Action, App, CheckStatus, UpdateStatus};
+use crate::app::{Action, App};
 use crate::config::Config;
 use crate::player::Command;
 use crate::stream::AudioQuality;
-use crate::update::Update;
+use crate::update::{CheckStatus, Update, UpdateStatus};
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 use widgets::Kind;
 
@@ -22,16 +22,7 @@ const PAD: f32 = 18.0;
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let view = ui.max_rect();
     let ytdlp = crate::stream::ytdlp_path();
-    let App {
-        settings_draft,
-        settings_advanced,
-        show_po_token,
-        data_dir,
-        update,
-        update_status,
-        update_check,
-        ..
-    } = app;
+    let App { settings_draft, settings_advanced, show_po_token, data_dir, updates, .. } = app;
     let draft = settings_draft.get_or_insert_with(|| pv.config.clone());
     let advanced_open = settings_advanced.unwrap_or(ytdlp.is_none());
 
@@ -91,7 +82,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                     &mut draft.check_updates,
                 );
                 separator(ui);
-                update_row(ui, update.as_ref(), update_status, update_check, actions);
+                update_row(ui, updates.available.as_ref(), &updates.status, &updates.check, actions);
                 separator(ui);
                 toggle_row(
                     ui,

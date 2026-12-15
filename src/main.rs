@@ -21,6 +21,7 @@ mod liked;
 mod paths;
 mod platform;
 mod player;
+mod search;
 mod search_history;
 mod session;
 mod stream;
