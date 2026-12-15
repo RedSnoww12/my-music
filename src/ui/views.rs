@@ -21,13 +21,13 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 title: "Titres aimés",
                 subtitle: "Ta playlist « J'aime » de YouTube Music",
                 cover: HeaderCover::Liked,
-                loading: app.liked_loading,
-                error: app.liked_error.as_ref().map(load_error_text),
+                loading: app.liked.loading,
+                error: app.liked.error.as_ref().map(load_error_text),
                 stats: true,
                 follow: None,
             };
             let mut filter = std::mem::take(&mut app.list_filter);
-            let refresh = list_view(app, ui, pv, header, &app.liked, &mut filter, actions);
+            let refresh = list_view(app, ui, pv, header, &app.liked.tracks, &mut filter, actions);
             app.list_filter = filter;
             if refresh || refresh_key(ui) {
                 app.reload_liked();
@@ -73,7 +73,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
 fn row_ctx<'a>(app: &'a App, pv: &'a PlayerView) -> RowCtx<'a> {
     RowCtx {
         library: &app.library,
-        liked_ids: &app.liked_ids,
+        liked_ids: &app.liked.ids,
         current_id: pv.current.as_ref().map(|t| t.video_id.as_str()),
         album_column: false,
     }
@@ -1472,7 +1472,7 @@ fn queue(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     }
     let ctx = RowCtx {
         library: &app.library,
-        liked_ids: &app.liked_ids,
+        liked_ids: &app.liked.ids,
         // Dans la file, on surligne par position (un titre peut apparaître deux fois).
         current_id: None,
         album_column: true,
