@@ -1,5 +1,6 @@
 //! Écran de connexion : import des cookies du navigateur, en étapes numérotées.
 
+use super::kit;
 use super::theme::{self, icon, size, weight};
 use super::widgets::{self, Kind};
 use crate::app::{Action, App};
@@ -12,6 +13,10 @@ const GLOW: Color32 = Color32::from_rgb(58, 40, 120);
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     super::paint_content_background(ui.painter(), ui.max_rect(), GLOW, 520.0);
+    if app.login.reconnect {
+        reconnect(app, ui, actions);
+        return;
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let width = ui.available_width().min(COLUMN_W);
         let side = (ui.available_width() - width) / 2.0;
@@ -35,6 +40,25 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                 ui.add_space(32.0);
             });
         });
+    });
+}
+
+/// Cookies enregistrés, mais YouTube Music n'a pas (encore) répondu.
+fn reconnect(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.add_space(ui.available_height() * 0.2);
+    if app.login.busy {
+        kit::empty_state(ui, icon::MUSIC_NOTES, "Connexion…", "", None);
+        return;
+    }
+    let text = app.login.error.as_deref().unwrap_or_default();
+    let retry = Some((icon::ARROW_CLOCKWISE, "Réessayer"));
+    if kit::empty_state(ui, icon::WARNING, "Connexion impossible", text, retry) {
+        actions.push(Action::Reconnect);
+    }
+    ui.vertical_centered(|ui| {
+        if widgets::button(ui, Kind::Ghost, None, "Utiliser d'autres cookies", true).clicked() {
+            actions.push(Action::ShowLoginForm);
+        }
     });
 }
 
