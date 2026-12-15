@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.8.1](https://github.com/RedSnoww12/my-music/compare/v1.8.0...v1.8.1) (2026-12-15)
+
+
+### 🐛 Corrections
+
+* **auth:** ne plus planter sur un texte accentué collé à la connexion ([#143](https://github.com/RedSnoww12/my-music/issues/143)) ([cf3fe68](https://github.com/RedSnoww12/my-music/commit/cf3fe680cd59e69a8a76bd94151186c742a0661e207d16bb7cea90f0e23dd27a)), closes [#133](https://github.com/RedSnoww12/my-music/issues/133)
+* ne plus perdre les réglages si l'app est coupée pendant l'écriture ([#144](https://github.com/RedSnoww12/my-music/issues/144)) ([30e4efb](https://github.com/RedSnoww12/my-music/commit/30e4efb5c616da8afc4208ebddfc28cafe8407d76985530d6390f226cd224b48)), closes [#134](https://github.com/RedSnoww12/my-music/issues/134)
+* **player:** ignorer la radio demandée pour une ancienne file ([#145](https://github.com/RedSnoww12/my-music/issues/145)) ([6ea19cd](https://github.com/RedSnoww12/my-music/commit/6ea19cd28f78691b11da2ceb6d7579cb6fa36c07c6081d56150d3e864da1d0eb)), closes [#132](https://github.com/RedSnoww12/my-music/issues/132)
+* **player:** toujours précharger le titre suivant ([#142](https://github.com/RedSnoww12/my-music/issues/142)) ([61f333f](https://github.com/RedSnoww12/my-music/commit/61f333f94b694fb5e7a205d597bd541fbd7e7f8b04392e6ebe1fb0595faf5f12))
+* **ui:** garder une seule carte dans la barre réduite sans playlist ([#148](https://github.com/RedSnoww12/my-music/issues/148)) ([f9c9e40](https://github.com/RedSnoww12/my-music/commit/f9c9e40e69fe60e62d49de4bd2ae88d8b8203e662f23c549d4239bf74e3d153f))
+
 ## [1.8.0](https://github.com/RedSnoww12/my-music/compare/v1.7.0...v1.8.0) (2026-12-15)
 
 
