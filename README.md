@@ -66,6 +66,7 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 - 📚 **Ta bibliothèque** : playlists et titres aimés, avec les **comptes de marque** (plusieurs chaînes)
 - ▶️ **Lecture** : seek, volume, précédent / suivant, préchargement du titre suivant
 - 📜 **File d'attente** : aléatoire, répétition (tout / un titre), réordonnancement
+- 🔊 **« En lecture » au rythme du son** : halo qui ondule derrière la pochette, ou **mode hologramme** au choix
 - 📻 **Radio automatique** : la musique continue avec des titres similaires
 - ❤️ **J'aime** et **ajout à une playlist**, synchronisés avec ton compte
 - 🕘 **Historique** YouTube Music tenu à jour (désactivable)
@@ -81,6 +82,10 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 | ![Accueil : reprise de la lecture, raccourcis et écoutés récemment](assets/screenshots/accueil.jpg) | ![Page d'un album avec sa pochette, ses boutons de lecture et la liste des titres](assets/screenshots/album.jpg) |
 | **En lecture** | **Le menu « ⋯ » du lecteur** |
 | ![Vue « En lecture » en plein écran avec la pochette et les titres à suivre](assets/screenshots/en-lecture.jpg) | ![File d'attente à droite et menu du lecteur : radio, minuterie, artiste, album, playlists](assets/screenshots/menu.jpg) |
+
+**Mode hologramme** (bouton en haut à droite de « En lecture », ou dans les réglages) :
+
+![Mode hologramme : la pochette projetée par un haut-parleur posé sur l'eau, les titres voisins de chaque côté](assets/screenshots/hologramme.jpg)
 
 ## 📦 Installation
 

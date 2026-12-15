@@ -7,6 +7,7 @@
 //! contrôles média du système.
 
 pub mod queue;
+pub mod scope;
 pub mod sleep;
 
 use crate::api::{Api, Collection, Track};
@@ -62,6 +63,8 @@ pub enum Command {
     SetShuffle(bool),
     CycleRepeat,
     SetRadio(bool),
+    /// « En lecture » en hologramme, ou avec la pochette simple.
+    SetHologram(bool),
     SetConfig(Config),
     /// Session YouTube Music (API + cookies pour l'extraction audio).
     SetApi(Option<(Api, String)>),
@@ -135,6 +138,8 @@ pub struct MediaUpdate {
 pub struct PlayerHandle {
     pub tx: Sender<Command>,
     pub state: SharedState,
+    /// Derniers échantillons joués, pour l'hologramme.
+    pub scope: Arc<scope::Scope>,
 }
 
 impl PlayerHandle {
@@ -156,11 +161,13 @@ pub struct SpawnArgs {
 pub fn spawn(args: SpawnArgs, media_subscribers: Vec<Sender<MediaUpdate>>) -> PlayerHandle {
     let (tx, rx) = crossbeam_channel::unbounded();
     let state = Arc::new(Mutex::new(PlayerState { config: args.config.clone(), ..Default::default() }));
-    let handle = PlayerHandle { tx: tx.clone(), state: state.clone() };
+    let scope = Arc::new(scope::Scope::default());
+    let handle = PlayerHandle { tx: tx.clone(), state: state.clone(), scope: scope.clone() };
     std::thread::Builder::new()
         .name("player".into())
         .spawn(move || {
             let mut c = Controller::new(args, tx, rx, state, media_subscribers);
+            c.scope = scope;
             c.run();
         })
         .expect("thread player");
@@ -239,6 +246,7 @@ struct Controller {
     rt: tokio::runtime::Handle,
     _device: Option<rodio::MixerDeviceSink>,
     player: rodio::Player,
+    scope: Arc<scope::Scope>,
     queue: Queue,
     state: SharedState,
     config: Config,
@@ -330,6 +338,7 @@ impl Controller {
             rt: args.rt,
             _device: None,
             player,
+            scope: Arc::default(),
             queue,
             state,
             fetcher: fetcher_from(&args.config, None),
@@ -410,6 +419,7 @@ impl Controller {
             cmd @ (Command::SetShuffle(_)
             | Command::CycleRepeat
             | Command::SetRadio(_)
+            | Command::SetHologram(_)
             | Command::SetConfig(_)
             | Command::SetApi(_)) => {
                 self.handle_settings(cmd);
@@ -567,6 +577,10 @@ impl Controller {
                 self.config.radio = on;
                 self.mark_config_dirty();
                 self.maybe_load_radio();
+            }
+            Command::SetHologram(on) => {
+                self.config.hologram = on;
+                self.mark_config_dirty();
             }
             Command::SetConfig(cfg) => {
                 self.fetcher = fetcher_from(&cfg, self.fetcher.cookies.clone());
@@ -869,7 +883,7 @@ impl Controller {
         if let Some(d) = decoder.total_duration() {
             self.duration = Some(d);
         }
-        self.player.append(decoder);
+        self.player.append(scope::Tap::new(decoder, self.scope.clone()));
         // Reprise d'une session : on se replace là où elle s'était arrêtée.
         if let Some((id, at)) = self.resume_at.take()
             && id == track.video_id
