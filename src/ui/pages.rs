@@ -1,12 +1,12 @@
-//! Pages de la zone centrale. `head` est le bandeau du haut (retour, puis ce
-//! que la page y met), `body` ce qui défile.
+//! Pages de la zone centrale : aiguillage, éléments partagés et Bibliothèque.
+//! `head` est le bandeau du haut (retour, puis ce que la page y met), `body`
+//! ce qui défile.
 
-use super::kit::{self, Btn, Rows};
+use super::kit::{self, Btn};
 use super::theme::{self, icon, size, weight};
-use super::views::{self, Placeholder};
-use super::{PlayerView, home, widgets};
-use crate::api::{AlbumInfo, ArtistInfo, Collection, PlaylistInfo, Track};
-use crate::app::{Action, App, View, liked_playlist};
+use super::{PlayerView, widgets};
+use crate::api::{Collection, Track};
+use crate::app::{Action, App, View};
 use crate::player::Command;
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use widgets::Kind;
@@ -29,15 +29,17 @@ pub fn draw(app: &mut App, ui: &mut Ui, head: Rect, body: Rect, pv: &PlayerView,
         actions.push(Action::Reload);
     }
     match app.view.clone() {
-        View::Home => home_page(app, &mut h, &mut b, pv, actions),
+        View::Home => super::home::draw(app, &mut h, &mut b, pv, actions),
         View::Search => super::search::draw(app, &mut h, &mut b, pv, actions),
         View::Library => library(app, &mut h, &mut b, actions),
         View::Artists => {
             page_title(&mut h, "Artistes");
             super::artists::draw(app, &mut h, &mut b, actions);
         }
-        View::Liked | View::Playlist(_) | View::Album(_) => list(app, &mut h, &mut b, pv, actions),
-        View::Artist(_) => artist(app, &mut h, &mut b, pv, actions),
+        View::Liked | View::Playlist(_) | View::Album(_) => {
+            super::track_list::draw(app, &mut h, &mut b, pv, actions)
+        }
+        View::Artist(_) => super::artist::draw(app, &mut h, &mut b, pv, actions),
         View::Queue => {
             page_title(&mut h, "File d'attente");
             super::queue::draw(app, &mut b, pv, actions);
@@ -57,7 +59,7 @@ pub fn scroll(ui: &mut Ui, visit: u64, add: impl FnOnce(&mut Ui)) -> f32 {
     area.content_margin(super::scroll_margin()).show(ui, add).state.clamped_offset().y
 }
 
-fn page_title(ui: &mut Ui, text: &str) {
+pub fn page_title(ui: &mut Ui, text: &str) {
     let g = kit::line(ui.painter(), text, size::TITLE, weight::BOLD, theme::TEXT, ui.available_width());
     let (rect, _) = ui.allocate_exact_size(g.size(), Sense::hover());
     ui.painter().galley(rect.min, g, theme::TEXT);
@@ -79,7 +81,7 @@ pub fn title_galley_colored(
     galley(ui, text, size, weight::REGULAR, w, lines, color)
 }
 
-fn galley(
+pub fn galley(
     ui: &Ui,
     text: &str,
     size: f32,
@@ -97,118 +99,10 @@ fn galley(
     ui.painter().layout_job(job)
 }
 
-fn failed(ui: &mut Ui, title: &str, text: &str, actions: &mut Vec<Action>) {
+pub fn failed(ui: &mut Ui, title: &str, text: &str, actions: &mut Vec<Action>) {
     let retry = Some((icon::ARROW_CLOCKWISE, "Réessayer"));
     if kit::empty_state(ui, icon::WARNING, title, text, retry) {
         actions.push(Action::Reload);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Accueil
-
-fn home_page(app: &App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    page_title(head, home::greeting(chrono::Timelike::hour(&chrono::Local::now())));
-    scroll(ui, app.visit, |ui| {
-        ui.add_space(8.0);
-        // En pause seulement : pendant la lecture, le lecteur dit déjà tout.
-        if let Some(track) = pv.current.as_ref().filter(|_| !pv.playing) {
-            resume(ui, pv, track, actions);
-            ui.add_space(12.0);
-        }
-        tiles(app, ui, pv, actions);
-        let recent = app.history.items();
-        if recent.is_empty() {
-            let text = "Les albums, artistes et playlists que tu ouvres apparaîtront ici.";
-            let go = Some((icon::MAGNIFYING_GLASS, "Rechercher"));
-            if kit::empty_state(ui, icon::MUSIC_NOTES, "Rien d'écouté pour l'instant", text, go) {
-                actions.push(Action::Navigate(View::Search));
-            }
-        } else {
-            kit::section(ui, "Écoutés récemment", None);
-            kit::cards(ui, recent, usize::MAX, actions);
-        }
-    });
-}
-
-/// « Reprendre » : une ligne au lieu d'une grande carte.
-fn resume(ui: &mut Ui, pv: &PlayerView, track: &Track, actions: &mut Vec<Action>) {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
-    kit::named(&r, "Reprendre la lecture");
-    let t = kit::hover_t(ui, &r);
-    ui.painter().rect_filled(rect, theme::RADIUS_L, home::tile_fill(t));
-    let c = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(56.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(c));
-    super::rounded_cover(&mut child, track.thumbnail.as_deref(), 56.0, f32::from(theme::RADIUS_S));
-    let x = c.right() + 14.0;
-    let w = rect.right() - x - 72.0;
-    let left = pv.duration.unwrap_or_default().saturating_sub(pv.position).as_secs();
-    let from = pv.source.as_deref().map(|s| format!(" · {s}")).unwrap_or_default();
-    let p = ui.painter();
-    let title = format!("Reprendre « {} »", track.title);
-    let g = kit::line(p, &title, size::LABEL, weight::SEMIBOLD, theme::TEXT, w);
-    let detail = format!("Encore {}{from}", crate::api::format_duration(left));
-    let s = kit::line(p, &detail, size::SMALL, weight::REGULAR, theme::MUTED, w);
-    let y = rect.center().y - (g.size().y + s.size().y + 2.0) / 2.0;
-    let gh = g.size().y;
-    p.galley(pos2(x, y), g, theme::TEXT);
-    p.galley(pos2(x, y + gh + 2.0), s, theme::MUTED);
-    let c = rect.right_center() - vec2(38.0, 0.0);
-    p.circle_filled(c, 22.0, kit::mix(theme::ACCENT, Color32::WHITE, 0.15 * t));
-    kit::glyph(p, c + vec2(1.0, 0.0), icon::PLAY, 19.0, theme::ON_ACCENT, true);
-    kit::focus_ring(ui, &r, rect.shrink(1.0), theme::RADIUS_L);
-    if r.clicked() {
-        actions.push(Action::Player(Command::Toggle));
-    }
-}
-
-/// Raccourcis : titres aimés puis playlists, les récentes d'abord. Un clic
-/// ouvre, ▶ lance tout de suite.
-fn tiles(app: &App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let mut items = vec![Collection::Playlist(liked_playlist())];
-    let recent = app.history.items().iter().filter(|c| matches!(c, Collection::Playlist(_))).cloned();
-    for c in recent.chain(app.library.iter().cloned().map(Collection::Playlist)) {
-        if !items.iter().any(|x| x.same_as(&c)) {
-            items.push(c);
-        }
-    }
-    let width = ui.available_width();
-    let cols = if width >= 560.0 { 3 } else { 2 };
-    items.truncate(cols * 2);
-    let gap = 10.0;
-    let w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-    let rows = items.len().div_ceil(cols) as f32;
-    let (all, _) = ui.allocate_exact_size(vec2(width, rows * 56.0 + (rows - 1.0) * gap), Sense::hover());
-    for (i, c) in items.iter().enumerate() {
-        let min = all.min + vec2((i % cols) as f32 * (w + gap), (i / cols) as f32 * (56.0 + gap));
-        let rect = Rect::from_min_size(min, vec2(w, 56.0));
-        let id = ui.scope_id().with(("tile", i));
-        let r = ui.interact(rect, id, Sense::click());
-        kit::named(&r, c.title());
-        let hot = ui.rect_contains_pointer(rect) || r.has_focus();
-        let t = ui.ctx().animate_bool_with_time(id.with("h"), hot, 0.12);
-        ui.painter().rect_filled(rect, theme::RADIUS_M, home::tile_fill(t));
-        let m = theme::RADIUS_M;
-        let left = egui::CornerRadius { nw: m, sw: m, ne: 0, se: 0 };
-        kit::cover_of(ui, Rect::from_min_size(rect.min, Vec2::splat(56.0)), c, left);
-        let on = pv.source.as_deref() == Some(c.title());
-        let color = if on { theme::ACCENT } else { theme::TEXT };
-        let tw = w - 56.0 - 24.0 - 44.0 * t;
-        let g = galley(ui, c.title(), size::BODY, weight::SEMIBOLD, tw, 2, color);
-        let cut = g.elided;
-        ui.painter().galley(pos2(rect.left() + 68.0, rect.center().y - g.size().y / 2.0), g, color);
-        kit::focus_ring(ui, &r, rect.shrink(1.0), theme::RADIUS_M);
-        if t > 0.0 {
-            let play = Rect::from_center_size(rect.right_center() - vec2(30.0, 0.0), Vec2::splat(36.0));
-            if kit::play_over(ui, id.with("play"), play, t, &format!("Lire {}", c.title())) {
-                actions.push(Action::PlayCollection(c.clone()));
-                continue;
-            }
-        }
-        let r = if cut { r.on_hover_text(c.title()) } else { r };
-        if r.clicked() {
-            actions.push(home::open_action(c.clone()));
-        }
     }
 }
 
@@ -271,98 +165,21 @@ pub fn skeleton_cards(ui: &mut Ui, round: bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Playlist, album, titres aimés
+// En-tête des listes de titres et de la page d'un artiste
 
 /// En-tête d'une page de titres.
-struct Header<'a> {
-    item: Collection,
-    kind: &'a str,
-    meta: String,
-    tracks: &'a [Track],
+pub struct Header<'a> {
+    pub item: Collection,
+    pub kind: &'a str,
+    pub meta: String,
+    pub tracks: &'a [Track],
     /// Page d'artiste : `Some(abonné)`.
-    follow: Option<bool>,
-}
-
-fn list(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let liked = app.view == View::Liked;
-    let album = matches!(app.view, View::Album(_));
-    let (tracks, loading, error): (&[Track], _, _) = if liked {
-        (&app.liked.tracks, app.liked.loading, app.liked.error.as_ref())
-    } else {
-        (&app.list.list.tracks, app.list.loading, app.list.error.as_ref())
-    };
-    let l = &app.list.list;
-    let item = match &app.view {
-        View::Album(id) => Collection::Album(AlbumInfo {
-            id: id.clone(),
-            title: l.title.clone(),
-            subtitle: l.subtitle.clone(),
-            thumbnail: l.thumbnail.clone(),
-        }),
-        View::Playlist(id) => Collection::Playlist(PlaylistInfo {
-            id: id.clone(),
-            title: l.title.clone(),
-            subtitle: l.subtitle.clone(),
-            thumbnail: l.thumbnail.clone(),
-        }),
-        _ => Collection::Playlist(liked_playlist()),
-    };
-    let meta = views::meta_line(if liked { "" } else { item.subtitle() }, tracks);
-    let header = Header { item, kind: if album { "Album" } else { "Playlist" }, meta, tracks, follow: None };
-    let mut filter = app.list_filter.clone();
-    let stuck = sticky(head, app.visit, &header, actions);
-    head.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.allocate_ui_with_layout(
-            vec2(250.0, 36.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                views::filter_field(ui, &mut filter);
-            },
-        );
-    });
-
-    let shown = views::filtered(tracks, &filter);
-    let single = tracks.first().map(|t| t.artist.as_str());
-    let same = album && tracks.iter().all(|t| Some(t.artist.as_str()) == single);
-    let rows =
-        Rows { cover: !album, album: !album, hide_artist: single.filter(|_| same), ..Rows::new(app, pv) };
-    let offset = scroll(ui, app.visit, |ui| {
-        let searching = !filter.trim().is_empty();
-        if !searching {
-            page_header(ui, &header, actions);
-            ui.add_space(14.0);
-        }
-        let failure = error.map(views::load_error_text);
-        match views::list_placeholder(tracks.len(), shown.len(), loading, failure) {
-            None => {
-                rows.header(ui);
-                if let Some(i) = rows.show(ui, "list", tracks, &shown, actions) {
-                    actions.push(Action::PlayList(tracks.to_vec(), i));
-                }
-            }
-            Some(Placeholder::Loading) => widgets::skeleton_rows(ui, 8),
-            Some(Placeholder::Failed(text)) => failed(ui, "Impossible de charger les titres", text, actions),
-            Some(Placeholder::Empty) => {
-                let text = "Ajoute des titres depuis leur menu « … ».";
-                let text = if liked { "Clique sur le cœur d'un titre pour le retrouver ici." } else { text };
-                let go = Some((icon::MAGNIFYING_GLASS, "Rechercher"));
-                if kit::empty_state(ui, icon::MUSIC_NOTES, "Cette liste est vide", text, go) {
-                    actions.push(Action::Navigate(View::Search));
-                }
-            }
-            Some(Placeholder::NoMatch) => {
-                let text = format!("Aucun titre ne correspond à « {} ».", filter.trim());
-                kit::empty_state(ui, icon::MAGNIFYING_GLASS, "Aucun titre trouvé", &text, None);
-            }
-        }
-    });
-    remember_offset(ui, app.visit, offset, stuck);
-    app.list_filter = filter;
+    pub follow: Option<bool>,
 }
 
 /// Une fois l'en-tête sorti de l'écran, son titre et ▶ passent dans le
 /// bandeau du haut. Renvoie `true` si c'est le cas.
-fn sticky(head: &mut Ui, visit: u64, h: &Header, actions: &mut Vec<Action>) -> bool {
+pub fn sticky(head: &mut Ui, visit: u64, h: &Header, actions: &mut Vec<Action>) -> bool {
     let id = egui::Id::unique(("page_offset", visit));
     let stuck = head.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) > 110.0;
     if stuck {
@@ -379,7 +196,7 @@ fn sticky(head: &mut Ui, visit: u64, h: &Header, actions: &mut Vec<Action>) -> b
     stuck
 }
 
-fn remember_offset(ui: &Ui, visit: u64, offset: f32, stuck: bool) {
+pub fn remember_offset(ui: &Ui, visit: u64, offset: f32, stuck: bool) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(("page_offset", visit)), offset));
     if (offset > 110.0) != stuck {
         ui.ctx().request_repaint();
@@ -388,7 +205,7 @@ fn remember_offset(ui: &Ui, visit: u64, offset: f32, stuck: bool) {
 
 /// Pochette, titre, infos et boutons sur un seul bloc, plus bas dans une
 /// petite fenêtre : les titres arrivent sans défiler.
-fn page_header(ui: &mut Ui, h: &Header, actions: &mut Vec<Action>) {
+pub fn page_header(ui: &mut Ui, h: &Header, actions: &mut Vec<Action>) {
     let tall = ui.ctx().content_rect().height() >= 620.0;
     let side = if tall { 168.0 } else { 116.0 };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
@@ -447,64 +264,5 @@ fn page_header(ui: &mut Ui, h: &Header, actions: &mut Vec<Action>) {
         .clicked()
     {
         actions.push(Action::Reload);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Artiste
-
-/// Titres montrés avant « Tout afficher ».
-const POPULAR: usize = 5;
-
-fn artist(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let Some(state) = &app.artist else { return };
-    let info: &ArtistInfo = &state.info;
-    let tracks = &state.page.tracks;
-    let header = Header {
-        item: Collection::Artist(info.clone()),
-        kind: "Artiste",
-        meta: super::artists::subscribers_label(&info.subtitle),
-        tracks,
-        follow: (!state.page.channel_id.is_empty()).then_some(state.page.subscribed),
-    };
-    let stuck = sticky(head, app.visit, &header, actions);
-    let rows = Rows { hide_artist: Some(&info.name), ..Rows::new(app, pv) };
-    let mut toggle = false;
-    let offset = scroll(ui, app.visit, |ui| {
-        page_header(ui, &header, actions);
-        if state.loading {
-            ui.add_space(20.0);
-            widgets::skeleton_rows(ui, 5);
-            return;
-        }
-        if let Some(err) = &state.error {
-            failed(ui, "Impossible de charger cet artiste", err, actions);
-            return;
-        }
-        if tracks.is_empty() && state.page.albums.is_empty() && state.page.singles.is_empty() {
-            let text = "YouTube Music ne propose ni titre ni album pour cet artiste.";
-            kit::empty_state(ui, icon::MICROPHONE_STAGE, "Rien à afficher", text, None);
-            return;
-        }
-        if !tracks.is_empty() {
-            let n = if state.show_all { tracks.len() } else { tracks.len().min(POPULAR) };
-            let label = if state.show_all { "Réduire" } else { "Tout afficher" };
-            toggle = kit::section(ui, "Populaires", (tracks.len() > POPULAR).then_some(label));
-            let order: Vec<_> = (0..n).collect();
-            if let Some(i) = rows.show(ui, "top", tracks, &order, actions) {
-                actions.push(Action::PlayList(tracks.clone(), i));
-            }
-        }
-        for (title, list) in [("Albums", &state.page.albums), ("Singles et EP", &state.page.singles)] {
-            if !list.is_empty() {
-                kit::section(ui, title, None);
-                let list: Vec<_> = list.iter().cloned().map(Collection::Album).collect();
-                kit::cards(ui, &list, usize::MAX, actions);
-            }
-        }
-    });
-    remember_offset(ui, app.visit, offset, stuck);
-    if toggle && let Some(s) = &mut app.artist {
-        s.show_all = !s.show_all;
     }
 }

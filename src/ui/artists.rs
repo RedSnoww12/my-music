@@ -1,5 +1,5 @@
 //! Page Artistes : artistes suivis, avec recherche, tri et affichage en grille
-//! ou en liste. La page d'un artiste est dans `pages`.
+//! ou en liste. La page d'un artiste est dans `artist`.
 
 use super::{ROW_HEIGHT, kit, pages, rounded_cover, theme, views, widgets};
 use crate::api::{ArtistInfo, resize_google_thumb};

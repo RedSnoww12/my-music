@@ -1,6 +1,7 @@
 //! Dessin de l'interface. Chaque vue reçoit l'application en lecture et
 //! pousse des [`Action`] que `App` applique ensuite.
 
+pub mod artist;
 pub mod artists;
 pub mod cover_color;
 pub mod hologram;
@@ -16,6 +17,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod theme;
 pub mod title_bar;
+pub mod track_list;
 pub mod views;
 pub mod widgets;
 
