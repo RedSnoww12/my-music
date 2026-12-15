@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.0](https://github.com/RedSnoww12/my-music/compare/v1.6.0...v1.7.0) (2026-12-15)
+
+
+### ✨ Nouveautés
+
+* **ui:** rendre « J'aime » instantané sans recharger la liste ([#119](https://github.com/RedSnoww12/my-music/issues/119)) ([954f7a9](https://github.com/RedSnoww12/my-music/commit/954f7a94110c134c96a9f5a38501962eb981c74b61135eb46c69aa63bb90dab2))
+
+
+### 🐛 Corrections
+
+* **player:** adapter la courbe de volume à l'oreille ([#120](https://github.com/RedSnoww12/my-music/issues/120)) ([63bce62](https://github.com/RedSnoww12/my-music/commit/63bce62acd7a8e579cb3d7e8c14ae048bfbdca602fd7817fcc7a5751769223df))
+
+
+### ⚡ Performances
+
+* **player:** arrêter les yt-dlp devenus inutiles ([#128](https://github.com/RedSnoww12/my-music/issues/128)) ([9c34821](https://github.com/RedSnoww12/my-music/commit/9c3482100b317fb81eaada01ed83ad64328f343131e6a8c9453b517727df9fc6))
+
 ## [1.6.0](https://github.com/RedSnoww12/my-music/compare/v1.5.0...v1.6.0) (2026-12-15)
 
 
