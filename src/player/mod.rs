@@ -311,7 +311,7 @@ impl Controller {
         media: Vec<Sender<MediaUpdate>>,
         player: rodio::Player,
     ) -> Self {
-        player.set_volume(args.config.volume as _);
+        player.set_volume(volume_gain(args.config.volume) as _);
         let mut queue = Queue::default();
         queue.repeat = args.config.repeat;
         queue.set_shuffle(args.config.shuffle);
@@ -520,8 +520,8 @@ impl Controller {
             }
             Command::SetVolume(v) => {
                 let v = v.clamp(0.0, 1.0);
-                self.player.set_volume(v as _);
                 self.config.volume = v;
+                self.apply_volume(1.0);
                 self.mark_config_dirty();
             }
             _ => unreachable!("commande hors du groupe « transport »"),
@@ -550,9 +550,9 @@ impl Controller {
             }
             Command::SetConfig(cfg) => {
                 self.fetcher = fetcher_from(&cfg, self.fetcher.cookies.clone());
-                self.player.set_volume(cfg.volume as _);
                 self.queue.repeat = cfg.repeat;
                 self.config = cfg;
+                self.apply_volume(1.0);
                 self.config.save(&self.data_dir);
             }
             Command::SetApi(session) => {
@@ -654,7 +654,7 @@ impl Controller {
     fn set_sleep_timer(&mut self, mode: Option<SleepMode>) {
         let now = Instant::now();
         if self.sleep.is_fading(now) {
-            self.player.set_volume(self.config.volume as _);
+            self.apply_volume(1.0);
         }
         self.sleep.set(mode, now);
     }
@@ -664,14 +664,19 @@ impl Controller {
         let playing = self.playback == Playback::Playing;
         match self.sleep.step(Instant::now(), playing) {
             SleepStep::Wait => {}
-            SleepStep::Fade(gain) => self.player.set_volume((self.config.volume * gain) as _),
+            SleepStep::Fade(factor) => self.apply_volume(factor),
             SleepStep::Pause => {
                 self.pause();
-                self.player.set_volume(self.config.volume as _);
+                self.apply_volume(1.0);
                 self.session_dirty = true;
                 self.publish();
             }
         }
+    }
+
+    /// Règle la sortie audio sur le volume choisi, multiplié par `factor` (fondu).
+    fn apply_volume(&self, factor: f32) {
+        self.player.set_volume(volume_gain(self.config.volume * factor) as _);
     }
 
     fn mark_config_dirty(&mut self) {
@@ -949,6 +954,13 @@ impl Controller {
     }
 }
 
+/// Gain à appliquer au son pour une position `volume` du curseur (0 à 1).
+/// L'oreille n'est pas linéaire : le cube rend les pas du curseur à peu près
+/// réguliers à l'écoute, sans changer 0 (muet) ni 1 (son d'origine).
+fn volume_gain(volume: f32) -> f32 {
+    volume.clamp(0.0, 1.0).powi(3)
+}
+
 fn fetcher_from(cfg: &Config, cookies: Option<String>) -> AudioFetcher {
     AudioFetcher {
         cookies,
@@ -1120,6 +1132,30 @@ mod tests {
         h.handle(Command::SetSleepTimer(None));
         h.publish();
         assert_eq!(h.state.lock().unwrap().sleep, None);
+    }
+
+    #[test]
+    fn volume_curve_keeps_both_ends() {
+        assert_eq!(volume_gain(0.0), 0.0);
+        assert_eq!(volume_gain(1.0), 1.0);
+        assert!((volume_gain(0.5) - 0.125).abs() < 1e-6);
+        let gains: Vec<f32> = (0..=20).map(|i| volume_gain(i as f32 / 20.0)).collect();
+        assert!(gains.is_sorted_by(|a, b| a < b));
+    }
+
+    #[test]
+    fn every_volume_change_goes_through_the_curve() {
+        let mut h = harness();
+        let output = |h: &Harness, gain: f32| assert!((h.player.volume() - gain).abs() < 1e-6);
+        output(&h, volume_gain(Config::default().volume));
+        h.handle(Command::SetVolume(0.5));
+        output(&h, 0.125);
+        // La config garde la position du curseur, pas le gain.
+        assert_eq!(h.config.volume, 0.5);
+        h.apply_volume(0.5);
+        output(&h, volume_gain(0.25));
+        h.handle(Command::SetVolume(0.0));
+        output(&h, 0.0);
     }
 
     #[test]
