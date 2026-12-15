@@ -6,11 +6,10 @@ use super::hologram::scene;
 use super::kit::{self, Btn, Link};
 use super::player_bar;
 use super::theme::{self, icon, size, weight};
-use super::{PlayerView, animate_color, rounded_cover, widgets};
+use super::{PlayerView, animate_color, rounded_cover};
 use crate::api::{Track, resize_google_thumb};
 use crate::app::{Action, App};
 use crate::player::Command;
-use egui::epaint::Mesh;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 pub const TOP_H: f32 = 56.0;
@@ -40,9 +39,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         return;
     }
     app.hologram.listen(ui, &app.player.scope, pv);
-    let beat = app.hologram.beat();
-    let target = tint(app, pv).unwrap_or(theme::TINT);
-    let tint = animate_color(ui.ctx(), egui::Id::unique("now_playing_tint"), target);
+    let url = pv.current.as_ref().and_then(big_cover);
+    let target = scene::halo_color(app, url.as_deref());
+    let color = animate_color(ui.ctx(), egui::Id::unique("now_playing_halo"), target);
+    ui.painter().rect_filled(rect, 0.0, theme::BG);
     let wide = rect.width() >= super::SIDE_QUEUE && rect.height() >= 560.0;
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + TOP_H), rect.max).shrink2(vec2(32.0, 0.0));
 
@@ -52,8 +52,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         let w = side.max(360.0);
         let top = main.top() + (main.height() - side - BLOCK_H - 22.0) / 2.0 - 8.0;
         let cover = Rect::from_min_size(pos2(main.center().x - side / 2.0, top), Vec2::splat(side));
-        paint_background(ui.painter(), rect, cover.center(), tint);
-        scene::halo(ui.painter(), cover, tint, beat);
+        app.hologram.halo(ui.painter(), cover, color);
         paint_cover(ui, cover, pv);
         let block =
             Rect::from_min_size(pos2(main.center().x - w / 2.0, cover.bottom() + 22.0), vec2(w, BLOCK_H));
@@ -65,11 +64,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         let side = (body.height() - 40.0).min(body.width() * 0.44).min(460.0);
         let y = body.top() + (body.height() - 24.0 - side) / 2.0;
         let cover = Rect::from_min_size(pos2(body.left(), y), Vec2::splat(side));
-        paint_background(ui.painter(), rect, cover.center(), tint);
+        app.hologram.halo(ui.painter(), cover, color);
         if app.queue_open {
             queue(app, ui, cover, pv, actions);
         } else {
-            scene::halo(ui.painter(), cover, tint, beat);
             paint_cover(ui, cover, pv);
         }
         let h = BLOCK_H + 30.0;
@@ -177,52 +175,4 @@ fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, a
 /// Pochette en grand (les miniatures de la file font ~120 px).
 fn big_cover(track: &Track) -> Option<String> {
     track.thumbnail.as_deref().map(|u| resize_google_thumb(u, 544))
-}
-
-/// Couleur du fond : celle de la pochette en cours (assombrie pour le texte).
-pub fn tint(app: &App, pv: &PlayerView) -> Option<Color32> {
-    let url = pv.current.as_ref()?.thumbnail.as_deref().map(|u| resize_google_thumb(u, 300))?;
-    app.cover_colors.get(&app.ctx, &app.rt, &url)
-}
-
-/// Fond : noir violacé, avec une lueur de la couleur `tint` centrée sur la
-/// pochette (maillage en anneaux, sans texture).
-fn paint_background(painter: &egui::Painter, rect: Rect, center: egui::Pos2, tint: Color32) {
-    painter.rect_filled(rect, 0.0, theme::BG);
-    let radius = vec2(rect.width() * 0.7, rect.height() * 0.85);
-    painter.add(radial_mesh(center, radius, brighten(tint, 1.3), theme::BG));
-}
-
-/// Couleur éclaircie (`factor` > 1), pour le cœur de la lueur.
-fn brighten(c: Color32, factor: f32) -> Color32 {
-    let ch = |v: u8| (f32::from(v) * factor).min(255.0) as u8;
-    Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
-}
-
-/// Dégradé radial (ellipse de rayons `radius`) de `inner` au centre vers
-/// `outer` au bord, adouci (smoothstep) pour éviter un anneau visible.
-fn radial_mesh(center: egui::Pos2, radius: Vec2, inner: Color32, outer: Color32) -> Mesh {
-    const SEGMENTS: u32 = 72;
-    const RINGS: u32 = 8;
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(center, inner);
-    for ring in 1..=RINGS {
-        let t = ring as f32 / RINGS as f32;
-        let color = widgets::mix(inner, outer, t * t * (3.0 - 2.0 * t));
-        for s in 0..SEGMENTS {
-            let a = s as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(center + vec2(a.cos() * radius.x, a.sin() * radius.y) * t, color);
-        }
-    }
-    let at = |ring: u32, s: u32| 1 + (ring - 1) * SEGMENTS + s % SEGMENTS;
-    for s in 0..SEGMENTS {
-        mesh.add_triangle(0, at(1, s), at(1, s + 1));
-        for ring in 1..RINGS {
-            let (a, b) = (at(ring, s), at(ring, s + 1));
-            let (c, d) = (at(ring + 1, s), at(ring + 1, s + 1));
-            mesh.add_triangle(a, c, b);
-            mesh.add_triangle(b, c, d);
-        }
-    }
-    mesh
 }

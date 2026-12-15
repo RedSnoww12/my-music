@@ -43,9 +43,9 @@ pub struct Hologram {
 }
 
 impl Hologram {
-    /// Position de la membrane, de 0 à 1 : le rythme des basses.
-    pub fn beat(&self) -> f32 {
-        self.sound.cone
+    /// Halo de la vue épurée, derrière la pochette `cover`.
+    pub fn halo(&self, p: &egui::Painter, cover: Rect, color: Color32) {
+        scene::halo(p, cover, color, &self.sound);
     }
 
     /// Suit le son depuis l'image précédente, et demande la suivante tant que

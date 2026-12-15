@@ -460,18 +460,41 @@ fn background(p: &Painter, rect: Rect, horizon: f32, c: Light) {
     p.add(m);
 }
 
-/// Halo de la vue épurée : il entoure la pochette et gonfle avec les basses.
-pub fn halo(p: &Painter, cover: Rect, tint: Color32, z: f32) {
-    let (c, z) = (vivid(tint), z.clamp(0.0, 1.0));
-    let pen = Pen { p, o: cover.center(), s: cover.width() / 2.0, alpha: 1.0 };
-    pen.glow(0.0, 0.0, Vec2::splat(1.75 + 0.45 * z), c, 0.2 + 0.4 * z);
-    let shape = egui::Shadow {
-        offset: [0, 0],
-        blur: (46.0 + 50.0 * z) as u8,
-        spread: (2.0 + 16.0 * z) as u8,
-        color: solid(c, 0.16 + 0.5 * z),
-    };
-    p.add(shape.as_shape(cover, egui::CornerRadius::same(theme::RADIUS_XL)));
+/// Halo de la vue épurée : un grand disque de lumière derrière la pochette
+/// `cover`. Il gonfle en entier avec les basses, et chaque coup envoie une
+/// onde plus claire du centre vers le bord.
+pub fn halo(p: &Painter, cover: Rect, color: Color32, sound: &Sound) {
+    const SEG: u32 = 96;
+    const RINGS: u32 = 28;
+    /// Temps que met l'onde pour atteindre le bord, en secondes.
+    const TRAVEL: f32 = 0.5;
+    let c = blend(light(color), WHITE, 0.12);
+    let radius = cover.width() * 1.12 * (1.0 + 0.3 * sound.swell(0.0));
+    let mut m = Mesh::default();
+    for n in 0..=RINGS {
+        let t = n as f32 / RINGS as f32;
+        // Plein au centre, puis de plus en plus doux jusqu'au bord.
+        let body = 0.56 * (1.0 - t).powf(1.5);
+        let wave = sound.swell(t * TRAVEL) * (1.0 - t).powf(0.6);
+        let tone = solid(c, body + 0.62 * wave * (1.0 - body));
+        for i in 0..SEG {
+            let (sin, cos) = (i as f32 / SEG as f32 * TAU).sin_cos();
+            m.colored_vertex(cover.center() + vec2(cos, sin) * radius * t, tone);
+        }
+        if n > 0 {
+            bridge(&mut m, (n - 1) * SEG, n * SEG, SEG);
+        }
+    }
+    p.add(m);
+}
+
+/// Couleur du halo : celle de la pochette `url`, en vif.
+pub fn halo_color(app: &App, url: Option<&str>) -> Color32 {
+    let pixels = url.and_then(|u| {
+        app.cover_colors.get(&app.ctx, &app.rt, u);
+        app.cover_colors.pixels(u)
+    });
+    solid(vivid(pixels.and_then(|p| p.bright).unwrap_or(theme::ACCENT)), 1.0)
 }
 
 /// Rayon et hauteur du haut-parleur.

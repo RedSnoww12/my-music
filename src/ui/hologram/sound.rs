@@ -11,6 +11,10 @@ pub const RAYS: usize = 14;
 /// Durée d'un cercle qui part sur le sol, en secondes.
 pub const WAVE: f32 = 1.5;
 
+/// Force des basses gardée un instant, 60 fois par seconde : le halo s'en sert
+/// pour faire partir une onde du centre.
+const PAST: usize = 40;
+
 pub struct Sound {
     /// Position de la membrane : 0 au repos, 1 tout en haut.
     pub cone: f32,
@@ -23,6 +27,10 @@ pub struct Sound {
     pub waves: Vec<f32>,
     /// Basses les plus fortes entendues récemment : s'adapte à chaque titre.
     peak: f32,
+    /// Souffle du halo : monte vite, redescend doucement. Le plus récent d'abord.
+    swell: [f32; PAST],
+    /// Temps pas encore versé dans `swell`.
+    rest: f32,
     since_kick: f32,
     written: usize,
     /// Temps passé sans nouvel échantillon.
@@ -38,6 +46,8 @@ impl Default for Sound {
             rays: [0.0; RAYS],
             waves: Vec::new(),
             peak: 0.05,
+            swell: [0.0; PAST],
+            rest: 0.0,
             since_kick: 1.0,
             written: 0,
             silent: 1.0,
@@ -53,7 +63,7 @@ impl Sound {
         self.written = written;
         let heard = playing && self.silent < 0.15;
 
-        let (mut force, mut shake) = (0.0, 0.0);
+        let (mut force, mut shake, mut breath) = (0.0, 0.0, 0.0);
         let mut line = [0.0; LINE];
         let mut rays = [0.0; RAYS];
         if heard {
@@ -74,6 +84,7 @@ impl Sound {
             let rms = (bass.iter().map(|v| v * v).sum::<f32>() / 1024.0).sqrt();
             self.peak = (self.peak * (1.0 - 0.09 * dt)).max(rms).max(0.01);
             force = (rms / self.peak).min(1.0).powf(1.5);
+            breath = (rms / self.peak).min(1.0).powf(2.2);
             // Un peu de l'onde elle-même, pour le tremblement.
             shake = (bass[1023] / self.peak / 1.5).clamp(-1.0, 1.0);
         }
@@ -86,6 +97,13 @@ impl Sound {
         if self.cone - before > 0.16 && self.cone > 0.5 && self.since_kick > 0.22 {
             self.since_kick = 0.0;
             self.waves.push(0.0);
+        }
+        self.rest += dt * 60.0;
+        while self.rest >= 1.0 {
+            self.rest -= 1.0;
+            let v = self.swell[0];
+            self.swell.copy_within(..PAST - 1, 1);
+            self.swell[0] = v + (breath - v) * if breath > v { 0.45 } else { 0.1 };
         }
         let k = ease(0.45, dt);
         for (v, to) in self.line.iter_mut().zip(line) {
@@ -103,11 +121,18 @@ impl Sound {
         (0.35 + 0.65 * (self.line_peak * 4.0).min(1.0)) / self.line_peak
     }
 
+    /// Souffle du halo il y a `ago` secondes, de 0 à 1.
+    pub fn swell(&self, ago: f32) -> f32 {
+        let i = (ago * 60.0 + self.rest).clamp(0.0, (PAST - 1) as f32);
+        let (a, b) = (i as usize, (i as usize + 1).min(PAST - 1));
+        egui::lerp(self.swell[a]..=self.swell[b], i.fract())
+    }
+
     /// Plus rien ne bouge : inutile de redessiner.
     pub fn at_rest(&self) -> bool {
         self.cone.abs() < 0.004
             && self.waves.is_empty()
-            && self.rays.iter().chain(&self.line).all(|v| v.abs() < 0.004)
+            && self.rays.iter().chain(&self.line).chain(&self.swell).all(|v| v.abs() < 0.004)
     }
 }
 
@@ -178,6 +203,18 @@ mod tests {
     fn ease_does_not_depend_on_frame_rate() {
         let twice = 1.0 - (1.0 - ease(0.28, 1.0 / 60.0)).powi(2);
         assert!((twice - ease(0.28, 1.0 / 30.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn swell_travels_back_in_time() {
+        let mut sound = Sound::default();
+        sound.swell[0] = 1.0;
+        for _ in 0..12 {
+            sound.update(&Scope::default(), false, 1.0 / 60.0);
+        }
+        // Le coup d'il y a 0,2 s est maintenant plus loin du centre.
+        assert!(sound.swell(0.2) > 0.9, "{}", sound.swell(0.2));
+        assert!(sound.swell(0.0) < 0.4);
     }
 
     #[test]
