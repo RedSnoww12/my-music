@@ -43,7 +43,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     });
 }
 
-/// Cookies enregistrés, mais YouTube Music n'a pas (encore) répondu.
+/// Cookies enregistrés, mais YouTube Music ou le trousseau n'a pas (encore) répondu.
 fn reconnect(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(ui.available_height() * 0.2);
     if app.login.busy {

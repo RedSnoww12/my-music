@@ -461,10 +461,20 @@ impl App {
 
     /// Connexion avec les cookies enregistrés, s'il y en a.
     fn reconnect(&mut self) {
-        let cookie = auth::load_cookie(&self.data_dir);
-        self.login.reconnect = cookie.is_some();
-        if let Some(cookie) = cookie {
-            self.connect(cookie, false);
+        self.reconnect_with(auth::load_cookie(&self.data_dir));
+    }
+
+    /// Suite de `reconnect`, à part pour les tests : `saved` vient du trousseau.
+    fn reconnect_with(&mut self, saved: anyhow::Result<Option<String>>) {
+        self.login.reconnect = !matches!(saved, Ok(None));
+        self.login.error = None;
+        match saved {
+            Ok(Some(cookie)) => self.connect(cookie, false),
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("Cookies enregistrés : {e:#}");
+                self.login.error = Some(KEYRING_ERROR.into());
+            }
         }
     }
 
@@ -1234,6 +1244,10 @@ fn watch_url(video_id: &str) -> String {
     format!("https://music.youtube.com/watch?v={video_id}")
 }
 
+/// La clé des cookies n'a pas pu être lue : rien n'est perdu.
+const KEYRING_ERROR: &str = "Le trousseau du système n'a pas répondu. Tes cookies sont gardés : \
+                             réessaie dans un instant.";
+
 fn friendly_login_error(e: &Error) -> String {
     match e {
         Error::SessionExpired(_) => "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à \
@@ -1341,6 +1355,25 @@ mod tests {
         app.login.reconnect = true;
         app.apply(Action::Reconnect);
         assert!(!app.login.reconnect && !app.login.busy);
+    }
+
+    #[test]
+    fn keyring_error_offers_to_retry() {
+        let (mut app, _rt) = app();
+        let locked = || Err(anyhow::anyhow!("trousseau verrouillé"));
+        app.reconnect_with(locked());
+        assert!(app.login.reconnect && !app.login.busy);
+        assert_eq!(app.login.error.as_deref(), Some(KEYRING_ERROR));
+
+        // Le trousseau répond de nouveau : connexion avec les cookies gardés.
+        app.reconnect_with(Ok(Some("SAPISID=faux".into())));
+        assert!(app.login.reconnect && app.login.busy && app.login.error.is_none());
+
+        // Il répond, mais sans cookies lisibles : formulaire, sans l'ancien message.
+        app.login.busy = false;
+        app.reconnect_with(locked());
+        app.reconnect_with(Ok(None));
+        assert!(!app.login.reconnect && !app.login.busy && app.login.error.is_none());
     }
 
     /// Ouvre une playlist déjà chargée, comme le ferait `open_list`.
