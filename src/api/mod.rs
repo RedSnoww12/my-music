@@ -94,6 +94,8 @@ impl Api {
                     PlaylistItem::Song(s) if s.is_available => out.push(Track {
                         video_id: s.video_id.get_raw().to_string(),
                         title: s.title,
+                        artist_id: first_artist(&s.artists),
+                        album_id: Some(s.album.id.get_raw().to_string()),
                         artist: s.artists.into_iter().map(|a| a.name).collect::<Vec<_>>().join(", "),
                         album: Some(s.album.name),
                         duration: parse_duration(&s.duration),
@@ -103,6 +105,8 @@ impl Api {
                         video_id: v.video_id.get_raw().to_string(),
                         title: v.title,
                         artist: v.channel_name,
+                        artist_id: v.channel_id.map(|id| id.get_raw().to_string()),
+                        album_id: None,
                         album: None,
                         duration: parse_duration(&v.duration),
                         thumbnail: thumb(&v.thumbnails),
@@ -167,6 +171,7 @@ impl Api {
     pub async fn album_tracks(&self, album_id: &str) -> Result<(AlbumInfo, Vec<Track>)> {
         let album = self.yt.get_album(AlbumID::from_raw(album_id.to_string())).await?;
         let artist = album.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
+        let artist_id = first_artist(&album.artists);
         let cover = thumb(&album.thumbnails);
         let info = AlbumInfo {
             id: album_id.to_string(),
@@ -184,6 +189,8 @@ impl Api {
                 album: Some(album.title.clone()),
                 duration: parse_duration(&t.duration),
                 thumbnail: cover.clone(),
+                artist_id: artist_id.clone(),
+                album_id: Some(album_id.to_string()),
             })
             .collect();
         Ok((info, tracks))
@@ -225,6 +232,8 @@ impl Api {
                 video_id: s.video_id.get_raw().to_string(),
                 title: s.title,
                 artist: s.artist,
+                artist_id: None,
+                album_id: s.album.as_ref().map(|a| a.id.get_raw().to_string()),
                 album: s.album.map(|a| a.name),
                 duration: parse_duration(&s.duration),
                 thumbnail: thumb(&s.thumbnails),
@@ -271,7 +280,9 @@ impl Api {
                         video_id: video_id.get_raw().to_string(),
                         title,
                         artist: channel_name,
+                        artist_id: None,
                         album: None,
+                        album_id: None,
                         duration: parse_duration(&length),
                         thumbnail: thumb(&thumbnails),
                     })
@@ -306,7 +317,9 @@ impl Api {
                 video_id: t.video_id.get_raw().to_string(),
                 title: t.title,
                 artist: t.author,
+                artist_id: None,
                 album: None,
+                album_id: None,
                 duration: parse_duration(&t.duration),
                 thumbnail: thumb(&t.thumbnails),
             })
@@ -346,6 +359,11 @@ impl Api {
         self.yt.add_history_item(url).await?;
         Ok(())
     }
+}
+
+/// Chaîne du premier artiste crédité qui en a une.
+fn first_artist(artists: &[ytmapi_rs::parse::ParsedSongArtist]) -> Option<String> {
+    artists.iter().find_map(|a| a.id.as_ref()).map(|id| id.get_raw().to_string())
 }
 
 /// Album ou single de la page d'un artiste.

@@ -12,6 +12,12 @@ pub struct Track {
     /// Durée en secondes, si connue.
     pub duration: Option<u64>,
     pub thumbnail: Option<String>,
+    /// Chaîne du premier artiste et album d'origine, quand YouTube Music les
+    /// donne. Absents des sessions enregistrées avant leur ajout.
+    #[serde(default)]
+    pub artist_id: Option<String>,
+    #[serde(default)]
+    pub album_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -80,7 +80,7 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 |---|---|
 | ![Accueil : reprise de la lecture, raccourcis et écoutés récemment](assets/screenshots/accueil.jpg) | ![Page d'un album avec sa pochette, ses boutons de lecture et la liste des titres](assets/screenshots/album.jpg) |
 | **En lecture** | **Le menu « ⋯ » du lecteur** |
-| ![Vue « En lecture » en plein écran avec la pochette et les titres à suivre](assets/screenshots/en-lecture.jpg) | ![Menu du lecteur flottant : aléatoire, répéter, radio, volume, file d'attente](assets/screenshots/menu.jpg) |
+| ![Vue « En lecture » en plein écran avec la pochette et les titres à suivre](assets/screenshots/en-lecture.jpg) | ![File d'attente à droite et menu du lecteur : radio, minuterie, artiste, album, playlists](assets/screenshots/menu.jpg) |
 
 ## 📦 Installation
 
@@ -147,6 +147,8 @@ nouvelle version » ouvre la page de la release : installe le nouveau paquet à 
 | <kbd>←</kbd> / <kbd>→</kbd> | reculer / avancer de 10 s |
 | <kbd>Ctrl</kbd> + <kbd>←</kbd> / <kbd>→</kbd> | titre précédent / suivant |
 | <kbd>↑</kbd> / <kbd>↓</kbd> | monter / baisser le volume de 5 % |
+| <kbd>M</kbd> | couper / rétablir le son |
+| <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd> ou boutons latéraux de la souris | page précédente / suivante |
 | touches média | lecture, pause, suivant, précédent |
 
 ## 🛠️ Compiler
