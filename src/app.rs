@@ -358,8 +358,13 @@ impl App {
         }
 
         let mut app = Self::build(ctx, rt, data_dir, player, (ui_tx, ui_rx), media, tray);
-        if let Some(cookie) = auth::load_cookie(&app.data_dir) {
-            app.connect(cookie, false);
+        match auth::load_cookie(&app.data_dir) {
+            Ok(Some(cookie)) => app.connect(cookie, false),
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("Cookies enregistrés : {e:#}");
+                app.login.error = Some(KEYRING_ERROR.into());
+            }
         }
         let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
         if check_updates {
@@ -1208,6 +1213,10 @@ pub fn liked_playlist() -> PlaylistInfo {
 fn watch_url(video_id: &str) -> String {
     format!("https://music.youtube.com/watch?v={video_id}")
 }
+
+/// La clé des cookies n'a pas pu être lue : rien n'est perdu.
+const KEYRING_ERROR: &str = "Le trousseau du système n'a pas répondu. Tes cookies sont gardés : \
+                             relance l'app pour réessayer.";
 
 fn friendly_login_error(e: &Error) -> String {
     match e {
