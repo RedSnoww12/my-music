@@ -6,12 +6,12 @@ use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, Sea
 use crate::config::Config;
 use crate::error::Error;
 use crate::history::History;
+use crate::liked::Liked;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::search_history::SearchHistory;
 use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +25,11 @@ pub enum UiMsg {
         save: bool,
     },
     Library(Result<Vec<PlaylistInfo>, Error>),
-    Liked(Result<Vec<Track>, Error>),
+    Liked {
+        /// Numéro donné par `Liked::start_load`.
+        load: u64,
+        result: Result<Vec<Track>, Error>,
+    },
     LibraryArtists(Result<Vec<ArtistInfo>, Error>),
     Artist {
         id: String,
@@ -45,9 +49,11 @@ pub enum UiMsg {
         result: Result<Vec<String>, Error>,
     },
     Toast(ToastKind, String),
+    /// Réponse à « J'aime » : en cas d'erreur, le cœur revient à l'état d'avant.
     LikeChanged {
-        video_id: String,
-        liked: bool,
+        /// Numéro donné par `Liked::set`.
+        change: u64,
+        result: Result<(), Error>,
     },
     /// Réponse à « Suivre » / « Ne plus suivre » : en cas d'erreur, la page
     /// de l'artiste revient à l'état d'avant.
@@ -255,11 +261,7 @@ pub struct App {
     /// Dernier titre lu dont on a noté les artistes.
     last_track: Option<String>,
     pub artist: Option<ArtistState>,
-    pub liked: Vec<Track>,
-    pub liked_loading: bool,
-    /// Échec du dernier chargement des titres aimés.
-    pub liked_error: Option<Error>,
-    pub liked_ids: HashSet<String>,
+    pub liked: Liked,
     pub search: SearchState,
     pub list: ListState,
     pub settings_draft: Option<Config>,
@@ -340,10 +342,7 @@ impl App {
             artists,
             last_track: None,
             artist: None,
-            liked: Vec::new(),
-            liked_loading: false,
-            liked_error: None,
-            liked_ids: HashSet::new(),
+            liked: Liked::default(),
             search: SearchState {
                 query: String::new(),
                 last_query: String::new(),
@@ -499,9 +498,8 @@ impl App {
 
     pub fn reload_liked(&mut self) {
         let Some(api) = self.api.clone() else { return };
-        self.liked_loading = true;
-        self.liked_error = None;
-        self.spawn(async move { UiMsg::Liked(api.liked_tracks().await) });
+        let load = self.liked.start_load();
+        self.spawn(async move { UiMsg::Liked { load, result: api.liked_tracks().await } });
     }
 
     fn open_list(&mut self, view: View, title: String, subtitle: String, thumbnail: Option<String>) {
@@ -535,9 +533,9 @@ impl App {
     fn play_collection(&mut self, c: Collection) {
         if let Collection::Playlist(p) = &c
             && p.id == api::LIKED_PLAYLIST_ID
-            && !self.liked.is_empty()
+            && !self.liked.tracks.is_empty()
         {
-            self.play(Some(c), self.liked.clone(), 0);
+            self.play(Some(c), self.liked.tracks.clone(), 0);
             return;
         }
         let Some(api) = self.api.clone() else { return };
@@ -653,17 +651,9 @@ impl App {
                     Err(e) => self.report_error("Bibliothèque", e),
                 }
             }
-            UiMsg::Liked(result) => {
-                self.liked_loading = false;
-                match result {
-                    Ok(tracks) => {
-                        self.liked_ids = tracks.iter().map(|t| t.video_id.clone()).collect();
-                        self.liked = tracks;
-                    }
-                    Err(e) => {
-                        self.liked_error = Some(e.clone());
-                        self.report_error("Titres aimés", e);
-                    }
+            UiMsg::Liked { load, result } => {
+                if let Some(e) = self.liked.finish_load(load, result) {
+                    self.report_error("Titres aimés", e);
                 }
             }
             UiMsg::LibraryArtists(result) => {
@@ -775,13 +765,12 @@ impl App {
                 }
                 Err(e) => self.report_error(collection.title(), e),
             },
-            UiMsg::LikeChanged { video_id, liked } => {
-                if liked {
-                    self.liked_ids.insert(video_id);
-                } else {
-                    self.liked_ids.remove(&video_id);
+            UiMsg::LikeChanged { change, result } => {
+                if self.liked.settle(change, result.is_ok())
+                    && let Err(e) = result
+                {
+                    self.report_error("J'aime impossible", e);
                 }
-                self.reload_liked();
             }
             UiMsg::SubscriptionChanged { artist_id, name, subscribed, result } => {
                 let state = self.artist.as_mut().filter(|s| s.info.id == artist_id);
@@ -830,7 +819,7 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         match action {
             Action::Navigate(v) => {
-                if v == View::Liked && self.liked.is_empty() && !self.liked_loading {
+                if v == View::Liked && self.liked.tracks.is_empty() && !self.liked.loading {
                     self.reload_liked();
                 }
                 if v == View::Artists && self.library_artists.is_empty() && !self.artists_loading {
@@ -883,11 +872,12 @@ impl App {
             }
             Action::SetLiked(track, liked) => {
                 let Some(api) = self.api.clone() else { return };
+                let video_id = track.video_id.clone();
+                // Bascule optimiste : le cœur change tout de suite.
+                let Some(change) = self.liked.set(track, liked) else { return };
                 self.spawn(async move {
-                    match api.set_liked(&track.video_id, liked).await {
-                        Ok(()) => UiMsg::LikeChanged { video_id: track.video_id, liked },
-                        Err(e) => UiMsg::Toast(ToastKind::Error, format!("J'aime impossible : {e:#}")),
-                    }
+                    let result = api.set_liked(&video_id, liked).await;
+                    UiMsg::LikeChanged { change, result }
                 });
             }
             Action::SetSubscribed(subscribed) => {
@@ -968,7 +958,6 @@ impl App {
                 self.library_artists.clear();
                 self.artist = None;
                 self.liked.clear();
-                self.liked_ids.clear();
                 self.history.clear();
                 self.searches.clear();
                 self.artists.clear_played();

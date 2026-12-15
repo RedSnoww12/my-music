@@ -211,7 +211,7 @@ fn title_block(app: &App, ui: &mut Ui, pv: &PlayerView, block: Rect, actions: &m
     painter.galley(pos2(row.left(), row.top() + t.size().y + 4.0), a, color);
 
     if let Some(track) = &pv.current {
-        let liked = app.liked_ids.contains(&track.video_id);
+        let liked = app.liked.ids.contains(&track.video_id);
         let mut child = ui.new_child(
             egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
