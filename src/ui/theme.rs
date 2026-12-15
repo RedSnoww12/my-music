@@ -179,7 +179,8 @@ pub fn apply(ctx: &egui::Context) {
 }
 
 /// Inter en police principale, Phosphor pour les icônes, les polices d'egui
-/// en secours (caractères absents d'Inter dans les titres).
+/// en secours (caractères absents d'Inter dans les titres). Les autres écritures
+/// (japonais, arabe…) viennent du système : `system_fonts` dans `Cargo.toml`.
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
