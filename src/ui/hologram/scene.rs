@@ -8,7 +8,7 @@
 use super::sound::{LINE, RAYS, Sound, WAVE};
 use crate::api::{Track, resize_google_thumb};
 use crate::app::App;
-use crate::ui::cover_color::{Pixels, contrast};
+use crate::ui::cover_color::Pixels;
 use crate::ui::{animate_color, square_crop, theme};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureId, Ui, Vec2, pos2, vec2};
@@ -507,59 +507,6 @@ fn background(p: &Painter, rect: Rect, horizon: f32, c: Light) {
     p.add(m);
 }
 
-/// Halo de la vue épurée : un grand disque de lumière derrière la pochette
-/// `cover`. Il gonfle lentement en entier, et une onde plus claire va du
-/// centre vers le bord.
-pub fn halo(p: &Painter, cover: Rect, color: Color32, sound: &Sound) {
-    const SEG: u32 = 96;
-    const RINGS: u32 = 28;
-    /// Temps que met l'onde pour atteindre le bord, en secondes.
-    const TRAVEL: f32 = 1.5;
-    let c = blend(light(color), WHITE, 0.12);
-    let radius = cover.width() * 1.12 * (1.0 + 0.16 * sound.swell(0.0));
-    let limit = text_limit(c);
-    let mut m = Mesh::default();
-    for n in 0..=RINGS {
-        let t = n as f32 / RINGS as f32;
-        // Plein au centre, puis de plus en plus doux jusqu'au bord.
-        let body = 0.56 * (1.0 - t).powf(1.5);
-        let wave = sound.swell(t * TRAVEL) * (1.0 - t).powf(0.6);
-        let tone = solid(c, halo_alpha(body + 0.5 * wave * (1.0 - body), limit));
-        for i in 0..SEG {
-            let (sin, cos) = (i as f32 / SEG as f32 * TAU).sin_cos();
-            m.colored_vertex(cover.center() + vec2(cos, sin) * radius * t, tone);
-        }
-        if n > 0 {
-            bridge(&mut m, (n - 1) * SEG, n * SEG, SEG);
-        }
-    }
-    p.add(m);
-}
-
-/// Opacité maximale du halo de couleur `c` pour que le texte discret reste
-/// lisible dessus (contraste ≥ 4,5:1).
-fn text_limit(c: Light) -> f32 {
-    let readable = |a: f32| contrast(theme::MUTED, theme::BG.blend(solid(c, a))) >= 4.6;
-    (0..=50).rev().map(|i| i as f32 / 50.0).find(|a| readable(*a)).unwrap_or(0.0)
-}
-
-/// Opacité `a` du halo, sans dépasser `limit`. Une teinte claire est adoucie
-/// en entier : couper seulement le haut effacerait l'onde.
-fn halo_alpha(a: f32, limit: f32) -> f32 {
-    /// Opacité la plus forte hors de la pochette, là où l'onde se voit.
-    const PEAK: f32 = 0.5;
-    (a * (limit / PEAK).min(1.0)).min(limit)
-}
-
-/// Couleur du halo : celle de la pochette `url`, en vif.
-pub fn halo_color(app: &App, url: Option<&str>) -> Color32 {
-    let pixels = url.and_then(|u| {
-        app.cover_colors.get(&app.ctx, &app.rt, u);
-        app.cover_colors.pixels(u)
-    });
-    solid(vivid(pixels.and_then(|p| p.bright).unwrap_or(theme::ACCENT)), 1.0)
-}
-
 /// Rayon et hauteur du haut-parleur.
 const R: f32 = 278.0;
 const H: f32 = 84.0;
@@ -899,22 +846,6 @@ mod tests {
         assert!((c[2] - 250.0).abs() < 0.1, "la couleur dominante est au maximum");
         assert!(c[1] < c[0] && c[0] < c[2], "la teinte reste la même");
         assert!(vivid(Color32::BLACK).iter().all(|v| v.is_finite()));
-    }
-
-    #[test]
-    fn text_stays_readable_on_the_halo() {
-        for rgb in
-            [[255, 230, 0], [40, 220, 120], [0, 240, 255], [255, 120, 200], [200, 30, 40], [30, 90, 200]]
-        {
-            let [r, g, b] = rgb;
-            let c = blend(vivid(Color32::from_rgb(r, g, b)), WHITE, 0.12);
-            let limit = text_limit(c);
-            for a in 0..=20 {
-                let under = theme::BG.blend(solid(c, halo_alpha(a as f32 / 20.0, limit)));
-                let ratio = contrast(theme::MUTED, under);
-                assert!(ratio >= 4.5, "{rgb:?} à {a}/20 : {ratio:.2}");
-            }
-        }
     }
 
     #[test]

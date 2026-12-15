@@ -66,7 +66,7 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 - 📚 **Ta bibliothèque** : playlists et titres aimés, avec les **comptes de marque** (plusieurs chaînes)
 - ▶️ **Lecture** : seek, volume, précédent / suivant, préchargement du titre suivant
 - 📜 **File d'attente** : aléatoire, répétition (tout / un titre), réordonnancement
-- 🔊 **« En lecture » au rythme du son** : halo qui ondule derrière la pochette, ou **mode hologramme** au choix
+- 🔊 **Mode hologramme** au choix dans « En lecture » : la pochette suit le rythme du son
 - 📻 **Radio automatique** : la musique continue avec des titres similaires
 - ❤️ **J'aime** et **ajout à une playlist**, synchronisés avec ton compte
 - 🕘 **Historique** YouTube Music tenu à jour (désactivable)

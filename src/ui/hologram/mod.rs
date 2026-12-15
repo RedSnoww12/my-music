@@ -55,11 +55,6 @@ struct Drag {
 }
 
 impl Hologram {
-    /// Halo de la vue épurée, derrière la pochette `cover`.
-    pub fn halo(&self, p: &egui::Painter, cover: Rect, color: Color32) {
-        scene::halo(p, cover, color, &self.sound);
-    }
-
     /// Suit le son depuis l'image précédente, et demande la suivante tant que
     /// quelque chose bouge. Renvoie le temps écoulé, en secondes.
     pub fn listen(&mut self, ui: &Ui, scope: &Scope, pv: &PlayerView) -> f32 {
