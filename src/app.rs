@@ -160,6 +160,10 @@ pub enum Action {
     /// « Effacer l'historique » des recherches.
     ClearSearches,
     Login(String),
+    /// « Réessayer » : se connecte avec les cookies enregistrés.
+    Reconnect,
+    /// « Utiliser d'autres cookies » : montre le formulaire de connexion.
+    ShowLoginForm,
     ImportCookieFile,
     Logout,
     SaveConfig(Config),
@@ -186,6 +190,9 @@ pub struct LoginState {
     pub input: String,
     pub busy: bool,
     pub error: Option<String>,
+    /// Des cookies sont enregistrés et YouTube ne les a pas refusés : on propose
+    /// de réessayer au lieu de demander une nouvelle connexion.
+    pub reconnect: bool,
 }
 
 pub struct SearchState {
@@ -359,9 +366,7 @@ impl App {
         }
 
         let mut app = Self::build(ctx, rt, data_dir, player, (ui_tx, ui_rx), media, tray);
-        if let Some(cookie) = auth::load_cookie(&app.data_dir) {
-            app.connect(cookie, false);
-        }
+        app.reconnect();
         let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
         if check_updates {
             app.check_update(false);
@@ -391,7 +396,7 @@ impl App {
             ui_rx,
             ctx,
             view: View::Login,
-            login: LoginState { input: String::new(), busy: false, error: None },
+            login: LoginState { input: String::new(), busy: false, error: None, reconnect: false },
             library: Vec::new(),
             library_loading: false,
             library_artists: Vec::new(),
@@ -452,6 +457,15 @@ impl App {
             let _ = tx.send(fut.await);
             ctx.request_repaint();
         });
+    }
+
+    /// Connexion avec les cookies enregistrés, s'il y en a.
+    fn reconnect(&mut self) {
+        let cookie = auth::load_cookie(&self.data_dir);
+        self.login.reconnect = cookie.is_some();
+        if let Some(cookie) = cookie {
+            self.connect(cookie, false);
+        }
     }
 
     fn connect(&mut self, cookie: String, save: bool) {
@@ -799,6 +813,7 @@ impl App {
                             self.toast(ToastKind::Error, format!("Cookies non enregistrés : {e:#}"));
                         }
                         self.login.input.clear();
+                        self.login.reconnect = false;
                         self.api = Some(api.clone());
                         self.player.send(Command::SetApi(Some((api, cookie))));
                         self.reload_library();
@@ -808,6 +823,9 @@ impl App {
                         }
                     }
                     Err(e) => {
+                        if e.is_session_expired() {
+                            self.login.reconnect = false;
+                        }
                         self.login.error = Some(friendly_login_error(&e));
                         self.view = View::Login;
                     }
@@ -1109,6 +1127,11 @@ impl App {
                 Ok(cookie) => self.connect(cookie, true),
                 Err(e) => self.login.error = Some(format!("{e:#}")),
             },
+            Action::Reconnect => self.reconnect(),
+            Action::ShowLoginForm => {
+                self.login.reconnect = false;
+                self.login.error = None;
+            }
             Action::ImportCookieFile => {
                 let file = rfd::FileDialog::new()
                     .set_title("Choisir le fichier cookies.txt")
@@ -1217,7 +1240,7 @@ fn friendly_login_error(e: &Error) -> String {
                                      nouveau depuis une fenêtre de navigation privée, puis ferme-la tout de \
                                      suite (étapes ci-dessus)."
             .into(),
-        Error::Other(e) => format!("Connexion impossible : {e}"),
+        Error::Other(_) => ui::views::load_error_text(e).into(),
     }
 }
 
@@ -1285,6 +1308,39 @@ mod tests {
         let channel = crossbeam_channel::unbounded();
         let app = App::build(Default::default(), rt.handle().clone(), dir, player, channel, None, None);
         (app, rt)
+    }
+
+    fn connection_failed(app: &mut App, e: Error) {
+        app.handle_msg(UiMsg::Connected { result: Err(e), cookie: "SAPISID=faux".into(), save: false });
+    }
+
+    #[test]
+    fn network_error_offers_to_retry_with_the_saved_cookies() {
+        let (mut app, _rt) = app();
+        app.login.reconnect = true;
+        connection_failed(&mut app, Error::other("hors ligne"));
+        assert!(app.login.reconnect && !app.login.busy);
+        assert!(!app.login.error.as_deref().unwrap_or_default().contains("hors ligne"), "détail technique");
+        // On peut quand même choisir de donner d'autres cookies.
+        app.apply(Action::ShowLoginForm);
+        assert!(!app.login.reconnect && app.login.error.is_none());
+    }
+
+    #[test]
+    fn refused_session_shows_the_login_form() {
+        let (mut app, _rt) = app();
+        app.login.reconnect = true;
+        connection_failed(&mut app, Error::SessionExpired("401".into()));
+        assert!(!app.login.reconnect);
+        assert!(app.login.error.is_some());
+    }
+
+    #[test]
+    fn reconnect_without_saved_cookies_shows_the_login_form() {
+        let (mut app, _rt) = app();
+        app.login.reconnect = true;
+        app.apply(Action::Reconnect);
+        assert!(!app.login.reconnect && !app.login.busy);
     }
 
     /// Ouvre une playlist déjà chargée, comme le ferait `open_list`.
