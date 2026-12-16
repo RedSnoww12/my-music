@@ -184,13 +184,31 @@ GitHub Actions à chaque nouvelle version (voir [Versions](#-versions)).
 src/
 ├── main.rs          démarrage : runtime tokio + fenêtre eframe (glow)
 ├── app.rs           état de l'interface, navigation, messages
-├── ui/              vues egui : barre latérale, listes, lecteur, réglages
+├── ui/              vues egui : un fichier par écran, thème, composants
 ├── api/             YouTube Music (InnerTube via ytmapi-rs) → nos modèles
 ├── stream.rs        récupération de l'audio (yt-dlp, secours Rust)
 ├── player/          thread lecteur : rodio, file d'attente, radio, cache
-├── platform/        touches média (souvlaki) et icône système (tray-icon / ksni)
+├── platform/        touches média (souvlaki), icône système (tray-icon / ksni),
+│                    notifications, programmes externes
+├── liked.rs         titres aimés : cœur immédiat, retour arrière en cas d'erreur
+├── artists.rs       artistes suivis : recherche, tri, dernière écoute
+├── search.rs        recherche : texte, suggestions, résultats
+├── lyrics.rs        paroles du titre en cours
+├── history.rs       playlists, albums et artistes écoutés récemment
+├── search_history.rs  recherches récentes
+├── session.rs       dernière session : file, titre et position à reprendre
+├── config.rs        réglages enregistrés
+├── update.rs        mises à jour : vérification et installation (état dans update/)
 ├── auth.rs          import et chiffrement des cookies
+├── error.rs         erreur partagée par les tâches, le lecteur et l'interface
 └── paths.rs         dossier de données (standard ou portable)
+```
+
+Un clic suit toujours le même trajet :
+
+```
+clic → Action → App::apply → Command → thread lecteur → PlayerState → vue
+                    └→ tâche réseau → UiMsg → App::handle_msg
 ```
 
 L'interface n'est qu'une vue : la lecture tourne dans un thread séparé, si bien
