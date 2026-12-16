@@ -60,6 +60,7 @@ impl CoverColors {
         if let Some(color) = cache.get(url) {
             return *color;
         }
+        super::covers::touch(ctx, url);
         let Ok(egui::load::BytesPoll::Ready { bytes, .. }) = ctx.try_load_bytes(url) else {
             // Pas encore téléchargée : egui redessine quand elle arrive.
             return None;

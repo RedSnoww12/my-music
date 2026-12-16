@@ -4,6 +4,7 @@
 pub mod artist;
 pub mod artists;
 pub mod cover_color;
+pub mod covers;
 pub mod hologram;
 pub mod home;
 pub mod kit;
@@ -357,19 +358,16 @@ pub fn rounded_cover(
     let radius = radius.into();
     match url {
         Some(url) => {
-            let image = egui::Image::new(url.to_string());
-            let uv = match image.load_for_size(ui.ctx(), Vec2::splat(size)) {
-                Ok(egui::load::TexturePoll::Ready { texture }) => square_crop(texture.size),
-                _ => square_crop(Vec2::splat(1.0)),
-            };
+            let texture = covers::load(ui.ctx(), url, size);
             let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
             ui.painter().rect_filled(rect, radius, theme::PLACEHOLDER);
-            image
-                .uv(uv)
-                .maintain_aspect_ratio(false)
-                .corner_radius(radius)
-                .show_loading_spinner(false)
-                .paint_at(ui, rect);
+            if let Some(texture) = texture {
+                egui::Image::new(texture)
+                    .uv(square_crop(texture.size))
+                    .maintain_aspect_ratio(false)
+                    .corner_radius(radius)
+                    .paint_at(ui, rect);
+            }
             resp
         }
         None => {

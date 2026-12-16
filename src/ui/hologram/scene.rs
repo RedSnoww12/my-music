@@ -9,7 +9,7 @@ use super::sound::{LINE, RAYS, Sound, WAVE};
 use crate::api::{Track, resize_google_thumb};
 use crate::app::App;
 use crate::ui::cover_color::Pixels;
-use crate::ui::{animate_color, square_crop, theme};
+use crate::ui::{animate_color, covers, square_crop, theme};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureId, Ui, Vec2, pos2, vec2};
 use std::f32::consts::{PI, TAU};
@@ -647,11 +647,8 @@ fn cover_url(t: &Track) -> Option<String> {
 /// Texture de la pochette et zone carrée à montrer ; la miniature de la file
 /// en attendant la grande image.
 fn cover(ctx: &egui::Context, t: &Track) -> Option<(TextureId, Rect)> {
-    let load = |url: String| match egui::Image::new(url).load_for_size(ctx, Vec2::splat(ART)) {
-        Ok(egui::load::TexturePoll::Ready { texture }) => Some((texture.id, square_crop(texture.size))),
-        _ => None,
-    };
-    load(cover_url(t)?).or_else(|| load(t.thumbnail.clone()?))
+    let load = |url: &str| covers::load(ctx, url, ART).map(|t| (t.id, square_crop(t.size)));
+    load(&cover_url(t)?).or_else(|| load(t.thumbnail.as_deref()?))
 }
 
 // ---------------------------------------------------------------------------

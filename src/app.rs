@@ -715,10 +715,6 @@ impl App {
         self.visits += 1;
         self.visit = self.visits;
         self.list_filter.clear();
-        if view != View::NowPlaying {
-            // Libère les pochettes de la vue précédente pour garder peu de RAM.
-            self.ctx.forget_all_images();
-        }
         self.view = view;
     }
 
@@ -738,7 +734,6 @@ impl App {
         if self.view != View::NowPlaying {
             let here = self.page();
             if back { &mut self.forward } else { &mut self.back }.push(here);
-            self.ctx.forget_all_images();
         }
         // Une liste rangée pendant son chargement n'a pas reçu la réponse.
         let mut restored = false;
@@ -1265,6 +1260,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut actions = Vec::new();
         ui::draw(self, ui, &mut actions);
+        ui::covers::trim(ui.ctx());
         for action in actions {
             self.apply(action);
         }
