@@ -173,6 +173,8 @@ pub struct Header<'a> {
     pub kind: &'a str,
     pub meta: String,
     pub tracks: &'a [Track],
+    /// D'autres titres arrivent encore.
+    pub partial: bool,
     /// Page d'artiste : `Some(abonné)`.
     pub follow: Option<bool>,
 }
@@ -252,6 +254,8 @@ pub fn page_header(ui: &mut Ui, h: &Header, actions: &mut Vec<Action>) {
     if kit::icon_btn(ui, icon::SHUFFLE, "Lecture aléatoire", o).clicked() {
         actions.push(Action::PlayShuffled(h.tracks.to_vec()));
     }
+    // Ajouterait seulement le début d'une liste qui charge encore.
+    let o = Btn { enabled: on && !h.partial, ..o };
     if kit::icon_btn(ui, icon::LIST_PLUS, "Ajouter à la file", o).clicked() {
         actions.push(Action::Enqueue(h.tracks.to_vec()));
     }

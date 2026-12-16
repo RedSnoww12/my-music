@@ -12,10 +12,12 @@ use egui::{Ui, vec2};
 pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let liked = app.view == View::Liked;
     let album = matches!(app.view, View::Album(_));
-    let (tracks, loading, error): (&[Track], _, _) = if liked {
-        (&app.liked.tracks, app.liked.loading, app.liked.error.as_ref())
+    let (tracks, loading, partial, error): (&[Track], _, _, _) = if liked {
+        let l = &app.liked;
+        (&l.tracks, l.loading, l.partial_load().is_some(), l.error.as_ref())
     } else {
-        (&app.list.list.tracks, app.list.loading, app.list.error.as_ref())
+        let l = &app.list;
+        (&l.list.tracks, l.loading, l.partial(), l.error.as_ref())
     };
     let l = &app.list.list;
     let item = match &app.view {
@@ -33,8 +35,12 @@ pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions:
         }),
         _ => Collection::Playlist(liked_playlist()),
     };
-    let meta = views::meta_line(if liked { "" } else { item.subtitle() }, tracks);
-    let header = Header { item, kind: if album { "Album" } else { "Playlist" }, meta, tracks, follow: None };
+    let mut meta = views::meta_line(if liked { "" } else { item.subtitle() }, tracks);
+    if partial && !tracks.is_empty() {
+        meta.push_str(" · la suite arrive…");
+    }
+    let kind = if album { "Album" } else { "Playlist" };
+    let header = Header { item, kind, meta, tracks, partial, follow: None };
     let mut filter = app.list_filter.clone();
     let stuck = sticky(head, app.visit, &header, actions);
     head.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

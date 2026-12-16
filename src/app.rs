@@ -28,6 +28,11 @@ pub enum UiMsg {
         save: bool,
     },
     Library(Result<Vec<PlaylistInfo>, Error>),
+    /// Page des titres aimés, pendant leur chargement.
+    LikedPage {
+        load: u64,
+        tracks: Vec<Track>,
+    },
     Liked {
         /// Numéro donné par `Liked::start_load`.
         load: u64,
@@ -43,8 +48,14 @@ pub enum UiMsg {
         id: String,
         result: Result<(ArtistInfo, ArtistPage), Error>,
     },
+    /// Page d'une playlist, pendant son chargement.
+    ListPage {
+        load: u64,
+        tracks: Vec<Track>,
+    },
     List {
-        view: View,
+        /// Valeur de `ListState::load` à la demande.
+        load: u64,
         result: Result<TrackList, Error>,
     },
     Search {
@@ -208,6 +219,37 @@ pub struct ListState {
     pub loading: bool,
     pub error: Option<Error>,
     pub list: TrackList,
+    /// Tous les titres sont là : ils restent affichés pendant une actualisation.
+    complete: bool,
+    /// Numéro du chargement : les réponses plus anciennes sont ignorées.
+    load: u64,
+}
+
+impl ListState {
+    fn empty() -> Self {
+        Self {
+            view: View::Library,
+            loading: false,
+            error: None,
+            list: TrackList::default(),
+            complete: false,
+            load: 0,
+        }
+    }
+
+    /// Liste encore incomplète, en cours de chargement.
+    pub fn partial(&self) -> bool {
+        self.loading && !self.complete
+    }
+}
+
+/// Liste lancée avant la fin de son chargement : la suite ira dans la file.
+struct Rest {
+    /// `View::Liked` ou la liste ouverte.
+    liked: bool,
+    load: u64,
+    /// Titres déjà envoyés au lecteur.
+    from: usize,
 }
 
 /// Page de l'historique de navigation.
@@ -277,6 +319,9 @@ pub struct App {
     /// Numéro de la dernière lecture demandée : une collection qui finit de
     /// charger après une autre demande n'est pas lue.
     play_request: u64,
+    /// Dernier numéro donné à `ListState::load`.
+    list_loads: u64,
+    rest: Option<Rest>,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -350,7 +395,7 @@ impl App {
             artist: None,
             liked: Liked::default(),
             search,
-            list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
+            list: ListState::empty(),
             settings_draft: None,
             toasts: Vec::new(),
             crashes_seen: 0,
@@ -370,6 +415,8 @@ impl App {
             queue_open: false,
             unmuted: 0.5,
             play_request: 0,
+            list_loads: 0,
+            rest: None,
             media,
             _tray: tray,
             hidden: false,
@@ -389,6 +436,15 @@ impl App {
             let _ = tx.send(fut.await);
             ctx.request_repaint();
         });
+    }
+
+    /// Transmet à l'interface chaque page d'une liste dès son arrivée.
+    fn page_sender<F: Fn(Vec<Track>) -> UiMsg + Send>(&self, msg: F) -> impl Fn(&[Track]) + Send + use<F> {
+        let (tx, ctx) = (self.ui_tx.clone(), self.ctx.clone());
+        move |tracks| {
+            let _ = tx.send(msg(tracks.to_vec()));
+            ctx.request_repaint();
+        }
     }
 
     /// Connexion avec les cookies enregistrés, s'il y en a.
@@ -488,7 +544,8 @@ impl App {
     pub fn reload_liked(&mut self) {
         let Some(api) = self.api.clone() else { return };
         let load = self.liked.start_load();
-        self.spawn(async move { UiMsg::Liked { load, result: api.liked_tracks().await } });
+        let on_page = self.page_sender(move |tracks| UiMsg::LikedPage { load, tracks });
+        self.spawn(async move { UiMsg::Liked { load, result: api.liked_tracks(on_page).await } });
     }
 
     fn open_list(&mut self, view: View, title: String, subtitle: String, thumbnail: Option<String>) {
@@ -499,16 +556,17 @@ impl App {
         self.load_list(view, TrackList { title, subtitle, thumbnail, tracks: Vec::new() });
     }
 
-    /// Charge les titres d'une playlist ou d'un album, sans changer de vue.
-    fn load_list(&mut self, view: View, list: TrackList) {
+    /// Charge les titres d'une playlist ou d'un album, sans changer de vue. Si
+    /// la liste est encore en mémoire, elle s'affiche en attendant.
+    fn load_list(&mut self, view: View, header: TrackList) {
         let Some(api) = self.api.clone() else { return };
-        self.stash_list();
-        self.list = ListState { view: view.clone(), loading: true, error: None, list };
-        let header = self.list.list.clone();
+        let load = self.start_list(view.clone(), header);
+        let header = TrackList { tracks: Vec::new(), ..self.list.list.clone() };
+        let on_page = self.page_sender(move |tracks| UiMsg::ListPage { load, tracks });
         self.spawn(async move {
             let result = match &view {
                 View::Playlist(id) => {
-                    api.playlist_tracks(id).await.map(|tracks| TrackList { tracks, ..header })
+                    api.playlist_tracks(id, on_page).await.map(|tracks| TrackList { tracks, ..header })
                 }
                 View::Album(id) => api.album_tracks(id).await.map(|(info, tracks)| TrackList {
                     title: info.title,
@@ -518,14 +576,34 @@ impl App {
                 }),
                 _ => Ok(header),
             };
-            UiMsg::List { view, result }
+            UiMsg::List { load, result }
         });
+    }
+
+    /// Affiche `view` en chargement et renvoie le numéro de ce chargement.
+    fn start_list(&mut self, view: View, header: TrackList) -> u64 {
+        self.stash_list();
+        let known = self.known_list(&view);
+        let complete = known.is_some();
+        self.list_loads += 1;
+        let load = self.list_loads;
+        let list = known.unwrap_or(header);
+        self.list = ListState { view, loading: true, error: None, list, complete, load };
+        load
+    }
+
+    /// Titres de `view` gardés par l'historique, s'ils sont tous là.
+    fn known_list(&self, view: &View) -> Option<TrackList> {
+        let pages = self.back.iter().chain(&self.forward).filter(|p| p.view == *view);
+        let mut lists = pages.filter_map(|p| p.list.as_ref()).filter(|l| l.complete);
+        lists.next().map(|l| l.list.clone())
     }
 
     /// Charge les titres d'une collection puis les lit, sans changer de vue.
     fn play_collection(&mut self, c: Collection) {
         if let Collection::Playlist(p) = &c
             && p.id == api::LIKED_PLAYLIST_ID
+            && self.liked.loaded
             && !self.liked.tracks.is_empty()
         {
             self.play(Some(c), self.liked.tracks.clone(), 0);
@@ -536,7 +614,7 @@ impl App {
         let request = self.play_request;
         self.spawn(async move {
             let result = match &c {
-                Collection::Playlist(p) => api.playlist_tracks(&p.id).await,
+                Collection::Playlist(p) => api.playlist_tracks(&p.id, |_| {}).await,
                 Collection::Album(a) => api.album_tracks(&a.id).await.map(|(_, t)| t),
                 Collection::Artist(a) => api.artist(&a.id).await.map(|(_, page)| page.tracks),
             };
@@ -547,6 +625,7 @@ impl App {
     /// Lance `tracks` à partir de `start`, en retenant d'où ils viennent.
     fn play(&mut self, source: Option<Collection>, tracks: Vec<Track>, start: usize) {
         self.play_request += 1;
+        self.rest = None;
         if let Some(c) = &source {
             if let Collection::Artist(a) = c {
                 self.artists.note_played(&a.id);
@@ -555,6 +634,32 @@ impl App {
         }
         self.player.send(Command::SetSource(source));
         self.player.send(Command::PlayList { tracks, start });
+    }
+
+    /// Lance les titres de la page affichée. Si elle charge encore, la suite
+    /// rejoindra la file.
+    fn play_page(&mut self, tracks: Vec<Track>, start: usize) {
+        let from = tracks.len();
+        self.play(self.current_source(), tracks, start);
+        self.rest = match self.view {
+            View::Liked => self.liked.partial_load().map(|load| Rest { liked: true, load, from }),
+            View::Playlist(_) if self.list.partial() => {
+                Some(Rest { liked: false, load: self.list.load, from })
+            }
+            _ => None,
+        };
+    }
+
+    /// Fin du chargement `load` : met en file les titres arrivés après le
+    /// lancement de la liste, même si la page a été quittée.
+    fn enqueue_rest(&mut self, liked: bool, load: u64, tracks: &[Track]) {
+        let Some(rest) = self.rest.take_if(|r| r.liked == liked && r.load == load) else { return };
+        let Some(tracks) = tracks.get(rest.from..).filter(|t| !t.is_empty()) else { return };
+        self.player.send(Command::Enqueue(tracks.to_vec()));
+        if self.player.state.lock().is_ok_and(|s| s.config.shuffle) {
+            // Mélange la suite avec les titres à venir.
+            self.player.send(Command::SetShuffle(true));
+        }
     }
 
     /// Ajoute `c` aux écoutes récentes (sauf les titres aimés, toujours en raccourci).
@@ -635,6 +740,8 @@ impl App {
             if back { &mut self.forward } else { &mut self.back }.push(here);
             self.ctx.forget_all_images();
         }
+        // Une liste rangée pendant son chargement n'a pas reçu la réponse.
+        let mut restored = false;
         self.view = page.view;
         self.visit = page.visit;
         self.list_filter = page.filter;
@@ -643,6 +750,7 @@ impl App {
                 Some(list) => {
                     self.stash_list();
                     self.list = Rc::unwrap_or_clone(list);
+                    restored = true;
                 }
                 None => self.view = View::Home,
             },
@@ -655,9 +763,9 @@ impl App {
             },
             _ => {}
         }
-        // Page quittée pendant son chargement : sa réponse a été ignorée.
+        // Page quittée pendant son chargement.
         let loading = match &self.view {
-            View::Playlist(_) | View::Album(_) => self.list.loading,
+            View::Playlist(_) | View::Album(_) => restored && self.list.loading,
             View::Artist(_) => self.artist.as_ref().is_some_and(|a| a.loading),
             _ => false,
         };
@@ -669,9 +777,7 @@ impl App {
     /// Range les titres affichés dans la page de l'historique à laquelle ils
     /// appartiennent, avant de les remplacer.
     fn stash_list(&mut self) {
-        let empty =
-            ListState { view: View::Library, loading: false, error: None, list: TrackList::default() };
-        let old = Rc::new(std::mem::replace(&mut self.list, empty));
+        let old = Rc::new(std::mem::replace(&mut self.list, ListState::empty()));
         for p in self.back.iter_mut().chain(&mut self.forward).filter(|p| p.view == old.view) {
             p.list = Some(old.clone());
         }
@@ -751,7 +857,11 @@ impl App {
                     Err(e) => self.report_error("Bibliothèque", e),
                 }
             }
+            UiMsg::LikedPage { load, tracks } => self.liked.add_page(load, tracks),
             UiMsg::Liked { load, result } => {
+                if let Ok(tracks) = &result {
+                    self.enqueue_rest(true, load, tracks);
+                }
                 if let Some(e) = self.liked.finish_load(load, result) {
                     self.report_error("Titres aimés", e);
                 }
@@ -764,14 +874,23 @@ impl App {
                     self.remember(c);
                 }
             }
-            UiMsg::List { view, result } => {
-                if self.list.view != view {
+            UiMsg::ListPage { load, tracks } => {
+                if self.list.load == load && self.list.partial() {
+                    self.list.list.tracks.extend(tracks);
+                }
+            }
+            UiMsg::List { load, result } => {
+                if let Ok(list) = &result {
+                    self.enqueue_rest(false, load, &list.tracks);
+                }
+                if self.list.load != load {
                     return;
                 }
                 self.list.loading = false;
                 match result {
                     Ok(list) => {
                         self.list.list = list;
+                        self.list.complete = true;
                         if let Some(c) = self.current_source() {
                             self.remember(c);
                         }
@@ -779,6 +898,12 @@ impl App {
                     Err(e) => {
                         // La page n'affiche qu'un message court.
                         log::warn!("Titres de la liste : {e}");
+                        // Des titres sont affichés : l'erreur n'a pas de place dans la page.
+                        if !self.list.list.tracks.is_empty() {
+                            let what = if self.list.complete { "pas à jour" } else { "incomplète" };
+                            let msg = format!("Liste {what} : {}", ui::views::load_error_text(&e));
+                            self.toast(ToastKind::Error, msg);
+                        }
                         self.list.error = Some(e);
                     }
                 }
@@ -862,7 +987,7 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         match action {
             Action::Navigate(v) => {
-                if v == View::Liked && self.liked.tracks.is_empty() && !self.liked.loading {
+                if v == View::Liked && !self.liked.loaded && !self.liked.loading {
                     self.reload_liked();
                 }
                 if v == View::Artists && self.artists.followed.is_empty() && !self.artists.loading {
@@ -888,12 +1013,12 @@ impl App {
                 self.open_list(View::Album(a.id.clone()), a.title, a.subtitle, a.thumbnail)
             }
             Action::OpenArtist(a) => self.open_artist(a),
-            Action::PlayList(tracks, start) => self.play(self.current_source(), tracks, start),
+            Action::PlayList(tracks, start) => self.play_page(tracks, start),
             Action::PlayCollection(c) => self.play_collection(c),
             Action::PlayShuffled(tracks) => {
                 self.player.send(Command::SetShuffle(true));
                 let start = rand::random_range(0..tracks.len().max(1));
-                self.play(self.current_source(), tracks, start);
+                self.play_page(tracks, start);
             }
             Action::CopyLink(t) => {
                 self.ctx.copy_text(watch_url(&t.video_id));
@@ -951,6 +1076,9 @@ impl App {
                 if matches!(cmd, Command::Jump(_)) {
                     self.play_request += 1;
                 }
+                if matches!(cmd, Command::ClearQueue) {
+                    self.rest = None;
+                }
                 self.player.send(cmd);
             }
             Action::Search(query) => {
@@ -1002,6 +1130,7 @@ impl App {
                 self.library.clear();
                 self.artist = None;
                 self.liked.clear();
+                self.rest = None;
                 self.history.clear();
                 self.search.history.clear();
                 self.artists.clear();
@@ -1243,16 +1372,6 @@ mod tests {
         let (mut app, _rt) = app();
         let (tx, commands) = crossbeam_channel::unbounded();
         app.player.tx = tx;
-        let track = |id: &str| Track {
-            video_id: id.into(),
-            title: id.into(),
-            artist: String::new(),
-            album: None,
-            duration: None,
-            thumbnail: None,
-            artist_id: None,
-            album_id: None,
-        };
         let newer = [
             Action::PlayList(vec![track("b")], 0),
             Action::PlayShuffled(vec![track("b")]),
@@ -1281,7 +1400,108 @@ mod tests {
         app.navigate(view.clone());
         app.stash_list();
         let list = TrackList { title: id.into(), ..TrackList::default() };
-        app.list = ListState { view, loading: false, error: None, list };
+        app.list = ListState { view, list, complete: true, ..ListState::empty() };
+    }
+
+    fn track(id: &str) -> Track {
+        Track {
+            video_id: id.into(),
+            title: id.into(),
+            artist: String::new(),
+            album: None,
+            duration: None,
+            thumbnail: None,
+            artist_id: None,
+            album_id: None,
+        }
+    }
+
+    fn list(ids: &[&str]) -> TrackList {
+        TrackList { tracks: ids.iter().map(|id| track(id)).collect(), ..TrackList::default() }
+    }
+
+    fn shown(app: &App) -> Vec<&str> {
+        app.list.list.tracks.iter().map(|t| t.video_id.as_str()).collect()
+    }
+
+    /// Ouvre une playlist dont le chargement commence.
+    fn start(app: &mut App, id: &str) -> u64 {
+        let view = View::Playlist(id.into());
+        app.navigate(view.clone());
+        app.start_list(view, TrackList::default())
+    }
+
+    #[test]
+    fn playlist_shows_each_page_and_stays_known() {
+        let (mut app, _rt) = app();
+        let load = start(&mut app, "p");
+        app.handle_msg(UiMsg::ListPage { load, tracks: list(&["a"]).tracks });
+        app.handle_msg(UiMsg::ListPage { load, tracks: list(&["b"]).tracks });
+        assert_eq!(shown(&app), ["a", "b"]);
+        assert!(app.list.partial());
+        app.handle_msg(UiMsg::List { load, result: Ok(list(&["a", "b", "c"])) });
+        assert_eq!(shown(&app), ["a", "b", "c"]);
+
+        // Rouverte : affichée tout de suite, puis remplacée d'un coup.
+        start(&mut app, "q");
+        app.navigate(View::Home);
+        let again = start(&mut app, "p");
+        assert_eq!(shown(&app), ["a", "b", "c"]);
+        app.handle_msg(UiMsg::ListPage { load: again, tracks: list(&["d"]).tracks });
+        app.handle_msg(UiMsg::List { load, result: Ok(list(&["vieux"])) });
+        assert_eq!(shown(&app), ["a", "b", "c"]);
+        app.handle_msg(UiMsg::List { load: again, result: Ok(list(&["d", "a"])) });
+        assert_eq!(shown(&app), ["d", "a"]);
+    }
+
+    #[test]
+    fn interrupted_playlist_is_reported_and_not_kept() {
+        let (mut app, _rt) = app();
+        let load = start(&mut app, "p");
+        app.handle_msg(UiMsg::ListPage { load, tracks: list(&["a"]).tracks });
+        app.handle_msg(UiMsg::List { load, result: Err(Error::other("hors ligne")) });
+        assert_eq!(shown(&app), ["a"]);
+        assert!(app.toasts[0].text.starts_with("Liste incomplète"));
+        start(&mut app, "q");
+        start(&mut app, "p");
+        assert!(shown(&app).is_empty());
+    }
+
+    #[test]
+    fn rest_of_a_playlist_started_early_joins_the_queue() {
+        let (mut app, _rt) = app();
+        let (tx, commands) = crossbeam_channel::unbounded();
+        app.player.tx = tx;
+        let queued = || -> Vec<String> {
+            let tracks = commands.try_iter().filter_map(|c| match c {
+                Command::Enqueue(t) => Some(t),
+                _ => None,
+            });
+            tracks.flatten().map(|t| t.video_id).collect()
+        };
+        let all = || Ok(list(&["a", "b", "c"]));
+        let play = |app: &mut App| {
+            let load = start(app, "p");
+            app.handle_msg(UiMsg::ListPage { load, tracks: list(&["a"]).tracks });
+            app.apply(Action::PlayList(app.list.list.tracks.clone(), 0));
+            load
+        };
+
+        // Même si la page a été quittée entre-temps.
+        let load = play(&mut app);
+        start(&mut app, "q");
+        app.handle_msg(UiMsg::List { load, result: all() });
+        assert_eq!(queued(), ["b", "c"]);
+
+        // Pas si autre chose a été lancé, ou si la file a été vidée.
+        for action in [Action::PlayList(vec![track("z")], 0), Action::Player(Command::ClearQueue)] {
+            app.navigate(View::Home);
+            let load = play(&mut app);
+            app.navigate(View::Search);
+            app.apply(action);
+            app.handle_msg(UiMsg::List { load, result: all() });
+            assert!(queued().is_empty());
+        }
     }
 
     #[test]
