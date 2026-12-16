@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.13.0](https://github.com/RedSnoww12/my-music/compare/v1.12.0...v1.13.0) (2026-12-16)
+
+
+### ✨ Nouveautés
+
+* **discord:** afficher le titre en cours sur Discord (Rich Presence) ([#175](https://github.com/RedSnoww12/my-music/issues/175)) ([fd735c1](https://github.com/RedSnoww12/my-music/commit/fd735c1c8b456799b8ce2026dafcb5a144e32df7f26ef22728b5d66e5b6fac31))
+
+
+### 🐛 Corrections
+
+* **ui:** retirer le rappel « glisse pour changer de morceau » ([#173](https://github.com/RedSnoww12/my-music/issues/173)) ([e673724](https://github.com/RedSnoww12/my-music/commit/e67372473605cf657ede5c64af200c63fc23e44e9aafa6205b35a0af61703d99))
+
 ## [1.12.0](https://github.com/RedSnoww12/my-music/compare/v1.11.0...v1.12.0) (2026-12-16)
 
 
