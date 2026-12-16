@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Application « My Music » du portail développeur de Discord : son nom
 /// s'affiche dans « Écoute My Music ».
-const CLIENT_ID: &str = "";
+const CLIENT_ID: &str = "1582820753441816679";
 
 /// Opcodes du protocole IPC.
 const OP_HANDSHAKE: u32 = 0;
@@ -349,6 +349,14 @@ mod tests {
         let a = activity(&MediaUpdate { title: long.clone(), artist: long, ..update() }, 0).unwrap();
         assert_eq!(a["details"].as_str().unwrap().chars().count(), 128);
         assert_eq!(a["state"].as_str().unwrap().chars().count(), 128);
+    }
+
+    /// Discord doit être lancé : la présence s'affiche jusqu'à la fin du test.
+    #[test]
+    #[ignore]
+    fn real_discord_accepts_the_activity() {
+        let mut ipc = connect().expect("Discord lancé et identifiant accepté");
+        ipc.set_activity(activity(&update(), unix_ms()).unwrap()).unwrap();
     }
 
     #[test]
