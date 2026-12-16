@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.1](https://github.com/RedSnoww12/my-music/compare/v1.10.0...v1.10.1) (2026-12-16)
+
+
+### 🐛 Corrections
+
+* ignorer une playlist chargée après une autre lecture ([#159](https://github.com/RedSnoww12/my-music/issues/159)) ([470061a](https://github.com/RedSnoww12/my-music/commit/470061a51a29692712e991dfdd9696671d3a827d31e30984eebf3eadf81a7ff5)), closes [#131](https://github.com/RedSnoww12/my-music/issues/131)
+
+
+### ⚡ Performances
+
+* **player:** moins redessiner l'interface pendant la lecture ([#161](https://github.com/RedSnoww12/my-music/issues/161)) ([9ce1c92](https://github.com/RedSnoww12/my-music/commit/9ce1c92b98e5ea8ee9bbdb3e1396782beefe9133d2936d9f190b2618dd881a51)), closes [#106](https://github.com/RedSnoww12/my-music/issues/106)
+
 ## [1.10.0](https://github.com/RedSnoww12/my-music/compare/v1.9.0...v1.10.0) (2026-12-15)
 
 
