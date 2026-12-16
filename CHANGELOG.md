@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.11.0](https://github.com/RedSnoww12/my-music/compare/v1.10.2...v1.11.0) (2026-12-16)
+
+
+### ✨ Nouveautés
+
+* afficher les playlists au fil du chargement ([#167](https://github.com/RedSnoww12/my-music/issues/167)) ([9d4d964](https://github.com/RedSnoww12/my-music/commit/9d4d96472f09a996846972cf1bae6dc2f0d798146c336b363fae118432373d30)), closes [#104](https://github.com/RedSnoww12/my-music/issues/104)
+* **ui:** compléter le clavier et les lecteurs d'écran ([#169](https://github.com/RedSnoww12/my-music/issues/169)) ([9b64bbc](https://github.com/RedSnoww12/my-music/commit/9b64bbc06b0120acf5261cef711f0894ba98ecaa481569e367e908d2074d7a03)), closes [#113](https://github.com/RedSnoww12/my-music/issues/113)
+
+
+### 🐛 Corrections
+
+* **player:** prévenir si le lecteur s'arrête ([#166](https://github.com/RedSnoww12/my-music/issues/166)) ([1e15263](https://github.com/RedSnoww12/my-music/commit/1e15263fac7a895e4666970d69cce138ec088ccad5b1656ea4294d8a1f25d620)), closes [#137](https://github.com/RedSnoww12/my-music/issues/137)
+
+
+### ⚡ Performances
+
+* **ui:** garder les pochettes en mémoire entre les pages ([#168](https://github.com/RedSnoww12/my-music/issues/168)) ([34fc835](https://github.com/RedSnoww12/my-music/commit/34fc8351ee2fc22b58c10ced808dafa20abd6752b772fe8bd13e045675bcc00e)), closes [#102](https://github.com/RedSnoww12/my-music/issues/102)
+
 ## [1.10.2](https://github.com/RedSnoww12/my-music/compare/v1.10.1...v1.10.2) (2026-12-16)
 
 
