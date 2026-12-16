@@ -25,6 +25,7 @@ mod player;
 mod search;
 mod search_history;
 mod session;
+mod signin;
 mod stream;
 mod ui;
 mod update;
@@ -33,6 +34,9 @@ use std::sync::Arc;
 
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,my_music=info")).init();
+    if signin::run_if_requested() {
+        return Ok(());
+    }
 
     let data_dir = paths::data_dir();
     let config = config::Config::load(&data_dir);

@@ -11,6 +11,7 @@ use crate::liked::Liked;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::search::Search;
+use crate::signin;
 use crate::update::Updates;
 use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
@@ -27,6 +28,8 @@ pub enum UiMsg {
         cookie: String,
         save: bool,
     },
+    /// Fenêtre Google refermée : les cookies, ou `None` si la connexion est abandonnée.
+    GoogleSignIn(anyhow::Result<Option<String>>),
     Library(Result<Vec<PlaylistInfo>, Error>),
     /// Page des titres aimés, pendant leur chargement.
     LikedPage {
@@ -161,9 +164,13 @@ pub enum Action {
     /// « Effacer l'historique » des recherches.
     ClearSearches,
     Login(String),
+    /// « Se connecter avec Google » : ouvre la fenêtre de connexion.
+    GoogleSignIn,
+    /// Montre ou cache l'import des cookies.
+    ToggleCookieImport,
     /// « Réessayer » : se connecte avec les cookies enregistrés.
     Reconnect,
-    /// « Utiliser d'autres cookies » : montre le formulaire de connexion.
+    /// « Se connecter autrement » : montre le formulaire de connexion.
     ShowLoginForm,
     ImportCookieFile,
     Logout,
@@ -196,6 +203,13 @@ pub struct LoginState {
     /// Des cookies sont enregistrés et YouTube ne les a pas refusés : on propose
     /// de réessayer au lieu de demander une nouvelle connexion.
     pub reconnect: bool,
+    /// La fenêtre de connexion de Google est ouverte (`busy` l'est aussi).
+    pub google: bool,
+    /// L'import des cookies est déplié : seule méthode là où la fenêtre n'existe pas.
+    pub manual: bool,
+    /// Connexion Google faite, pas encore vérifiée : si le réseau coupe à ce
+    /// moment-là, « Réessayer » la reprend sans rouvrir la fenêtre.
+    unverified: Option<String>,
 }
 
 /// Genre d'une notification : donne son icône et sa couleur.
@@ -388,7 +402,15 @@ impl App {
             ui_rx,
             ctx,
             view: View::Login,
-            login: LoginState { input: String::new(), busy: false, error: None, reconnect: false },
+            login: LoginState {
+                input: String::new(),
+                busy: false,
+                error: None,
+                reconnect: false,
+                google: false,
+                manual: !signin::AVAILABLE,
+                unverified: None,
+            },
             library: Vec::new(),
             library_loading: false,
             artists,
@@ -473,6 +495,17 @@ impl App {
             let result = Api::connect(&cookie).await;
             UiMsg::Connected { result, cookie, save }
         });
+    }
+
+    fn google_sign_in(&mut self) {
+        if self.login.busy {
+            return;
+        }
+        self.login.busy = true;
+        self.login.google = true;
+        self.login.error = None;
+        let dir = self.data_dir.clone();
+        self.spawn(async move { UiMsg::GoogleSignIn(signin::sign_in(&dir).await) });
     }
 
     /// Demande à GitHub la dernière version publiée. Au démarrage (`manual`
@@ -828,6 +861,7 @@ impl App {
                         }
                         self.login.input.clear();
                         self.login.reconnect = false;
+                        self.login.unverified = None;
                         self.api = Some(api.clone());
                         self.player.send(Command::SetApi(Some((api, cookie))));
                         self.reload_library();
@@ -839,9 +873,27 @@ impl App {
                     Err(e) => {
                         if e.is_session_expired() {
                             self.login.reconnect = false;
+                            self.login.unverified = None;
                         }
                         self.login.error = Some(friendly_login_error(&e));
                         self.view = View::Login;
+                    }
+                }
+            }
+            UiMsg::GoogleSignIn(result) => {
+                self.login.google = false;
+                self.login.busy = false;
+                match result {
+                    Ok(Some(cookie)) => {
+                        self.login.unverified = Some(cookie.clone());
+                        self.login.reconnect = true;
+                        self.connect(cookie, true);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        log::warn!("Connexion avec Google : {e:#}");
+                        self.login.error = Some(SIGN_IN_WINDOW_ERROR.into());
+                        self.login.manual = true;
                     }
                 }
             }
@@ -1102,9 +1154,15 @@ impl App {
                 Ok(cookie) => self.connect(cookie, true),
                 Err(e) => self.login.error = Some(format!("{e:#}")),
             },
-            Action::Reconnect => self.reconnect(),
+            Action::GoogleSignIn => self.google_sign_in(),
+            Action::ToggleCookieImport => self.login.manual = !self.login.manual,
+            Action::Reconnect => match self.login.unverified.clone() {
+                Some(cookie) => self.connect(cookie, true),
+                None => self.reconnect(),
+            },
             Action::ShowLoginForm => {
                 self.login.reconnect = false;
+                self.login.unverified = None;
                 self.login.error = None;
             }
             Action::ImportCookieFile => {
@@ -1209,8 +1267,14 @@ fn watch_url(video_id: &str) -> String {
 const KEYRING_ERROR: &str = "Le trousseau du système n'a pas répondu. Tes cookies sont gardés : \
                              réessaie dans un instant.";
 
+const SIGN_IN_WINDOW_ERROR: &str = "La fenêtre de connexion n'a pas pu s'ouvrir (WebView2 est peut-être \
+                                    absent). Réessaie, ou importe tes cookies.";
+
 fn friendly_login_error(e: &Error) -> String {
     match e {
+        Error::SessionExpired(_) if signin::AVAILABLE => {
+            "Session expirée : YouTube ne te reconnaît plus. Connecte-toi à nouveau.".into()
+        }
         Error::SessionExpired(_) => "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à \
                                      nouveau depuis une fenêtre de navigation privée, puis ferme-la tout de \
                                      suite (étapes ci-dessus)."
@@ -1320,6 +1384,38 @@ mod tests {
         app.login.reconnect = true;
         app.apply(Action::Reconnect);
         assert!(!app.login.reconnect && !app.login.busy);
+    }
+
+    #[test]
+    fn google_sign_in_result_is_applied() {
+        let (mut app, _rt) = app();
+        let opened = |app: &mut App| (app.login.busy, app.login.google) = (true, true);
+
+        // Fenêtre fermée avant la fin : retour au formulaire, sans erreur.
+        opened(&mut app);
+        app.handle_msg(UiMsg::GoogleSignIn(Ok(None)));
+        assert!(!app.login.busy && !app.login.google && app.login.error.is_none());
+
+        // Connexion faite : l'app vérifie ces cookies auprès de YouTube.
+        opened(&mut app);
+        app.handle_msg(UiMsg::GoogleSignIn(Ok(Some("SAPISID=faux; LOGIN_INFO=faux".into()))));
+        assert!(app.login.busy && !app.login.google && app.login.error.is_none());
+
+        // Réseau coupé à ce moment-là : « Réessayer » reprend cette connexion…
+        connection_failed(&mut app, Error::other("hors ligne"));
+        assert!(app.login.reconnect && !app.login.busy);
+        app.apply(Action::Reconnect);
+        assert!(app.login.reconnect && app.login.busy);
+        // … sauf si YouTube la refuse.
+        connection_failed(&mut app, Error::SessionExpired("401".into()));
+        assert!(!app.login.reconnect && app.login.unverified.is_none());
+
+        // Fenêtre impossible à ouvrir : l'import des cookies est proposé.
+        opened(&mut app);
+        app.login.manual = false;
+        app.handle_msg(UiMsg::GoogleSignIn(Err(anyhow::anyhow!("détail technique"))));
+        assert!(!app.login.busy && app.login.manual);
+        assert_eq!(app.login.error.as_deref(), Some(SIGN_IN_WINDOW_ERROR));
     }
 
     #[test]
@@ -1610,6 +1706,10 @@ mod tests {
             let missing = unnamed(&mut app, view);
             assert!(missing.is_empty(), "{:?} : {missing:#?}", app.view);
         }
+        // Import des cookies déplié (Windows) : d'autres champs et boutons.
+        app.login.manual = true;
+        let missing = unnamed(&mut app, View::Login);
+        assert!(missing.is_empty(), "import des cookies : {missing:#?}");
     }
 
     #[test]
