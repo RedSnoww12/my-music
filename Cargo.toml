@@ -25,7 +25,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ytmapi-rs = { version = "0.4", default-features = false, features = ["rustls", "reqwest", "simplified-queries"] }
 rusty_ytdl = { package = "youtui-vendored-rusty_ytdl", version = "=0.7.4-youtui-vendored.4", default-features = false, features = ["rustls"] }
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
 futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip"] }
 serde = { version = "1", features = ["derive"] }
