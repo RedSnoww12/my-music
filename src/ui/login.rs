@@ -4,8 +4,7 @@
 use super::kit;
 use super::theme::{self, icon, size, weight};
 use super::widgets::{self, Kind};
-use crate::app::{Action, App};
-use crate::signin;
+use crate::app::{Action, App, Busy};
 use egui::{Align2, Color32, FontId, RichText, Sense, Ui, vec2};
 
 /// Largeur de la colonne centrale.
@@ -15,7 +14,7 @@ const GLOW: Color32 = Color32::from_rgb(58, 40, 120);
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     super::paint_content_background(ui.painter(), ui.max_rect(), GLOW, 520.0);
-    if app.login.reconnect {
+    if app.login.busy == Some(Busy::Connecting) || app.login.can_retry() {
         reconnect(app, ui, actions);
         return;
     }
@@ -35,10 +34,13 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     .inner_margin(egui::Margin::same(24))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        if signin::AVAILABLE {
+                        if app.login.google {
                             google(app, ui, actions);
                         }
                         if app.login.manual {
+                            if app.login.google {
+                                ui.add_space(16.0);
+                            }
                             steps(ui);
                             ui.add_space(22.0);
                             form(app, ui, actions);
@@ -56,10 +58,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     });
 }
 
-/// Cookies enregistrés, mais YouTube Music ou le trousseau n'a pas (encore) répondu.
+/// YouTube Music ou le trousseau n'a pas (encore) répondu.
 fn reconnect(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(ui.available_height() * 0.2);
-    if app.login.busy {
+    if app.login.busy.is_some() {
         kit::empty_state(ui, icon::MUSIC_NOTES, "Connexion…", "", None);
         return;
     }
@@ -100,14 +102,13 @@ fn header(ui: &mut Ui) {
 /// Connexion dans une fenêtre Google, et accès à l'import des cookies.
 fn google(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     let width = Some(ui.available_width());
-    let busy = app.login.busy;
+    let busy = app.login.busy.is_some();
     let label = if busy { "Connexion…" } else { "Se connecter avec Google" };
-    let icon = Some(icon::SIGN_IN);
-    if widgets::button_sized(ui, Kind::Primary, icon, label, !busy, width).clicked() {
+    if widgets::button_sized(ui, Kind::Primary, Some(icon::SIGN_IN), label, !busy, width).clicked() {
         actions.push(Action::GoogleSignIn);
     }
     ui.add_space(8.0);
-    ui.label(muted(if app.login.google {
+    ui.label(muted(if busy {
         "Termine la connexion dans la fenêtre qui vient de s'ouvrir. Ferme-la pour annuler."
     } else {
         "La page de Google s'ouvre dans une fenêtre. Ton mot de passe n'est ni lu ni gardé par l'app."
@@ -117,9 +118,6 @@ fn google(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
         if app.login.manual { "Cacher l'import des cookies" } else { "Importer des cookies à la place" };
     if widgets::button_sized(ui, Kind::Ghost, None, label, !busy, width).clicked() {
         actions.push(Action::ToggleCookieImport);
-    }
-    if app.login.manual {
-        ui.add_space(16.0);
     }
 }
 
@@ -178,7 +176,7 @@ fn step(ui: &mut Ui, n: u8, title: &str, body: impl FnOnce(&mut Ui)) {
 fn form(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing.y = 12.0;
     let width = ui.available_width();
-    let busy = app.login.busy;
+    let busy = app.login.busy.is_some();
     if widgets::button_sized(
         ui,
         Kind::Primary,
@@ -221,8 +219,7 @@ fn form(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         });
 
     let can = !busy && !app.login.input.trim().is_empty();
-    let label = if busy { "Connexion…" } else { "Se connecter" };
-    if widgets::button_sized(ui, Kind::Outline, None, label, can, Some(width)).clicked() {
+    if widgets::button_sized(ui, Kind::Outline, None, "Se connecter", can, Some(width)).clicked() {
         actions.push(Action::Login(app.login.input.clone()));
     }
 }

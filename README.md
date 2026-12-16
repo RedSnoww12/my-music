@@ -188,7 +188,7 @@ GitHub Actions à chaque nouvelle version (voir [Versions](#-versions)).
 ```
 src/
 ├── main.rs          démarrage : runtime tokio + fenêtre eframe (glow)
-├── app.rs           état de l'interface, navigation, messages
+├── app.rs           état de l'interface, navigation, messages (connexion dans app/)
 ├── ui/              vues egui : un fichier par écran, thème, composants
 ├── api/             YouTube Music (InnerTube via ytmapi-rs) → nos modèles
 ├── stream.rs        récupération de l'audio (yt-dlp, secours Rust)
