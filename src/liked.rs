@@ -19,13 +19,14 @@ struct Change {
 
 #[derive(Default)]
 pub struct Liked {
-    /// Le plus récent d'abord. Vide tant que la liste n'a pas été chargée.
+    /// Le plus récent d'abord. Se remplit au fil du premier chargement.
     pub tracks: Vec<Track>,
     pub ids: HashSet<String>,
     pub loading: bool,
     /// Échec du dernier chargement.
     pub error: Option<Error>,
-    loaded: bool,
+    /// La liste est complète : elle a été chargée en entier au moins une fois.
+    pub loaded: bool,
     /// Numéro du dernier chargement demandé : les réponses plus anciennes sont ignorées.
     load: u64,
     last_change: u64,
@@ -39,9 +40,28 @@ impl Liked {
         self.loading = true;
         self.error = None;
         self.load += 1;
+        if !self.loaded {
+            self.tracks.clear();
+        }
         // Les changements confirmés seront dans la réponse.
         self.changes.retain(|c| c.pending);
         self.load
+    }
+
+    /// Ajoute une page du premier chargement. Une liste déjà complète reste
+    /// affichée telle quelle jusqu'à `finish_load`.
+    pub fn add_page(&mut self, load: u64, tracks: Vec<Track>) {
+        if load != self.load || !self.loading || self.loaded {
+            return;
+        }
+        let removed = |id: &str| self.changes.iter().any(|c| !c.liked && c.track.video_id == id);
+        self.ids.extend(tracks.iter().map(|t| t.video_id.clone()).filter(|id| !removed(id)));
+        self.tracks.extend(tracks);
+    }
+
+    /// Chargement de la liste encore incomplète, s'il y en a un.
+    pub fn partial_load(&self) -> Option<u64> {
+        (self.loading && !self.loaded).then_some(self.load)
     }
 
     /// Applique la liste reçue. Renvoie l'erreur à signaler, s'il y en a une.
@@ -250,6 +270,37 @@ mod tests {
         liked.settle(id, true);
         liked.finish_load(load, Ok(tracks(&["b"])));
         assert_list(&liked, &["a", "b"]);
+    }
+
+    #[test]
+    fn first_load_fills_the_list_page_by_page() {
+        let mut liked = Liked::default();
+        let load = liked.start_load();
+        liked.add_page(load, tracks(&["a", "b"]));
+        assert_list(&liked, &["a", "b"]);
+        // Le cœur retiré le reste quand la page de ce titre arrive.
+        let remove = liked.set(track("c"), false).unwrap();
+        liked.settle(remove, true);
+        liked.add_page(load, tracks(&["c"]));
+        assert!(!liked.ids.contains("c"));
+        liked.finish_load(load, Ok(tracks(&["a", "b", "c"])));
+        assert_list(&liked, &["a", "b"]);
+        // Actualisation : la liste complète reste affichée.
+        let load = liked.start_load();
+        liked.add_page(load, tracks(&["x"]));
+        assert_list(&liked, &["a", "b"]);
+    }
+
+    #[test]
+    fn interrupted_first_load_starts_again_from_nothing() {
+        let mut liked = Liked::default();
+        let load = liked.start_load();
+        liked.add_page(load, tracks(&["a"]));
+        assert!(liked.finish_load(load, Err(Error::other("hors ligne"))).is_some());
+        assert_list(&liked, &["a"]);
+        let load = liked.start_load();
+        liked.add_page(load, tracks(&["a", "b"]));
+        assert_eq!(liked.tracks, tracks(&["a", "b"]));
     }
 
     #[test]

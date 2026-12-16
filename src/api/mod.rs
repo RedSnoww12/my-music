@@ -83,7 +83,8 @@ impl Api {
         Ok(out)
     }
 
-    pub async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
+    /// Titres d'une playlist. `on_page` reçoit chaque page dès son arrivée.
+    pub async fn playlist_tracks(&self, playlist_id: &str, on_page: impl Fn(&[Track])) -> Result<Vec<Track>> {
         // L'API « browse » attend l'identifiant préfixé par « VL » (ex. VLLM).
         let browse_id =
             if playlist_id.starts_with("VL") { playlist_id.to_string() } else { format!("VL{playlist_id}") };
@@ -91,6 +92,7 @@ impl Api {
         let mut out = Vec::new();
         let mut pages = self.yt.stream(&query).take(MAX_PAGES).boxed();
         while let Some(page) = pages.next().await {
+            let seen = out.len();
             for item in page? {
                 match item {
                     PlaylistItem::Song(s) if s.is_available => out.push(Track {
@@ -116,12 +118,13 @@ impl Api {
                     _ => {}
                 }
             }
+            on_page(&out[seen..]);
         }
         Ok(out)
     }
 
-    pub async fn liked_tracks(&self) -> Result<Vec<Track>> {
-        self.playlist_tracks(LIKED_PLAYLIST_ID).await
+    pub async fn liked_tracks(&self, on_page: impl Fn(&[Track])) -> Result<Vec<Track>> {
+        self.playlist_tracks(LIKED_PLAYLIST_ID, on_page).await
     }
 
     /// Artistes auxquels le compte est abonné.
@@ -151,7 +154,7 @@ impl Api {
         let releases = artist.top_releases;
         let tracks = match releases.songs {
             Some(songs) => self
-                .playlist_tracks(songs.browse_id.get_raw())
+                .playlist_tracks(songs.browse_id.get_raw(), |_| {})
                 .await
                 .map_err(|e| e.context("titres de l'artiste"))?,
             None => Vec::new(),

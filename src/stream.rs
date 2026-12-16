@@ -438,7 +438,7 @@ mod tests {
                 Ok(p) => println!("PLAYLISTS : {} trouvées", p.len()),
                 Err(e) => println!("PLAYLISTS : échec ({e:#})"),
             }
-            match api.liked_tracks().await {
+            match api.liked_tracks(|_| {}).await {
                 Ok(t) => println!("TITRES AIMÉS : {}", t.len()),
                 Err(e) => println!("TITRES AIMÉS : échec ({e:#})"),
             }
