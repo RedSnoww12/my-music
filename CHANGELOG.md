@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/RedSnoww12/my-music/compare/v1.11.0...v1.12.0) (2026-12-16)
+
+
+### ✨ Nouveautés
+
+* **auth:** se connecter avec Google dans une fenêtre (Windows) ([#171](https://github.com/RedSnoww12/my-music/issues/171)) ([39bdea8](https://github.com/RedSnoww12/my-music/commit/39bdea8e08a622aa09dcf1b48f49373bf59fea029b4aad7b9f760e6c33fff854))
+
 ## [1.11.0](https://github.com/RedSnoww12/my-music/compare/v1.10.2...v1.11.0) (2026-12-16)
 
 
