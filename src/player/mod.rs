@@ -128,6 +128,7 @@ pub type SharedState = Arc<Mutex<PlayerState>>;
 /// Informations envoyées aux contrôles média du système (SMTC, MPRIS, macOS).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaUpdate {
+    pub video_id: String,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -975,6 +976,7 @@ impl Controller {
 
         let track = self.queue.current();
         let update = MediaUpdate {
+            video_id: track.map(|t| t.video_id.clone()).unwrap_or_default(),
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist.clone()).unwrap_or_default(),
             album: track.and_then(|t| t.album.clone()).unwrap_or_default(),

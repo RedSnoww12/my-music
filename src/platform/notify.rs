@@ -174,6 +174,7 @@ mod tests {
 
     fn update(title: &str, playing: bool) -> MediaUpdate {
         MediaUpdate {
+            video_id: String::new(),
             title: title.into(),
             artist: "Artiste".into(),
             album: String::new(),
