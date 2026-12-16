@@ -73,6 +73,8 @@ pub enum UiMsg {
     },
     /// Titres d'une collection lancée depuis sa carte (bouton ▶).
     PlayTracks {
+        /// Valeur de `App::play_request` à la demande.
+        request: u64,
         collection: Collection,
         result: Result<Vec<Track>, Error>,
     },
@@ -270,6 +272,9 @@ pub struct App {
     pub queue_open: bool,
     /// Volume à rendre quand on rétablit le son.
     unmuted: f32,
+    /// Numéro de la dernière lecture demandée : une collection qui finit de
+    /// charger après une autre demande n'est pas lue.
+    play_request: u64,
     media: Option<MediaKeys>,
     _tray: Option<Tray>,
     hidden: bool,
@@ -361,6 +366,7 @@ impl App {
             visits: 0,
             queue_open: false,
             unmuted: 0.5,
+            play_request: 0,
             media,
             _tray: tray,
             hidden: false,
@@ -523,18 +529,21 @@ impl App {
             return;
         }
         let Some(api) = self.api.clone() else { return };
+        self.play_request += 1;
+        let request = self.play_request;
         self.spawn(async move {
             let result = match &c {
                 Collection::Playlist(p) => api.playlist_tracks(&p.id).await,
                 Collection::Album(a) => api.album_tracks(&a.id).await.map(|(_, t)| t),
                 Collection::Artist(a) => api.artist(&a.id).await.map(|(_, page)| page.tracks),
             };
-            UiMsg::PlayTracks { collection: c, result }
+            UiMsg::PlayTracks { request, collection: c, result }
         });
     }
 
     /// Lance `tracks` à partir de `start`, en retenant d'où ils viennent.
     fn play(&mut self, source: Option<Collection>, tracks: Vec<Track>, start: usize) {
+        self.play_request += 1;
         if let Some(c) = &source {
             if let Collection::Artist(a) = c {
                 self.artists.note_played(&a.id);
@@ -780,7 +789,9 @@ impl App {
                     self.player.send(Command::QuitAndRun(relaunch));
                 }
             }
-            UiMsg::PlayTracks { collection, result } => match result {
+            // Autre chose a été lancé entre-temps : la dernière action gagne.
+            UiMsg::PlayTracks { request, .. } if request != self.play_request => {}
+            UiMsg::PlayTracks { collection, result, .. } => match result {
                 Ok(tracks) if !tracks.is_empty() => self.play(Some(collection), tracks, 0),
                 Ok(_) => {
                     self.toast(ToastKind::Info, format!("« {} » ne contient aucun titre", collection.title()))
@@ -923,7 +934,12 @@ impl App {
                     }
                 });
             }
-            Action::Player(cmd) => self.player.send(cmd),
+            Action::Player(cmd) => {
+                if matches!(cmd, Command::Jump(_)) {
+                    self.play_request += 1;
+                }
+                self.player.send(cmd);
+            }
             Action::Search(query) => {
                 let query = query.trim().to_string();
                 let Some(api) = self.api.clone() else { return };
@@ -1184,6 +1200,49 @@ mod tests {
         app.reconnect_with(locked());
         app.reconnect_with(Ok(None));
         assert!(!app.login.reconnect && !app.login.busy && app.login.error.is_none());
+    }
+
+    /// Fin du chargement d'une collection lancée sous le numéro `request`.
+    fn collection_loaded(app: &mut App, request: u64, result: Result<Vec<Track>, Error>) {
+        let collection = Collection::Playlist(liked_playlist());
+        app.handle_msg(UiMsg::PlayTracks { request, collection, result });
+    }
+
+    #[test]
+    fn late_collection_does_not_replace_a_newer_choice() {
+        let (mut app, _rt) = app();
+        let (tx, commands) = crossbeam_channel::unbounded();
+        app.player.tx = tx;
+        let track = |id: &str| Track {
+            video_id: id.into(),
+            title: id.into(),
+            artist: String::new(),
+            album: None,
+            duration: None,
+            thumbnail: None,
+            artist_id: None,
+            album_id: None,
+        };
+        let newer = [
+            Action::PlayList(vec![track("b")], 0),
+            Action::PlayShuffled(vec![track("b")]),
+            Action::Player(Command::Jump(0)),
+        ];
+        for action in newer {
+            let request = app.play_request;
+            app.apply(action);
+            while commands.try_recv().is_ok() {}
+            collection_loaded(&mut app, request, Ok(vec![track("a")]));
+            collection_loaded(&mut app, request, Err(Error::other("hors ligne")));
+            assert!(commands.is_empty() && app.toasts.is_empty(), "réponse dépassée");
+        }
+
+        // Le volume ou la pause ne changent pas ce qui a été demandé.
+        let request = app.play_request;
+        app.apply(Action::Player(Command::Toggle));
+        while commands.try_recv().is_ok() {}
+        collection_loaded(&mut app, request, Ok(vec![track("a")]));
+        assert!(commands.try_iter().any(|c| matches!(c, Command::PlayList { .. })));
     }
 
     /// Ouvre une playlist déjà chargée, comme le ferait `open_list`.
