@@ -659,7 +659,8 @@ impl Controller {
             self.on_track_end();
             self.publish();
         } else if self.playback == Playback::Playing || self.sleep.is_active() {
-            self.publish();
+            // Seul le temps avance : l'interface se redessine à son rythme.
+            self.update_state();
         }
         if let Some(t) = self.config_dirty
             && t.elapsed() > Duration::from_secs(2)
@@ -961,8 +962,15 @@ impl Controller {
         }
     }
 
-    /// Publie l'état pour l'interface et les contrôles média.
+    /// Publie l'état et réveille l'interface, en dernier : sur macOS, c'est elle
+    /// qui transmet les infos aux contrôles média.
     fn publish(&mut self) {
+        self.update_state();
+        (self.notify)();
+    }
+
+    /// Met à jour l'état lu par l'interface et les contrôles média, sans la réveiller.
+    fn update_state(&mut self) {
         let playing = self.playback == Playback::Playing;
         let position = self.position();
         {
@@ -985,7 +993,6 @@ impl Controller {
             let track_left = self.duration.map(|d| d.saturating_sub(position));
             s.sleep = self.sleep.status(Instant::now(), track_left);
         }
-        (self.notify)();
 
         let track = self.queue.current();
         let update = MediaUpdate {
@@ -1201,6 +1208,32 @@ mod tests {
         h.handle(Command::SetSleepTimer(None));
         h.publish();
         assert_eq!(h.state.lock().unwrap().sleep, None);
+    }
+
+    #[test]
+    fn passing_time_does_not_wake_the_interface() {
+        let mut h = harness();
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = wakes.clone();
+        h.notify = Box::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        play_list(&mut h, &["a", "b"]);
+        h.player.append(rodio::source::Zero::new(
+            std::num::NonZero::new(2).unwrap(),
+            std::num::NonZero::new(44_100).unwrap(),
+        ));
+        h.playback = Playback::Playing;
+        for _ in 0..5 {
+            h.tick();
+        }
+        assert!(h.state.lock().unwrap().playing, "état tenu à jour");
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 0);
+        // Fin du titre : le suivant doit s'afficher tout de suite.
+        h.player = rodio::Player::new().0;
+        h.tick();
+        assert_eq!(current_id(&h), Some("b"));
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]
