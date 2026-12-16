@@ -225,7 +225,7 @@ fn ytdlp_args(
         args.push("--cookies".into());
         args.push(file.into());
     }
-    args.push(format!("https://music.youtube.com/watch?v={video_id}").into());
+    args.push(crate::api::watch_url(video_id).into());
     args
 }
 

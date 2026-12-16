@@ -146,6 +146,11 @@ pub fn small_thumbnail<'a>(thumbs: impl IntoIterator<Item = (&'a str, u64)>) -> 
     Some(resize_google_thumb(url, 120))
 }
 
+/// Lien vers un titre sur YouTube Music.
+pub fn watch_url(video_id: &str) -> String {
+    format!("https://music.youtube.com/watch?v={video_id}")
+}
+
 /// Remplace le suffixe de taille d'une URL googleusercontent / ggpht.
 pub fn resize_google_thumb(url: &str, size: u32) -> String {
     let is_google = url.contains("googleusercontent.com") || url.contains("ggpht.com");
@@ -180,5 +185,10 @@ mod tests {
         let got = small_thumbnail([("https://i.ytimg.com/a.jpg", 60), ("https://i.ytimg.com/b.jpg", 226)]);
         assert_eq!(got.as_deref(), Some("https://i.ytimg.com/b.jpg"));
         assert_eq!(small_thumbnail(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn watch_url_points_to_youtube_music() {
+        assert_eq!(watch_url("dQw4w9WgXcQ"), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
     }
 }

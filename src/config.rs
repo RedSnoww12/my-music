@@ -36,6 +36,8 @@ pub struct Config {
     pub notify_track_change: bool,
     /// « En lecture » : pochette projetée par un haut-parleur qui suit le son.
     pub hologram: bool,
+    /// Titre en cours sur le profil Discord (Rich Presence).
+    pub discord_presence: bool,
 }
 
 impl Default for Config {
@@ -54,6 +56,7 @@ impl Default for Config {
             search_history: true,
             notify_track_change: false,
             hologram: false,
+            discord_presence: false,
         }
     }
 }
@@ -95,6 +98,7 @@ mod tests {
         assert!(!cfg.radio);
         assert!(!cfg.notify_track_change);
         assert!(!cfg.hologram);
+        assert!(!cfg.discord_presence);
     }
 
     #[test]

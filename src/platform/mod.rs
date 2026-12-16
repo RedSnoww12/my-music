@@ -1,5 +1,6 @@
 //! Tout le code spécifique à un système d'exploitation est ici.
 
+pub mod discord;
 pub mod icon;
 pub mod media_keys;
 pub mod notify;

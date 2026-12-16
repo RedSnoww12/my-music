@@ -99,6 +99,14 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                     "Afficher une notification système à chaque nouveau titre, fenêtre en arrière-plan",
                     &mut draft.notify_track_change,
                 );
+                separator(ui);
+                toggle_row(
+                    ui,
+                    icon::DISCORD_LOGO,
+                    "Afficher le titre sur Discord",
+                    "Montrer le titre en cours sur ton profil, si Discord est ouvert",
+                    &mut draft.discord_presence,
+                );
             });
 
             section(ui, "Compte");
@@ -150,6 +158,7 @@ fn changed(draft: &Config, saved: &Config) -> bool {
         || draft.check_updates != saved.check_updates
         || draft.search_history != saved.search_history
         || draft.notify_track_change != saved.notify_track_change
+        || draft.discord_presence != saved.discord_presence
         || draft.use_ytdlp != saved.use_ytdlp
         || draft.po_token != saved.po_token
         || draft.audio_quality != saved.audio_quality
@@ -729,6 +738,9 @@ mod tests {
         assert!(changed(&draft, &saved));
         let mut draft = saved.clone();
         draft.audio_quality = AudioQuality::DataSaver;
+        assert!(changed(&draft, &saved));
+        let mut draft = saved.clone();
+        draft.discord_presence = !saved.discord_presence;
         assert!(changed(&draft, &saved));
     }
 }
