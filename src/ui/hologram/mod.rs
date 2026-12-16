@@ -24,8 +24,6 @@ const FRAME: Duration = Duration::from_millis(33);
 const LOOP: f32 = 57.0 * 40.0 * std::f32::consts::PI;
 /// Titre, artiste, curseur et commandes sous la scène.
 const BLOCK_H: f32 = 146.0;
-/// Rappel « Glisse pour changer de morceau », s'il y a la place.
-const HINT_H: f32 = 26.0;
 /// Hauteur de la scène, dans ses unités.
 const SCENE_H: f32 = 640.0;
 
@@ -83,8 +81,7 @@ fn tick(clock: f32, dt: f32) -> f32 {
 
 pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
     let dt = app.hologram.listen(ui, &app.player.scope, pv);
-    let hint = if rect.height() > 600.0 && app.queue_cache.1.len() > 1 { HINT_H } else { 0.0 };
-    let stage = rect.with_max_y(rect.bottom() - BLOCK_H - hint - 8.0);
+    let stage = rect.with_max_y(rect.bottom() - BLOCK_H - 8.0);
     let scale = (stage.height() / SCENE_H).min(rect.width() / 900.0);
     let layout = scene::Layout {
         rect,
@@ -120,11 +117,6 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &m
     let w = (rect.width() - 48.0).min(460.0);
     let block = Rect::from_min_size(pos2(rect.center().x - w / 2.0, stage.bottom()), vec2(w, BLOCK_H));
     info(app, ui, block, pv, actions);
-    if hint > 0.0 {
-        let text = "←   Glisse pour changer de morceau   →";
-        let y = block.bottom() + 2.0;
-        centered(ui, rect, y, text, size::SMALL, weight::REGULAR, theme::MUTED);
-    }
 }
 
 /// Recale la scène sur le titre en cours quand la file change.
