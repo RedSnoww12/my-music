@@ -246,6 +246,8 @@ pub struct App {
     pub list: ListState,
     pub settings_draft: Option<Config>,
     pub toasts: Vec<Toast>,
+    /// Dernière valeur de `PlayerState::crashed` signalée.
+    crashes_seen: u32,
     /// Section « Avancé » des réglages ouverte (`None` : ouverte seulement si yt-dlp manque).
     pub settings_advanced: Option<bool>,
     /// PO token affiché en clair.
@@ -351,6 +353,7 @@ impl App {
             list: ListState { view: View::Library, loading: false, error: None, list: TrackList::default() },
             settings_draft: None,
             toasts: Vec::new(),
+            crashes_seen: 0,
             settings_advanced: None,
             show_po_token: false,
             lyrics: Default::default(),
@@ -836,6 +839,16 @@ impl App {
         self.player.state.lock().map(|s| s.config.search_history).unwrap_or(true)
     }
 
+    /// Dit que le lecteur s'est arrêté, puis le redit à chaque commande perdue.
+    fn report_crash(&mut self) {
+        let crashed = self.player.state.lock().map_or(0, |s| s.crashed);
+        if crashed != self.crashes_seen {
+            self.crashes_seen = crashed;
+            self.toasts.retain(|t| t.text != crate::player::CRASHED);
+            self.toast(ToastKind::Error, crate::player::CRASHED);
+        }
+    }
+
     fn report_error(&mut self, what: &str, e: Error) {
         match e {
             Error::SessionExpired(_) => {
@@ -1116,6 +1129,7 @@ impl eframe::App for App {
                 self.player.send(Command::Quit);
             }
         }
+        self.report_crash();
         self.toasts.retain(|t| t.at.elapsed() < Duration::from_secs(4));
     }
 
@@ -1200,6 +1214,22 @@ mod tests {
         app.reconnect_with(locked());
         app.reconnect_with(Ok(None));
         assert!(!app.login.reconnect && !app.login.busy && app.login.error.is_none());
+    }
+
+    #[test]
+    fn stopped_player_is_reported_once_per_lost_command() {
+        let (mut app, _rt) = app();
+        app.report_crash();
+        assert!(app.toasts.is_empty());
+        app.player.state.lock().unwrap().crashed = 1;
+        app.report_crash();
+        assert_eq!(app.toasts.len(), 1);
+        app.toasts.clear();
+        app.report_crash();
+        assert!(app.toasts.is_empty(), "déjà dit");
+        app.player.state.lock().unwrap().crashed = 3;
+        app.report_crash();
+        assert_eq!(app.toasts.len(), 1);
     }
 
     /// Fin du chargement d'une collection lancée sous le numéro `request`.
