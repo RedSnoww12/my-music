@@ -25,7 +25,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ytmapi-rs = { version = "0.4", default-features = false, features = ["rustls", "reqwest", "simplified-queries"] }
 rusty_ytdl = { package = "youtui-vendored-rusty_ytdl", version = "=0.7.4-youtui-vendored.4", default-features = false, features = ["rustls"] }
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
 futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip"] }
 serde = { version = "1", features = ["derive"] }
@@ -62,6 +62,10 @@ zbus = "5"
 # Remplacement de l'exe portable en cours d'exécution (verrouillé par Windows).
 [target.'cfg(windows)'.dependencies]
 self-replace = "1.5"
+# Fenêtre « Se connecter avec Google » (src/signin.rs) : WebView2, fourni par
+# Windows, dans un processus à part.
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 
 # Icône et nom intégrés à l'exe Windows (Explorateur, raccourcis, barre des
 # tâches, Gestionnaire des tâches). Voir build.rs.

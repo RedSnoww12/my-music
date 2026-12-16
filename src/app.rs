@@ -2,6 +2,10 @@
 //! résultats des tâches réseau. L'interface ne fait que lire l'état du
 //! lecteur et lui envoyer des commandes.
 
+mod login;
+
+pub use login::{Busy, Login};
+
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::artists::{ArtistState, Artists};
 use crate::config::Config;
@@ -11,6 +15,7 @@ use crate::liked::Liked;
 use crate::platform::{self, media_keys::MediaKeys, tray::Tray};
 use crate::player::{Command, PlayerHandle};
 use crate::search::Search;
+use crate::signin;
 use crate::update::Updates;
 use crate::{auth, ui};
 use crossbeam_channel::{Receiver, Sender};
@@ -27,6 +32,8 @@ pub enum UiMsg {
         cookie: String,
         save: bool,
     },
+    /// Fenêtre Google refermée : les cookies, ou `None` si la connexion est abandonnée.
+    GoogleSignIn(anyhow::Result<Option<String>>),
     Library(Result<Vec<PlaylistInfo>, Error>),
     /// Page des titres aimés, pendant leur chargement.
     LikedPage {
@@ -161,9 +168,13 @@ pub enum Action {
     /// « Effacer l'historique » des recherches.
     ClearSearches,
     Login(String),
-    /// « Réessayer » : se connecte avec les cookies enregistrés.
+    /// « Se connecter avec Google » : ouvre la fenêtre de connexion.
+    GoogleSignIn,
+    /// Montre ou cache l'import des cookies.
+    ToggleCookieImport,
+    /// « Réessayer » : les derniers cookies essayés, sinon ceux enregistrés.
     Reconnect,
-    /// « Utiliser d'autres cookies » : montre le formulaire de connexion.
+    /// « Se connecter autrement » : montre le formulaire de connexion.
     ShowLoginForm,
     ImportCookieFile,
     Logout,
@@ -187,15 +198,6 @@ pub enum Action {
     /// Coupe le son, ou rend le volume d'avant.
     ToggleMute,
     Hide,
-}
-
-pub struct LoginState {
-    pub input: String,
-    pub busy: bool,
-    pub error: Option<String>,
-    /// Des cookies sont enregistrés et YouTube ne les a pas refusés : on propose
-    /// de réessayer au lieu de demander une nouvelle connexion.
-    pub reconnect: bool,
 }
 
 /// Genre d'une notification : donne son icône et sa couleur.
@@ -276,7 +278,7 @@ pub struct App {
     ui_rx: Receiver<UiMsg>,
     pub ctx: egui::Context,
     pub view: View,
-    pub login: LoginState,
+    pub login: Login,
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
     /// Artistes suivis, tri, affichage et dernières écoutes de l'onglet Artistes.
@@ -388,7 +390,7 @@ impl App {
             ui_rx,
             ctx,
             view: View::Login,
-            login: LoginState { input: String::new(), busy: false, error: None, reconnect: false },
+            login: Login::new(signin::AVAILABLE),
             library: Vec::new(),
             library_loading: false,
             artists,
@@ -445,34 +447,6 @@ impl App {
             let _ = tx.send(msg(tracks.to_vec()));
             ctx.request_repaint();
         }
-    }
-
-    /// Connexion avec les cookies enregistrés, s'il y en a.
-    fn reconnect(&mut self) {
-        self.reconnect_with(auth::load_cookie(&self.data_dir));
-    }
-
-    /// Suite de `reconnect`, à part pour les tests : `saved` vient du trousseau.
-    fn reconnect_with(&mut self, saved: anyhow::Result<Option<String>>) {
-        self.login.reconnect = !matches!(saved, Ok(None));
-        self.login.error = None;
-        match saved {
-            Ok(Some(cookie)) => self.connect(cookie, false),
-            Ok(None) => {}
-            Err(e) => {
-                log::warn!("Cookies enregistrés : {e:#}");
-                self.login.error = Some(KEYRING_ERROR.into());
-            }
-        }
-    }
-
-    fn connect(&mut self, cookie: String, save: bool) {
-        self.login.busy = true;
-        self.login.error = None;
-        self.spawn(async move {
-            let result = Api::connect(&cookie).await;
-            UiMsg::Connected { result, cookie, save }
-        });
     }
 
     /// Demande à GitHub la dernière version publiée. Au démarrage (`manual`
@@ -819,32 +793,8 @@ impl App {
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
-            UiMsg::Connected { result, cookie, save } => {
-                self.login.busy = false;
-                match result {
-                    Ok(api) => {
-                        if save && let Err(e) = auth::save_cookie(&self.data_dir, &cookie) {
-                            self.toast(ToastKind::Error, format!("Cookies non enregistrés : {e:#}"));
-                        }
-                        self.login.input.clear();
-                        self.login.reconnect = false;
-                        self.api = Some(api.clone());
-                        self.player.send(Command::SetApi(Some((api, cookie))));
-                        self.reload_library();
-                        self.reload_liked();
-                        if self.view == View::Login {
-                            self.navigate(View::Home);
-                        }
-                    }
-                    Err(e) => {
-                        if e.is_session_expired() {
-                            self.login.reconnect = false;
-                        }
-                        self.login.error = Some(friendly_login_error(&e));
-                        self.view = View::Login;
-                    }
-                }
-            }
+            UiMsg::Connected { result, cookie, save } => self.finish_connect(result, cookie, save),
+            UiMsg::GoogleSignIn(result) => self.finish_google_sign_in(result),
             UiMsg::Library(result) => {
                 self.library_loading = false;
                 match result {
@@ -1098,27 +1048,12 @@ impl App {
             }
             Action::ForgetSearch(query) => self.search.history.remove(&query),
             Action::ClearSearches => self.search.history.clear(),
-            Action::Login(text) => match auth::normalize_cookie_input(&text) {
-                Ok(cookie) => self.connect(cookie, true),
-                Err(e) => self.login.error = Some(format!("{e:#}")),
-            },
-            Action::Reconnect => self.reconnect(),
-            Action::ShowLoginForm => {
-                self.login.reconnect = false;
-                self.login.error = None;
-            }
-            Action::ImportCookieFile => {
-                let file = rfd::FileDialog::new()
-                    .set_title("Choisir le fichier cookies.txt")
-                    .add_filter("cookies.txt", &["txt"])
-                    .pick_file();
-                if let Some(path) = file {
-                    match std::fs::read_to_string(&path) {
-                        Ok(text) => self.apply(Action::Login(text)),
-                        Err(e) => self.login.error = Some(format!("Lecture impossible : {e}")),
-                    }
-                }
-            }
+            Action::Login(text) => self.login_with(&text),
+            Action::GoogleSignIn => self.google_sign_in(),
+            Action::ToggleCookieImport => self.login.manual = !self.login.manual,
+            Action::Reconnect => self.retry_login(),
+            Action::ShowLoginForm => self.show_login_form(),
+            Action::ImportCookieFile => self.import_cookie_file(),
             Action::Logout => {
                 auth::delete_cookie(&self.data_dir);
                 self.api = None;
@@ -1205,20 +1140,6 @@ fn watch_url(video_id: &str) -> String {
     format!("https://music.youtube.com/watch?v={video_id}")
 }
 
-/// La clé des cookies n'a pas pu être lue : rien n'est perdu.
-const KEYRING_ERROR: &str = "Le trousseau du système n'a pas répondu. Tes cookies sont gardés : \
-                             réessaie dans un instant.";
-
-fn friendly_login_error(e: &Error) -> String {
-    match e {
-        Error::SessionExpired(_) => "Session expirée : YouTube ne reconnaît plus tes cookies. Exporte-les à \
-                                     nouveau depuis une fenêtre de navigation privée, puis ferme-la tout de \
-                                     suite (étapes ci-dessus)."
-            .into(),
-        Error::Other(_) => ui::views::load_error_text(e).into(),
-    }
-}
-
 #[cfg(target_os = "windows")]
 fn window_hwnd(cc: &eframe::CreationContext<'_>) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1279,7 +1200,7 @@ mod tests {
 
     /// App sans fenêtre, sans compte et sans lecteur. Le runtime doit vivre
     /// aussi longtemps qu'elle.
-    fn app() -> (App, tokio::runtime::Runtime) {
+    pub(super) fn app() -> (App, tokio::runtime::Runtime) {
         let rt = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
         let (tx, _) = crossbeam_channel::unbounded();
         let player = PlayerHandle { tx, state: Default::default(), scope: Default::default() };
@@ -1287,58 +1208,6 @@ mod tests {
         let channel = crossbeam_channel::unbounded();
         let app = App::build(Default::default(), rt.handle().clone(), dir, player, channel, None, None);
         (app, rt)
-    }
-
-    fn connection_failed(app: &mut App, e: Error) {
-        app.handle_msg(UiMsg::Connected { result: Err(e), cookie: "SAPISID=faux".into(), save: false });
-    }
-
-    #[test]
-    fn network_error_offers_to_retry_with_the_saved_cookies() {
-        let (mut app, _rt) = app();
-        app.login.reconnect = true;
-        connection_failed(&mut app, Error::other("hors ligne"));
-        assert!(app.login.reconnect && !app.login.busy);
-        assert!(!app.login.error.as_deref().unwrap_or_default().contains("hors ligne"), "détail technique");
-        // On peut quand même choisir de donner d'autres cookies.
-        app.apply(Action::ShowLoginForm);
-        assert!(!app.login.reconnect && app.login.error.is_none());
-    }
-
-    #[test]
-    fn refused_session_shows_the_login_form() {
-        let (mut app, _rt) = app();
-        app.login.reconnect = true;
-        connection_failed(&mut app, Error::SessionExpired("401".into()));
-        assert!(!app.login.reconnect);
-        assert!(app.login.error.is_some());
-    }
-
-    #[test]
-    fn reconnect_without_saved_cookies_shows_the_login_form() {
-        let (mut app, _rt) = app();
-        app.login.reconnect = true;
-        app.apply(Action::Reconnect);
-        assert!(!app.login.reconnect && !app.login.busy);
-    }
-
-    #[test]
-    fn keyring_error_offers_to_retry() {
-        let (mut app, _rt) = app();
-        let locked = || Err(anyhow::anyhow!("trousseau verrouillé"));
-        app.reconnect_with(locked());
-        assert!(app.login.reconnect && !app.login.busy);
-        assert_eq!(app.login.error.as_deref(), Some(KEYRING_ERROR));
-
-        // Le trousseau répond de nouveau : connexion avec les cookies gardés.
-        app.reconnect_with(Ok(Some("SAPISID=faux".into())));
-        assert!(app.login.reconnect && app.login.busy && app.login.error.is_none());
-
-        // Il répond, mais sans cookies lisibles : formulaire, sans l'ancien message.
-        app.login.busy = false;
-        app.reconnect_with(locked());
-        app.reconnect_with(Ok(None));
-        assert!(!app.login.reconnect && !app.login.busy && app.login.error.is_none());
     }
 
     #[test]
@@ -1610,6 +1479,10 @@ mod tests {
             let missing = unnamed(&mut app, view);
             assert!(missing.is_empty(), "{:?} : {missing:#?}", app.view);
         }
+        // Import des cookies déplié (Windows) : d'autres champs et boutons.
+        app.login.manual = true;
+        let missing = unnamed(&mut app, View::Login);
+        assert!(missing.is_empty(), "import des cookies : {missing:#?}");
     }
 
     #[test]

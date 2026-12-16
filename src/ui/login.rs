@@ -1,9 +1,10 @@
-//! Écran de connexion : import des cookies du navigateur, en étapes numérotées.
+//! Écran de connexion : fenêtre Google là où elle existe, sinon (ou en secours)
+//! import des cookies du navigateur, en étapes numérotées.
 
 use super::kit;
 use super::theme::{self, icon, size, weight};
 use super::widgets::{self, Kind};
-use crate::app::{Action, App};
+use crate::app::{Action, App, Busy};
 use egui::{Align2, Color32, FontId, RichText, Sense, Ui, vec2};
 
 /// Largeur de la colonne centrale.
@@ -13,7 +14,7 @@ const GLOW: Color32 = Color32::from_rgb(58, 40, 120);
 
 pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     super::paint_content_background(ui.painter(), ui.max_rect(), GLOW, 520.0);
-    if app.login.reconnect {
+    if app.login.busy == Some(Busy::Connecting) || app.login.can_retry() {
         reconnect(app, ui, actions);
         return;
     }
@@ -33,9 +34,23 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
                     .inner_margin(egui::Margin::same(24))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        steps(ui);
-                        ui.add_space(22.0);
-                        form(app, ui, actions);
+                        if app.login.google {
+                            google(app, ui, actions);
+                        }
+                        if app.login.manual {
+                            if app.login.google {
+                                ui.add_space(16.0);
+                            }
+                            steps(ui);
+                            ui.add_space(22.0);
+                            form(app, ui, actions);
+                        }
+                        if let Some(err) = &app.login.error {
+                            ui.add_space(12.0);
+                            super::views::error_line(ui, err);
+                        }
+                        ui.add_space(12.0);
+                        privacy(ui);
                     });
                 ui.add_space(32.0);
             });
@@ -43,10 +58,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     });
 }
 
-/// Cookies enregistrés, mais YouTube Music ou le trousseau n'a pas (encore) répondu.
+/// YouTube Music ou le trousseau n'a pas (encore) répondu.
 fn reconnect(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(ui.available_height() * 0.2);
-    if app.login.busy {
+    if app.login.busy.is_some() {
         kit::empty_state(ui, icon::MUSIC_NOTES, "Connexion…", "", None);
         return;
     }
@@ -56,7 +71,7 @@ fn reconnect(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
         actions.push(Action::Reconnect);
     }
     ui.vertical_centered(|ui| {
-        if widgets::button(ui, Kind::Ghost, None, "Utiliser d'autres cookies", true).clicked() {
+        if widgets::button(ui, Kind::Ghost, None, "Se connecter autrement", true).clicked() {
             actions.push(Action::ShowLoginForm);
         }
     });
@@ -78,14 +93,32 @@ fn header(ui: &mut Ui) {
         ui.label(theme::text("Bienvenue sur My Music", size::HEADING, weight::EXTRABOLD));
         ui.add_space(4.0);
         ui.label(
-            theme::text(
-                "Connecte ton compte YouTube Music. À faire une seule fois.",
-                size::LABEL,
-                weight::REGULAR,
-            )
-            .color(theme::MUTED),
+            theme::text("Connecte ton compte YouTube Music.", size::LABEL, weight::REGULAR)
+                .color(theme::MUTED),
         );
     });
+}
+
+/// Connexion dans une fenêtre Google, et accès à l'import des cookies.
+fn google(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let width = Some(ui.available_width());
+    let busy = app.login.busy.is_some();
+    let label = if busy { "Connexion…" } else { "Se connecter avec Google" };
+    if widgets::button_sized(ui, Kind::Primary, Some(icon::SIGN_IN), label, !busy, width).clicked() {
+        actions.push(Action::GoogleSignIn);
+    }
+    ui.add_space(8.0);
+    ui.label(muted(if busy {
+        "Termine la connexion dans la fenêtre qui vient de s'ouvrir. Ferme-la pour annuler."
+    } else {
+        "La page de Google s'ouvre dans une fenêtre. Ton mot de passe n'est ni lu ni gardé par l'app."
+    }));
+    ui.add_space(8.0);
+    let label =
+        if app.login.manual { "Cacher l'import des cookies" } else { "Importer des cookies à la place" };
+    if widgets::button_sized(ui, Kind::Ghost, None, label, !busy, width).clicked() {
+        actions.push(Action::ToggleCookieImport);
+    }
 }
 
 /// Les quatre étapes, chacune avec son numéro dans un rond violet.
@@ -143,7 +176,7 @@ fn step(ui: &mut Ui, n: u8, title: &str, body: impl FnOnce(&mut Ui)) {
 fn form(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing.y = 12.0;
     let width = ui.available_width();
-    let busy = app.login.busy;
+    let busy = app.login.busy.is_some();
     if widgets::button_sized(
         ui,
         Kind::Primary,
@@ -186,18 +219,17 @@ fn form(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         });
 
     let can = !busy && !app.login.input.trim().is_empty();
-    let label = if busy { "Connexion…" } else { "Se connecter" };
-    if widgets::button_sized(ui, Kind::Outline, None, label, can, Some(width)).clicked() {
+    if widgets::button_sized(ui, Kind::Outline, None, "Se connecter", can, Some(width)).clicked() {
         actions.push(Action::Login(app.login.input.clone()));
     }
-    if let Some(err) = &app.login.error {
-        super::views::error_line(ui, err);
-    }
+}
+
+fn privacy(ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(theme::ic(icon::LOCK_SIMPLE, 16.0).color(theme::SUCCESS));
         ui.label(muted(
-            "Les cookies restent sur cet ordinateur, chiffrés. Ils ne sont envoyés qu'à YouTube.",
+            "Ta connexion (des cookies) reste sur cet ordinateur, chiffrée. Elle n'est envoyée qu'à YouTube.",
         ));
     });
 }

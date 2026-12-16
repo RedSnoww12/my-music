@@ -136,6 +136,11 @@ nouvelle version » ouvre la page de la release : installe le nouveau paquet à 
 
 ## 🔑 Connexion
 
+**Sous Windows** : clique sur **« Se connecter avec Google »** et connecte-toi dans la fenêtre qui
+s'ouvre. Elle se ferme toute seule une fois la connexion faite.
+
+**Sous Linux et macOS**, ou avec « Importer des cookies à la place » :
+
 1. Ouvre une **fenêtre de navigation privée** et connecte-toi sur music.youtube.com.
 2. Exporte les cookies avec l'extension « Get cookies.txt LOCALLY », ou copie
    l'en-tête `Cookie` d'une requête (F12 → Réseau).
@@ -183,7 +188,7 @@ GitHub Actions à chaque nouvelle version (voir [Versions](#-versions)).
 ```
 src/
 ├── main.rs          démarrage : runtime tokio + fenêtre eframe (glow)
-├── app.rs           état de l'interface, navigation, messages
+├── app.rs           état de l'interface, navigation, messages (connexion dans app/)
 ├── ui/              vues egui : un fichier par écran, thème, composants
 ├── api/             YouTube Music (InnerTube via ytmapi-rs) → nos modèles
 ├── stream.rs        récupération de l'audio (yt-dlp, secours Rust)
@@ -200,6 +205,7 @@ src/
 ├── config.rs        réglages enregistrés
 ├── update.rs        mises à jour : vérification et installation (état dans update/)
 ├── auth.rs          import et chiffrement des cookies
+├── signin.rs        fenêtre « Se connecter avec Google » (Windows, processus à part)
 ├── error.rs         erreur partagée par les tâches, le lecteur et l'interface
 └── paths.rs         dossier de données (standard ou portable)
 ```
@@ -238,6 +244,11 @@ Usage personnel uniquement ; elle n'est ni affiliée ni approuvée par YouTube o
 Ils sont chiffrés sur le disque, la clé est dans le trousseau du système
 (Gestionnaire d'identifiants Windows, Trousseau macOS, Secret Service Linux),
 et ils ne sont envoyés qu'à YouTube. Bouton « Se déconnecter » dans les réglages.
+
+La fenêtre « Se connecter avec Google » montre la vraie page de Google : ton mot de passe n'est ni lu
+ni gardé par l'app. Pour que la connexion dure, la protection qui lie une session à un seul navigateur
+y est désactivée : comme avec des cookies exportés, quelqu'un qui volerait ces cookies pourrait s'en
+servir ailleurs.
 </details>
 
 ## 🤝 Contribuer
