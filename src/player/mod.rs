@@ -125,7 +125,8 @@ impl PlayerState {
 
 pub type SharedState = Arc<Mutex<PlayerState>>;
 
-/// Informations envoyées aux contrôles média du système (SMTC, MPRIS, macOS).
+/// Titre en cours, envoyé aux abonnés du lecteur : contrôles média du système
+/// (SMTC, MPRIS, macOS), notifications et présence Discord.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaUpdate {
     pub video_id: String,

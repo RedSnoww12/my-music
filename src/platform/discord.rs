@@ -6,9 +6,11 @@
 //! l'app). Si Discord n'est pas lancé, rien ne s'affiche et le thread réessaie
 //! tant qu'un titre joue.
 
+use crate::api;
 use crate::player::{MediaUpdate, SharedState};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +22,8 @@ const CLIENT_ID: &str = "1582820753441816679";
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
 
+/// Type d'activité affiché « Écoute ».
+const LISTENING: u8 = 2;
 /// Longueur maximale des textes d'une activité, en caractères.
 const MAX_TEXT: usize = 128;
 /// Longueur maximale d'une image (clé ou URL).
@@ -30,42 +34,19 @@ const RETRY: Duration = Duration::from_secs(5);
 /// Démarre le thread de la présence Discord.
 pub fn start(updates: Receiver<MediaUpdate>, state: SharedState) {
     let spawned = std::thread::Builder::new().name("discord".into()).spawn(move || {
-        // Dernier état reçu, avec l'heure de début du titre (ms Unix).
-        let mut current: Option<(MediaUpdate, u64)> = None;
-        let mut ipc = None;
-        let mut sent = false;
+        let mut latest = None;
+        let mut presence = Presence::default();
         loop {
             match updates.recv_timeout(RETRY) {
                 Ok(update) => {
                     let start = unix_ms().saturating_sub(update.position.as_millis() as u64);
-                    current = Some((update, start));
-                    sent = false;
+                    latest = activity(&update, start);
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             let enabled = state.lock().map(|s| s.config.discord_presence).unwrap_or(false);
-            let wanted = current.as_ref().filter(|_| enabled).and_then(|(u, start)| activity(u, *start));
-            let Some(wanted) = wanted else {
-                ipc = None;
-                sent = false;
-                continue;
-            };
-            if sent {
-                continue;
-            }
-            if ipc.is_none() {
-                ipc = connect();
-            }
-            if let Some(conn) = &mut ipc {
-                match conn.set_activity(wanted) {
-                    Ok(()) => sent = true,
-                    Err(e) => {
-                        log::debug!("Présence Discord non envoyée : {e}");
-                        ipc = None;
-                    }
-                }
-            }
+            presence.show(latest.clone().filter(|_| enabled), connect);
         }
     });
     if let Err(e) = spawned {
@@ -75,6 +56,38 @@ pub fn start(updates: Receiver<MediaUpdate>, state: SharedState) {
 
 fn unix_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Ce que Discord affiche : la connexion ouverte et l'activité envoyée dessus.
+struct Presence<S> {
+    shown: Option<(Ipc<S>, Activity)>,
+}
+
+impl<S> Default for Presence<S> {
+    fn default() -> Self {
+        Self { shown: None }
+    }
+}
+
+impl<S: Read + Write> Presence<S> {
+    /// Affiche `wanted`, ou efface la présence en fermant la connexion.
+    /// `connect` n'est appelé que s'il n'y a pas de connexion ouverte.
+    fn show(&mut self, wanted: Option<Activity>, connect: impl FnOnce() -> Option<Ipc<S>>) {
+        let Some(wanted) = wanted else {
+            self.shown = None;
+            return;
+        };
+        if self.shown.as_ref().is_some_and(|(_, shown)| *shown == wanted) {
+            return;
+        }
+        let Some(mut ipc) = self.shown.take().map(|(ipc, _)| ipc).or_else(connect) else {
+            return;
+        };
+        match ipc.set_activity(&wanted) {
+            Ok(()) => self.shown = Some((ipc, wanted)),
+            Err(e) => log::debug!("Présence Discord non envoyée : {e}"),
+        }
+    }
 }
 
 /// Une trame : opcode et longueur (u32 little endian), puis le JSON.
@@ -108,7 +121,7 @@ impl<S: Read + Write> Ipc<S> {
         Ok(ipc)
     }
 
-    fn set_activity(&mut self, activity: Value) -> io::Result<()> {
+    fn set_activity(&mut self, activity: &Activity) -> io::Result<()> {
         self.nonce += 1;
         let payload = json!({
             "cmd": "SET_ACTIVITY",
@@ -167,38 +180,67 @@ fn sockets() -> Vec<std::path::PathBuf> {
     paths
 }
 
+/// Activité affichée sur le profil, au format de `SET_ACTIVITY`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct Activity {
+    #[serde(rename = "type")]
+    kind: u8,
+    details: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+    timestamps: Timestamps,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assets: Option<Assets>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    buttons: Vec<Button>,
+}
+
+/// Heures Unix (ms) : Discord en déduit le temps écoulé et la progression.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct Timestamps {
+    start: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end: Option<u64>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct Assets {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    large_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    large_text: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct Button {
+    label: &'static str,
+    url: String,
+}
+
 /// Activité « Écoute » à afficher, ou `None` si rien ne joue. `start_ms` est
-/// l'heure Unix (ms) à laquelle le titre aurait commencé, pour le temps écoulé.
-fn activity(u: &MediaUpdate, start_ms: u64) -> Option<Value> {
+/// l'heure Unix (ms) à laquelle le titre aurait commencé.
+fn activity(u: &MediaUpdate, start_ms: u64) -> Option<Activity> {
     if !u.has_track || !u.playing {
         return None;
     }
-    let mut a = Map::new();
-    a.insert("type".into(), json!(2));
-    a.insert("details".into(), json!(clip(&u.title)));
-    if !u.artist.is_empty() {
-        a.insert("state".into(), json!(clip(&u.artist)));
-    }
-    let mut timestamps = json!({ "start": start_ms });
-    if let Some(d) = u.duration.filter(|d| !d.is_zero()) {
-        timestamps["end"] = json!(start_ms + d.as_millis() as u64);
-    }
-    a.insert("timestamps".into(), timestamps);
-    let mut assets = Map::new();
-    if let Some(url) = u.cover_url.as_deref().filter(|url| url.len() <= MAX_IMAGE) {
-        assets.insert("large_image".into(), json!(url));
-    }
-    if !u.album.is_empty() {
-        assets.insert("large_text".into(), json!(clip(&u.album)));
-    }
-    if !assets.is_empty() {
-        a.insert("assets".into(), assets.into());
-    }
-    if !u.video_id.is_empty() {
-        let url = format!("https://music.youtube.com/watch?v={}", u.video_id);
-        a.insert("buttons".into(), json!([{ "label": "Écouter sur YouTube Music", "url": url }]));
-    }
-    Some(a.into())
+    let text = |s: &str| (!s.is_empty()).then(|| clip(s));
+    let assets = Assets {
+        large_image: u.cover_url.clone().filter(|url| url.len() <= MAX_IMAGE),
+        large_text: text(&u.album),
+    };
+    let listen = (!u.video_id.is_empty())
+        .then(|| Button { label: "Écouter sur YouTube Music", url: api::watch_url(&u.video_id) });
+    Some(Activity {
+        kind: LISTENING,
+        details: clip(&u.title),
+        state: text(&u.artist),
+        timestamps: Timestamps {
+            start: start_ms,
+            end: u.duration.filter(|d| !d.is_zero()).map(|d| start_ms + d.as_millis() as u64),
+        },
+        assets: (assets.large_image.is_some() || assets.large_text.is_some()).then_some(assets),
+        buttons: listen.into_iter().collect(),
+    })
 }
 
 fn clip(s: &str) -> String {
@@ -208,6 +250,7 @@ fn clip(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn update() -> MediaUpdate {
         MediaUpdate {
@@ -221,6 +264,11 @@ mod tests {
             playing: true,
             has_track: true,
         }
+    }
+
+    /// L'activité telle que Discord la reçoit.
+    fn sent_activity(u: &MediaUpdate, start_ms: u64) -> Value {
+        serde_json::to_value(activity(u, start_ms).unwrap()).unwrap()
     }
 
     /// Faux client Discord : lit ce qu'on lui envoie, répond `replies`.
@@ -260,6 +308,32 @@ mod tests {
         (OP_FRAME, json!({ "cmd": "DISPATCH", "evt": "READY" }))
     }
 
+    fn accepted() -> (u32, Value) {
+        (OP_FRAME, json!({ "cmd": "SET_ACTIVITY", "evt": null }))
+    }
+
+    fn rejected() -> (u32, Value) {
+        (OP_FRAME, json!({ "cmd": "SET_ACTIVITY", "evt": "ERROR", "data": { "code": 4000 } }))
+    }
+
+    /// Discord lancé, qui accepte toutes les activités envoyées.
+    fn discord() -> Option<Ipc<FakeDiscord>> {
+        let mut replies = vec![ready()];
+        replies.extend(std::iter::repeat_with(accepted).take(10));
+        Ipc::handshake(FakeDiscord::new(&replies)).ok()
+    }
+
+    /// Activités envoyées sur la connexion en cours.
+    fn shown_activities(presence: &Presence<FakeDiscord>) -> Vec<Value> {
+        let Some((ipc, _)) = &presence.shown else { return Vec::new() };
+        let frames = ipc.stream.sent_frames();
+        frames
+            .into_iter()
+            .filter(|(op, _)| *op == OP_FRAME)
+            .map(|(_, f)| f["args"]["activity"].clone())
+            .collect()
+    }
+
     #[test]
     fn frame_is_opcode_then_length_little_endian() {
         let bytes = encode(OP_FRAME, &json!({ "a": 1 }));
@@ -290,9 +364,8 @@ mod tests {
 
     #[test]
     fn activity_is_sent_with_the_process_id() {
-        let reply = (OP_FRAME, json!({ "cmd": "SET_ACTIVITY", "evt": null }));
-        let mut ipc = Ipc::handshake(FakeDiscord::new(&[ready(), reply])).unwrap();
-        ipc.set_activity(json!({ "details": "Titre" })).unwrap();
+        let mut ipc = Ipc::handshake(FakeDiscord::new(&[ready(), accepted()])).unwrap();
+        ipc.set_activity(&activity(&update(), 0).unwrap()).unwrap();
         let (op, frame) = ipc.stream.sent_frames().pop().unwrap();
         assert_eq!(op, OP_FRAME);
         assert_eq!(frame["cmd"], "SET_ACTIVITY");
@@ -303,14 +376,75 @@ mod tests {
 
     #[test]
     fn activity_rejected_by_discord_is_an_error() {
-        let error = (OP_FRAME, json!({ "cmd": "SET_ACTIVITY", "evt": "ERROR", "data": { "code": 4000 } }));
-        let mut ipc = Ipc::handshake(FakeDiscord::new(&[ready(), error])).unwrap();
-        assert!(ipc.set_activity(json!({ "details": "Titre" })).is_err());
+        let mut ipc = Ipc::handshake(FakeDiscord::new(&[ready(), rejected()])).unwrap();
+        assert!(ipc.set_activity(&activity(&update(), 0).unwrap()).is_err());
+    }
+
+    #[test]
+    fn same_activity_is_sent_once() {
+        let mut presence = Presence::default();
+        let a = activity(&update(), 0);
+        presence.show(a.clone(), discord);
+        presence.show(a, || panic!("connexion déjà ouverte"));
+        assert_eq!(shown_activities(&presence).len(), 1);
+    }
+
+    #[test]
+    fn next_track_reuses_the_connection() {
+        let mut presence = Presence::default();
+        presence.show(activity(&update(), 0), discord);
+        let next = MediaUpdate { title: "Suivant".into(), ..update() };
+        presence.show(activity(&next, 0), || panic!("connexion déjà ouverte"));
+        let titles: Vec<_> = shown_activities(&presence).iter().map(|a| a["details"].clone()).collect();
+        assert_eq!(titles, ["Titre", "Suivant"]);
+    }
+
+    #[test]
+    fn nothing_to_show_closes_the_connection() {
+        let mut presence = Presence::default();
+        presence.show(activity(&update(), 0), discord);
+        presence.show(None, || panic!("rien à afficher"));
+        assert!(presence.shown.is_none(), "Discord efface la présence d'une connexion fermée");
+        let connects = Cell::new(0);
+        presence.show(activity(&update(), 0), || {
+            connects.set(connects.get() + 1);
+            discord()
+        });
+        assert_eq!(connects.get(), 1);
+        assert_eq!(shown_activities(&presence).len(), 1);
+    }
+
+    #[test]
+    fn discord_launched_later_is_reached_on_retry() {
+        let mut presence = Presence::default();
+        presence.show(activity(&update(), 0), || None);
+        assert!(presence.shown.is_none());
+        presence.show(activity(&update(), 0), discord);
+        assert_eq!(shown_activities(&presence).len(), 1);
+    }
+
+    #[test]
+    fn rejected_activity_is_retried_on_a_new_connection() {
+        let mut presence = Presence::default();
+        presence
+            .show(activity(&update(), 0), || Ipc::handshake(FakeDiscord::new(&[ready(), rejected()])).ok());
+        assert!(presence.shown.is_none());
+        presence.show(activity(&update(), 0), discord);
+        assert_eq!(shown_activities(&presence).len(), 1);
+    }
+
+    /// Vrai client Discord : la présence s'affiche jusqu'à la fin du test.
+    /// `cargo test real_discord -- --ignored`
+    #[test]
+    #[ignore = "Discord lancé"]
+    fn real_discord_accepts_the_activity() {
+        let mut ipc = connect().expect("Discord lancé et identifiant accepté");
+        ipc.set_activity(&activity(&update(), unix_ms()).unwrap()).unwrap();
     }
 
     #[test]
     fn playing_track_is_shown_as_listening() {
-        let a = activity(&update(), 1_000_000).unwrap();
+        let a = sent_activity(&update(), 1_000_000);
         assert_eq!(a["type"], 2, "« Écoute »");
         assert_eq!(a["details"], "Titre");
         assert_eq!(a["state"], "Artiste");
@@ -331,15 +465,17 @@ mod tests {
     #[test]
     fn unknown_fields_are_left_out() {
         let u = MediaUpdate {
+            video_id: String::new(),
             artist: String::new(),
             album: String::new(),
             cover_url: None,
             duration: None,
             ..update()
         };
-        let a = activity(&u, 1_000).unwrap();
+        let a = sent_activity(&u, 1_000);
         assert!(a.get("state").is_none());
         assert!(a.get("assets").is_none());
+        assert!(a.get("buttons").is_none());
         assert!(a["timestamps"].get("end").is_none());
         assert_eq!(a["timestamps"]["start"], 1_000);
     }
@@ -347,24 +483,15 @@ mod tests {
     #[test]
     fn texts_are_cut_to_discord_limits() {
         let long = "é".repeat(200);
-        let a = activity(&MediaUpdate { title: long.clone(), artist: long, ..update() }, 0).unwrap();
+        let a = sent_activity(&MediaUpdate { title: long.clone(), artist: long, ..update() }, 0);
         assert_eq!(a["details"].as_str().unwrap().chars().count(), 128);
         assert_eq!(a["state"].as_str().unwrap().chars().count(), 128);
-    }
-
-    /// Vrai client Discord : la présence s'affiche jusqu'à la fin du test.
-    /// `cargo test real_discord -- --ignored`
-    #[test]
-    #[ignore = "Discord lancé"]
-    fn real_discord_accepts_the_activity() {
-        let mut ipc = connect().expect("Discord lancé et identifiant accepté");
-        ipc.set_activity(activity(&update(), unix_ms()).unwrap()).unwrap();
     }
 
     #[test]
     fn cover_url_too_long_for_discord_is_left_out() {
         let url = format!("https://lh3.googleusercontent.com/{}", "a".repeat(300));
-        let a = activity(&MediaUpdate { cover_url: Some(url), ..update() }, 0).unwrap();
+        let a = sent_activity(&MediaUpdate { cover_url: Some(url), ..update() }, 0);
         assert!(a["assets"].get("large_image").is_none());
         assert_eq!(a["assets"]["large_text"], "Album");
     }

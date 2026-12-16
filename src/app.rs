@@ -966,7 +966,7 @@ impl App {
                 self.play_page(tracks, start);
             }
             Action::CopyLink(t) => {
-                self.ctx.copy_text(watch_url(&t.video_id));
+                self.ctx.copy_text(api::watch_url(&t.video_id));
                 self.toast(ToastKind::Success, "Lien copié");
             }
             Action::PlayNext(t) => {
@@ -1133,11 +1133,6 @@ pub fn liked_playlist() -> PlaylistInfo {
         subtitle: "Ta playlist « J'aime »".into(),
         thumbnail: None,
     }
-}
-
-/// Lien à partager vers un titre sur YouTube Music.
-fn watch_url(video_id: &str) -> String {
-    format!("https://music.youtube.com/watch?v={video_id}")
 }
 
 #[cfg(target_os = "windows")]
@@ -1503,11 +1498,6 @@ mod tests {
             app.navigate(if i % 2 == 0 { View::Home } else { View::Library });
         }
         assert_eq!(app.back.len(), PAGES);
-    }
-
-    #[test]
-    fn watch_url_points_to_youtube_music() {
-        assert_eq!(watch_url("dQw4w9WgXcQ"), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
     }
 
     #[test]
