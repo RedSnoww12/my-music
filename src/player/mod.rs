@@ -20,6 +20,7 @@ use queue::Queue;
 use rodio::Source;
 use sleep::{SleepMode, SleepStatus, SleepStep, SleepTimer};
 use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -111,6 +112,9 @@ pub struct PlayerState {
     pub source: Option<Collection>,
     /// Minuterie de sommeil armée.
     pub sleep: Option<SleepStatus>,
+    /// Zéro tant que le lecteur fonctionne. Après son arrêt, augmente à chaque
+    /// commande perdue, pour que l'interface le dise.
+    pub crashed: u32,
 }
 
 impl PlayerState {
@@ -168,7 +172,11 @@ pub fn spawn(args: SpawnArgs, media_subscribers: Vec<Sender<MediaUpdate>>) -> Pl
         .spawn(move || {
             let mut c = Controller::new(args, tx, rx, state, media_subscribers);
             c.scope = scope;
-            c.run();
+            // Sur une erreur imprévue, ce thread continue de répondre : sans lui,
+            // les commandes seraient perdues sans message, « Quitter » compris.
+            if catch_unwind(AssertUnwindSafe(|| c.run())).is_err() {
+                c.run_crashed();
+            }
         })
         .expect("thread player");
     handle
@@ -288,6 +296,9 @@ struct Controller {
     sleep: SleepTimer,
 }
 
+/// Message affiché quand le lecteur s'est arrêté sur une erreur imprévue.
+pub const CRASHED: &str = "Le lecteur s'est arrêté, relance l'app.";
+
 const CACHE_SIZE: usize = 3;
 /// Attente avant de télécharger quand le titre précédent n'a pas eu le temps de
 /// charger : en enchaînant les « Suivant », seul le dernier titre est demandé.
@@ -375,12 +386,7 @@ impl Controller {
                 Ok(cmd @ (Command::Quit | Command::QuitAndRun(_))) => {
                     self.config.save(&self.data_dir);
                     self.save_session();
-                    if let Command::QuitAndRun(relaunch) = cmd
-                        && let Err(e) = relaunch.spawn()
-                    {
-                        log::error!("Relance après la mise à jour impossible : {e}");
-                    }
-                    std::process::exit(0);
+                    quit(cmd);
                 }
                 Ok(cmd) => {
                     let internal = matches!(cmd, Command::Prefetched { .. });
@@ -394,58 +400,37 @@ impl Controller {
         }
     }
 
+    /// Après une erreur imprévue : plus de lecture, il ne reste qu'à le dire et
+    /// à pouvoir quitter. La session n'est pas enregistrée, la file est douteuse.
+    fn run_crashed(&mut self) {
+        log::error!("Le lecteur s'est arrêté sur une erreur imprévue.");
+        self.player.stop();
+        self.cancel_downloads();
+        self.report_crash();
+        while let Ok(cmd) = self.rx.recv() {
+            if matches!(cmd, Command::Quit | Command::QuitAndRun(_)) {
+                quit(cmd);
+            }
+            self.report_crash();
+        }
+    }
+
+    fn report_crash(&mut self) {
+        {
+            let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            (s.playing, s.loading, s.radio_loading, s.sleep) = (false, false, false, None);
+            s.error = Some(CRASHED.into());
+            s.crashed += 1;
+        }
+        self.state.clear_poison();
+        (self.notify)();
+    }
+
+    /// Un seul `match`, sans cas par défaut : le compilateur signale une
+    /// commande oubliée.
     fn handle(&mut self, cmd: Command) {
         match cmd {
-            cmd @ (Command::PlayList { .. }
-            | Command::Enqueue(_)
-            | Command::PlayNext(_)
-            | Command::Jump(_)
-            | Command::Remove(_)
-            | Command::Move { .. }
-            | Command::ClearQueue
-            | Command::Restore(_)
-            | Command::SetSource(_)) => {
-                self.handle_queue(cmd);
-                self.prefetch_next();
-            }
-            cmd @ (Command::Toggle
-            | Command::Play
-            | Command::Pause
-            | Command::Next
-            | Command::Prev
-            | Command::Seek(_)
-            | Command::SeekBy(_)
-            | Command::SetVolume(_)) => self.handle_transport(&cmd),
-            cmd @ (Command::SetShuffle(_)
-            | Command::CycleRepeat
-            | Command::SetRadio(_)
-            | Command::SetHologram(_)
-            | Command::SetConfig(_)
-            | Command::SetApi(_)) => {
-                self.handle_settings(cmd);
-                self.prefetch_next();
-            }
-            Command::SetSleepTimer(mode) => self.set_sleep_timer(mode),
-            Command::Quit | Command::QuitAndRun(_) => {}
-            cmd @ (Command::Loaded { .. } | Command::Prefetched { .. } | Command::RadioLoaded { .. }) => {
-                self.handle_results(cmd);
-            }
-        }
-    }
-
-    /// Résultats des tâches asynchrones (chargement, préchargement, radio).
-    fn handle_results(&mut self, cmd: Command) {
-        match cmd {
-            Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
-            Command::Prefetched { video_id, result } => self.on_prefetched(video_id, result),
-            Command::RadioLoaded { queue_id, result } => self.on_radio_loaded(queue_id, result),
-            _ => unreachable!("commande hors du groupe « résultats »"),
-        }
-    }
-
-    /// Commandes qui modifient la file d'attente.
-    fn handle_queue(&mut self, cmd: Command) {
-        match cmd {
+            // File d'attente
             Command::PlayList { tracks, start } => {
                 self.queue.set(tracks, start);
                 self.forget_radio();
@@ -453,62 +438,21 @@ impl Controller {
                 self.consecutive_errors = 0;
                 self.start_current(false);
             }
-            Command::Enqueue(tracks) => {
-                let was_empty = self.queue.is_empty();
-                self.queue.append(tracks);
-                self.queue_changed();
-                if was_empty {
-                    self.queue.jump(0);
-                    self.start_current(self.playback.paused());
-                }
-            }
-            Command::PlayNext(track) => {
-                let was_empty = self.queue.is_empty();
-                self.queue.insert_next(track);
-                self.queue_changed();
-                if was_empty {
-                    self.queue.jump(0);
-                    self.start_current(self.playback.paused());
-                }
-            }
+            Command::Enqueue(tracks) => self.add_to_queue(|queue| queue.append(tracks)),
+            Command::PlayNext(track) => self.add_to_queue(|queue| queue.insert_next(track)),
             Command::Jump(i) => {
                 if self.queue.jump(i).is_some() {
                     self.consecutive_errors = 0;
                     self.start_current(false);
                 }
             }
-            Command::Remove(i) => {
-                let was_current = self.queue.remove(i);
-                if self.queue.is_empty() {
-                    self.forget_radio();
-                }
-                self.queue_changed();
-                if was_current {
-                    if self.queue.current().is_some() {
-                        self.start_current(self.playback.paused());
-                    } else {
-                        self.stop();
-                    }
-                }
-            }
+            Command::Remove(i) => self.remove(i),
             Command::Move { from, to } => {
                 if from != to && self.queue.move_item(from, to) {
                     self.queue_changed();
                 }
             }
-            Command::Restore(session) => {
-                if !self.queue.is_empty() || session.tracks.is_empty() {
-                    return;
-                }
-                let position = session.position();
-                self.queue.restore(session.tracks, session.index);
-                self.queue_changed();
-                self.source = session.source;
-                self.playback = Playback::Idle { paused: true };
-                let Some(track) = self.queue.current() else { return };
-                self.duration = track.duration.map(Duration::from_secs);
-                self.resume_at = Some((track.video_id.clone(), position));
-            }
+            Command::Restore(session) => self.restore(session),
             Command::SetSource(source) => self.source = source,
             Command::ClearQueue => {
                 self.source = None;
@@ -517,13 +461,7 @@ impl Controller {
                 self.queue_changed();
                 self.stop();
             }
-            _ => unreachable!("commande hors du groupe « file d'attente »"),
-        }
-    }
-
-    /// Commandes de transport : lecture, pause, déplacement, volume.
-    fn handle_transport(&mut self, cmd: &Command) {
-        match *cmd {
+            // Transport : lecture, pause, déplacement, volume
             Command::Toggle => {
                 if self.playback == Playback::Playing {
                     self.pause();
@@ -555,13 +493,7 @@ impl Controller {
                 self.apply_volume(1.0);
                 self.mark_config_dirty();
             }
-            _ => unreachable!("commande hors du groupe « transport »"),
-        }
-    }
-
-    /// Commandes de réglages : aléatoire, répétition, radio, config, session.
-    fn handle_settings(&mut self, cmd: Command) {
-        match cmd {
+            // Réglages et session
             Command::SetShuffle(on) => {
                 self.queue.set_shuffle(on);
                 self.config.shuffle = on;
@@ -595,8 +527,55 @@ impl Controller {
                 self.api = api;
                 self.maybe_load_radio();
             }
-            _ => unreachable!("commande hors du groupe « réglages »"),
+            Command::SetSleepTimer(mode) => self.set_sleep_timer(mode),
+            // Traitées par `run`.
+            Command::Quit | Command::QuitAndRun(_) => {}
+            // Résultats des tâches asynchrones
+            Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
+            Command::Prefetched { video_id, result } => self.on_prefetched(video_id, result),
+            Command::RadioLoaded { queue_id, result } => self.on_radio_loaded(queue_id, result),
         }
+        self.prefetch_next();
+    }
+
+    /// Ajoute des titres avec `add` ; une file vide démarre.
+    fn add_to_queue(&mut self, add: impl FnOnce(&mut Queue)) {
+        let was_empty = self.queue.is_empty();
+        add(&mut self.queue);
+        self.queue_changed();
+        if was_empty {
+            self.queue.jump(0);
+            self.start_current(self.playback.paused());
+        }
+    }
+
+    fn remove(&mut self, i: usize) {
+        let was_current = self.queue.remove(i);
+        if self.queue.is_empty() {
+            self.forget_radio();
+        }
+        self.queue_changed();
+        if was_current {
+            if self.queue.current().is_some() {
+                self.start_current(self.playback.paused());
+            } else {
+                self.stop();
+            }
+        }
+    }
+
+    fn restore(&mut self, session: Session) {
+        if !self.queue.is_empty() || session.tracks.is_empty() {
+            return;
+        }
+        let position = session.position();
+        self.queue.restore(session.tracks, session.index);
+        self.queue_changed();
+        self.source = session.source;
+        self.playback = Playback::Idle { paused: true };
+        let Some(track) = self.queue.current() else { return };
+        self.duration = track.duration.map(Duration::from_secs);
+        self.resume_at = Some((track.video_id.clone(), position));
     }
 
     fn play(&mut self) {
@@ -1028,6 +1007,16 @@ impl Controller {
     }
 }
 
+/// Quitte l'application, en lançant la nouvelle version si `cmd` le demande.
+fn quit(cmd: Command) -> ! {
+    if let Command::QuitAndRun(relaunch) = cmd
+        && let Err(e) = relaunch.spawn()
+    {
+        log::error!("Relance après la mise à jour impossible : {e}");
+    }
+    std::process::exit(0);
+}
+
 /// Gain à appliquer au son pour une position `volume` du curseur (0 à 1).
 /// L'oreille n'est pas linéaire : le cube rend les pas du curseur à peu près
 /// réguliers à l'écoute, sans changer 0 (muet) ni 1 (son d'origine).
@@ -1234,6 +1223,21 @@ mod tests {
         h.tick();
         assert_eq!(current_id(&h), Some("b"));
         assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn crashed_player_reports_every_lost_command() {
+        let mut h = harness();
+        h.state.lock().unwrap().playing = true;
+        // La boucle s'arrête quand plus personne ne peut envoyer de commande.
+        let (tx, rx) = crossbeam_channel::unbounded();
+        h.rx = rx;
+        tx.send(Command::Toggle).unwrap();
+        drop(tx);
+        h.run_crashed();
+        let s = h.state.lock().unwrap();
+        assert!(!s.playing);
+        assert_eq!((s.crashed, s.error.as_deref()), (2, Some(CRASHED)));
     }
 
     #[test]
