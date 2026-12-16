@@ -164,7 +164,8 @@ fn swipe(
         return;
     };
     let step = l.spread * l.scale;
-    let r = ui.interact(area, ui.scope_id().with("hologram"), Sense::click_and_drag());
+    // Sans focus : au clavier, les flèches à l'écran font la même chose.
+    let r = ui.interact(area, ui.scope_id().with("hologram"), Sense::CLICK | Sense::DRAG);
     if r.drag_started() {
         holo.drag = Some(Drag { from: holo.at, current, track: holo.track.clone() });
     }

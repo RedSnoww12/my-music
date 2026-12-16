@@ -3,7 +3,7 @@
 //! enregistrées » apparaît au-dessus du lecteur dès qu'un réglage change.
 
 use super::theme::{self, icon, size, weight};
-use super::{PlayerView, widgets};
+use super::{PlayerView, kit, widgets};
 use crate::app::{Action, App};
 use crate::config::Config;
 use crate::player::Command;
@@ -234,6 +234,7 @@ fn toggle_row(ui: &mut Ui, glyph: &str, title: &str, desc: &str, value: &mut boo
     if response.clicked() {
         *value = !*value;
     }
+    kit::named_choice(&response, egui::Role::Switch, title, *value);
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -249,6 +250,7 @@ fn toggle_row(ui: &mut Ui, glyph: &str, title: &str, desc: &str, value: &mut boo
     let x = egui::lerp(switch.left() + 12.0..=switch.right() - 12.0, on);
     painter.circle_filled(pos2(x, switch.center().y), 9.0, widgets::mix(theme::MUTED, theme::ON_ACCENT, on));
     row_text(ui, rect, rect.left() + PAD + 36.0 + 16.0, switch.left() - 16.0, title, desc);
+    kit::focus_ring(ui, &response, rect.shrink(3.0), theme::RADIUS_M);
 }
 
 /// Ligne « Qualité audio » : une puce par qualité, à droite.
@@ -436,6 +438,11 @@ fn advanced_header(ui: &mut Ui, open: bool) -> egui::Response {
     let galley = widgets::line(painter, "AVANCÉ", size::CAPTION, weight::SEMIBOLD, theme::MUTED, 200.0);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 40.0, 28.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    kit::named(
+        &response,
+        if open { "Masquer les réglages avancés" } else { "Afficher les réglages avancés" },
+    );
+    kit::focus_ring(ui, &response, rect, theme::RADIUS_S);
     let t = widgets::hover_t(ui, &response);
     let color = widgets::mix(theme::MUTED, theme::TEXT, t);
     let painter = ui.painter();

@@ -186,7 +186,7 @@ pub fn progress(ui: &mut Ui, rect: Rect, pv: &PlayerView, fill: Color32, actions
     let bar = rect.shrink2(vec2(time_w, 1.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
     let value = if total > 0.0 { now / total } else { 0.0 };
-    let out = widgets::slider(&mut child, value, bar.width(), fill, total > 0.0);
+    let out = widgets::slider(&mut child, "Position dans le titre", value, bar.width(), fill, total > 0.0);
     if let Some(f) = out.committed {
         actions.push(Action::Player(Command::Seek(Duration::from_secs_f32(f * total))));
     }
@@ -217,7 +217,7 @@ pub fn volume(ui: &mut Ui, pv: &PlayerView, wide: bool, actions: &mut Vec<Action
     let mut zone = Rect::NOTHING;
     if wide {
         let before = ui.cursor();
-        let s = widgets::slider(ui, v, 92.0, theme::TEXT, true);
+        let s = widgets::slider(ui, "Volume", v, 92.0, theme::TEXT, true);
         actions.extend(s.dragging.or(s.committed).map(set));
         let b = kit::icon_btn(ui, ic, mute, Btn::default());
         if b.clicked() {
@@ -236,7 +236,7 @@ pub fn volume(ui: &mut Ui, pv: &PlayerView, wide: bool, actions: &mut Vec<Action
                     if kit::icon_btn(ui, ic, mute, Btn::default()).clicked() {
                         actions.push(Action::ToggleMute);
                     }
-                    let s = widgets::slider(ui, v, 140.0, theme::TEXT, true);
+                    let s = widgets::slider(ui, "Volume", v, 140.0, theme::TEXT, true);
                     actions.extend(s.dragging.or(s.committed).map(set));
                 });
             });
@@ -321,9 +321,11 @@ fn add_to_playlist(ui: &mut Ui, library: &[PlaylistInfo], track: &Track, actions
         egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
             for p in kit::editable(library) {
                 let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                kit::named(&r, &p.title);
                 let t = kit::hover_t(ui, &r);
                 let fill = kit::mix(Color32::TRANSPARENT, theme::BORDER.gamma_multiply(0.6), t);
                 ui.painter().rect_filled(rect, theme::RADIUS_S, fill);
+                kit::focus_ring(ui, &r, rect.shrink(2.0), theme::RADIUS_S);
                 let g = kit::line(
                     ui.painter(),
                     &p.title,
@@ -432,6 +434,9 @@ fn row(
 ) -> Response {
     let sense = if clickable { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), sense);
+    if clickable {
+        kit::named(&response, label);
+    }
     let t = if clickable { widgets::hover_t(ui, &response) } else { 0.0 };
     let painter = ui.painter();
     painter.rect_filled(
@@ -459,6 +464,7 @@ fn row(
         egui::UiBuilder::new().max_rect(right_rect).layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     right(&mut child);
+    kit::focus_ring(ui, &response, rect.shrink(2.0), theme::RADIUS_M);
     response
 }
 
@@ -472,5 +478,6 @@ fn toggle_row(ui: &mut Ui, ic: &str, label: &str, value: &mut bool) -> bool {
     if resp.clicked() && !toggled {
         *value = !*value;
     }
+    kit::named_choice(&resp, egui::Role::Switch, label, *value);
     *value != before
 }

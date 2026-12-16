@@ -46,7 +46,7 @@ pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions:
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         for (f, label) in &tabs {
-            if kit::chip(ui, label, *f == filter).clicked() {
+            if widgets::chip(ui, label, *f == filter).clicked() {
                 filter = *f;
             }
         }
@@ -256,6 +256,8 @@ fn recent_searches(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
 fn suggestion_row(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    kit::named_choice(&response, egui::Role::Button, text, selected);
+    kit::focus_ring(ui, &response, rect.shrink(2.0), theme::RADIUS_S);
     if ui.is_rect_visible(rect) {
         let t = widgets::hover_t(ui, &response);
         let painter = ui.painter();

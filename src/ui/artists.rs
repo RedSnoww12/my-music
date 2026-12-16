@@ -136,6 +136,8 @@ fn sort_button(ui: &mut Ui, current: ArtistSort) -> Option<ArtistSort> {
     // Marges de 14 px, icônes de 16 px séparées du texte par 8 px.
     let width = 14.0 + 16.0 + 8.0 + galley.size().x + 8.0 + 16.0 + 14.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, TOOLBAR_H), egui::Sense::click());
+    kit::named(&response, &format!("Trier les artistes : {}", current.label()));
+    kit::focus_ring(ui, &response, rect, (TOOLBAR_H / 2.0) as u8);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     if ui.is_rect_visible(rect) {
         let t = widgets::hover_t(ui, &response).max(if open { 1.0 } else { 0.0 });
@@ -195,6 +197,8 @@ fn sort_button(ui: &mut Ui, current: ArtistSort) -> Option<ArtistSort> {
 fn sort_option(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    kit::named_choice(&response, egui::Role::MenuItemRadio, label, selected);
+    kit::focus_ring(ui, &response, rect.shrink(2.0), theme::RADIUS_S);
     if ui.is_rect_visible(rect) {
         let t = widgets::hover_t(ui, &response);
         let painter = ui.painter();
@@ -252,6 +256,7 @@ fn search_pill(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
         !text.is_empty(),
         egui::Button::new(theme::ic(theme::icon::X, 14.0).color(theme::MUTED)).frame(false),
     );
+    kit::named(&clear, "Effacer");
     if clear.on_hover_text("Effacer").clicked() {
         text.clear();
     }
@@ -269,9 +274,13 @@ fn artist_row(ui: &mut Ui, a: &ArtistInfo, last: Option<&str>, actions: &mut Vec
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let hovered = ui.rect_contains_pointer(rect);
+    kit::named(&response, &a.name);
+    let play_id = response.id.with("play");
+    let hovered =
+        ui.rect_contains_pointer(rect) || response.has_focus() || ui.memory(|m| m.has_focus(play_id));
     let t = ui.ctx().animate_bool_with_time(response.id.with("hover"), hovered, 0.12);
     ui.painter().rect_filled(rect, theme::RADIUS_M, widgets::mix(Color32::TRANSPARENT, theme::SELECTED, t));
+    kit::focus_ring(ui, &response, rect.shrink(2.0), theme::RADIUS_M);
 
     let photo = egui::Rect::from_min_size(
         egui::pos2(rect.left() + PAD, rect.center().y - PHOTO / 2.0),
@@ -311,7 +320,9 @@ fn artist_row(ui: &mut Ui, a: &ArtistInfo, last: Option<&str>, actions: &mut Vec
     let mut play_clicked = false;
     if t > 0.0 {
         let play_rect = egui::Rect::from_center_size(play_center, Vec2::splat(PLAY));
-        let play = ui.interact(play_rect, response.id.with("play"), egui::Sense::click());
+        let play = ui.interact(play_rect, play_id, egui::Sense::click());
+        kit::named(&play, &format!("Lire {}", a.name));
+        kit::focus_ring(ui, &play, play_rect.expand(1.0), (PLAY / 2.0) as u8 + 1);
         let painter = ui.painter();
         let fill =
             if play.hovered() { widgets::mix(theme::ACCENT, Color32::WHITE, 0.15) } else { theme::ACCENT };

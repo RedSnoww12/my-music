@@ -97,7 +97,7 @@ fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
 fn title_bar_focus(ui: &Ui) {
     let bar = egui::Id::unique("title_bar");
     let ids = ["minimize", "maximize", "restore", "close"].map(|b| bar.with(b));
-    for id in ids.into_iter().chain([egui::Id::unique("title_bar_drag")]) {
+    for id in ids {
         if let Some(r) = ui.ctx().read_response(id) {
             kit::focus_ring(ui, &r, r.rect.shrink(3.0), theme::RADIUS_S);
         }

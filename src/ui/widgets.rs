@@ -2,6 +2,7 @@
 //! curseur, carte. Les survols sont animés (fondu court) ; egui ne redessine
 //! que pendant l'animation, donc rien ne tourne au repos.
 
+use super::kit;
 use super::theme::{self, size, weight};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
@@ -67,6 +68,7 @@ pub fn button_sized(
     let width = width.unwrap_or(content_w + 36.0).max(content_w + 36.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+    kit::named(&response, label);
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -104,6 +106,7 @@ pub fn button_sized(
     if !enabled {
         painter.rect_filled(rect, radius, theme::BG.gamma_multiply(0.55));
     }
+    kit::focus_ring(ui, &response, rect, radius);
     response
 }
 
@@ -118,6 +121,7 @@ pub fn icon_button_sized(
     diameter: f32,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
+    kit::named(&response, tip);
     if ui.is_rect_visible(rect) {
         let t = hover_t(ui, &response);
         let painter = ui.painter();
@@ -131,6 +135,7 @@ pub fn icon_button_sized(
             FontId::new(size::ICON, egui::FontFamily::Name(family.into())),
             color,
         );
+        kit::focus_ring(ui, &response, rect.shrink(1.0), (diameter / 2.0) as u8);
     }
     response.on_hover_text(tip)
 }
@@ -158,8 +163,9 @@ pub fn line(
 // Interrupteur
 
 /// Interrupteur on / off. Renvoie la réponse ; `value` est inversé au clic.
+/// Sans focus : c'est la ligne qui le porte qui le reçoit, avec son nom.
 pub fn toggle(ui: &mut Ui, value: &mut bool) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::CLICK);
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
@@ -194,8 +200,9 @@ pub struct SliderOutput {
 }
 
 /// Curseur fin (progression, volume) : `value` entre 0 et 1.
-/// La poignée n'apparaît qu'au survol ou pendant le glisser.
-pub fn slider(ui: &mut Ui, value: f32, width: f32, fill: Color32, enabled: bool) -> SliderOutput {
+/// La poignée n'apparaît qu'au survol, pendant le glisser ou avec le focus ;
+/// les flèches haut et bas déplacent alors la valeur de 5 %.
+pub fn slider(ui: &mut Ui, name: &str, value: f32, width: f32, fill: Color32, enabled: bool) -> SliderOutput {
     let height = 16.0;
     let sense = if enabled { Sense::click_and_drag() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
@@ -203,9 +210,11 @@ pub fn slider(ui: &mut Ui, value: f32, width: f32, fill: Color32, enabled: bool)
     let pointer = response.interact_pointer_pos().map(|p| fraction_at(rail, p.x));
     let dragging = if response.dragged() { pointer } else { None };
     let committed = if response.drag_stopped() || response.clicked() { pointer } else { None };
+    let committed = committed.or_else(|| slider_keys(ui, &response, value).filter(|_| enabled));
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from((value * 100.0).round()), name));
     if ui.is_rect_visible(rect) {
         let shown = dragging.unwrap_or(value).clamp(0.0, 1.0);
-        let active = response.hovered() || response.dragged();
+        let active = response.hovered() || response.dragged() || response.has_focus();
         let t = ui.ctx().animate_bool_with_time(response.id.with("thumb"), active && enabled, FADE);
         let painter = ui.painter();
         painter.rect_filled(rail, CornerRadius::same(2), theme::TRACK);
@@ -215,8 +224,37 @@ pub fn slider(ui: &mut Ui, value: f32, width: f32, fill: Color32, enabled: bool)
         if t > 0.0 {
             painter.circle_filled(pos2(done.right(), rail.center().y), 6.0 * t, Color32::WHITE);
         }
+        kit::focus_ring(ui, &response, rect, 8);
     }
     SliderOutput { dragging, committed }
+}
+
+/// Pas d'un curseur au clavier.
+const SLIDER_STEP: f32 = 0.05;
+
+/// Nouvelle valeur demandée au clavier ou par un lecteur d'écran.
+fn slider_keys(ui: &Ui, r: &Response, value: f32) -> Option<f32> {
+    use egui::accesskit::Action;
+    ui.ctx().accesskit_node_builder(r.id, |node| {
+        node.add_action(Action::Increment);
+        node.add_action(Action::Decrement);
+    });
+    // Lu avant `ui.input` : egui se bloque si on l'interroge pendant.
+    let focused = r.has_focus();
+    if focused {
+        // Les flèches ne changent pas d'élément : gauche et droite restent aux
+        // raccourcis de lecture.
+        let filter =
+            egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, filter));
+    }
+    let steps = ui.input(|i| {
+        let key = |k| if focused { i.num_presses(k) as f32 } else { 0.0 };
+        let asked = |a| i.num_accesskit_action_requests(r.id, a) as f32;
+        key(egui::Key::ArrowUp) - key(egui::Key::ArrowDown) + asked(Action::Increment)
+            - asked(Action::Decrement)
+    });
+    (steps != 0.0).then(|| (value + steps * SLIDER_STEP).clamp(0.0, 1.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -227,6 +265,7 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let color = if selected { theme::ON_ACCENT } else { theme::TEXT };
     let galley = line(ui.painter(), label, size::BODY, weight::SEMIBOLD, color, 400.0);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 36.0), Sense::click());
+    kit::named_choice(&response, egui::Role::Button, label, selected);
     if ui.is_rect_visible(rect) {
         let t = hover_t(ui, &response);
         let fill = if selected {
@@ -238,6 +277,7 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
         painter.rect_filled(rect, CornerRadius::same(18), fill);
         let pos = rect.center() - galley.size() / 2.0;
         painter.galley(pos, galley, color);
+        kit::focus_ring(ui, &response, rect, 18);
     }
     response
 }
@@ -310,6 +350,34 @@ pub fn skeleton_rows(ui: &mut Ui, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focused_slider_follows_the_up_and_down_arrows() {
+        let ctx = egui::Context::default();
+        let press = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frame = |events| {
+            let mut committed = None;
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                committed = slider(ui, "Volume", 0.5, 92.0, theme::TEXT, true).committed;
+            });
+            out.textures_delta.clear();
+            committed
+        };
+        frame(vec![]);
+        assert_eq!(frame(vec![press(egui::Key::ArrowUp)]), None, "sans focus");
+        // Tab donne le focus au curseur, et les flèches ne le lui reprennent pas.
+        frame(vec![press(egui::Key::Tab)]);
+        frame(vec![]);
+        frame(vec![]);
+        assert_eq!(frame(vec![press(egui::Key::ArrowUp)]), Some(0.55));
+        assert_eq!(frame(vec![press(egui::Key::ArrowDown)]), Some(0.45));
+    }
 
     #[test]
     fn fraction_follows_the_rail() {
