@@ -1541,6 +1541,77 @@ mod tests {
         assert_eq!((&app.view, app.list.list.title.as_str()), (&View::Playlist("c".into()), "c"));
     }
 
+    /// Dessine `view` et renvoie les éléments atteints par Tab qui n'ont pas
+    /// de nom pour un lecteur d'écran.
+    fn unnamed(app: &mut App, view: View) -> Vec<String> {
+        let ctx = app.ctx.clone();
+        app.view = view;
+        let mut nodes = Vec::new();
+        for _ in 0..3 {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1120.0, 740.0));
+            let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| ui::draw(app, ui, &mut Vec::new()));
+            out.textures_delta.clear();
+            nodes = out.platform_output.accesskit_update.expect("accesskit actif").nodes;
+        }
+        assert!(nodes.len() > 5, "{:?} : rien de dessiné", app.view);
+        let focusable = nodes.iter().filter(|(_, n)| n.supports_action(egui::accesskit::Action::Focus));
+        let text_field = |n: &egui::accesskit::Node| n.placeholder().is_some();
+        focusable
+            .filter(|(_, n)| n.label().is_none_or(str::is_empty) && !text_field(n))
+            .map(|(_, n)| format!("{:?} {:?}", n.role(), n.bounds()))
+            .collect()
+    }
+
+    #[test]
+    fn everything_reached_with_tab_has_a_name() {
+        let (mut app, _rt) = app();
+        ui::theme::apply(&app.ctx);
+        app.ctx.enable_accesskit();
+        let track = |id: &str| Track {
+            video_id: id.into(),
+            title: format!("Titre {id}"),
+            artist: "Artiste".into(),
+            album: Some("Album".into()),
+            duration: Some(200),
+            thumbnail: None,
+            artist_id: Some("UC1".into()),
+            album_id: Some("MP1".into()),
+        };
+        let tracks: Vec<Track> = ["a", "b", "c"].map(track).into();
+        let playlist = PlaylistInfo {
+            id: "p".into(),
+            title: "Playlist".into(),
+            subtitle: String::new(),
+            thumbnail: None,
+        };
+        let artist =
+            ArtistInfo { id: "UC1".into(), name: "Artiste".into(), subtitle: "12 K".into(), thumbnail: None };
+        app.library = vec![playlist];
+        app.liked.tracks = tracks.clone();
+        app.artists.followed = vec![artist];
+        app.search.history.push("daft punk");
+        app.queue_open = true;
+        {
+            let mut s = app.player.state.lock().unwrap();
+            (s.queue, s.queue_version, s.current) = (tracks, 1, Some(0));
+            s.duration = Some(Duration::from_secs(200));
+        }
+        for view in [
+            View::Login,
+            View::Home,
+            View::Search,
+            View::Library,
+            View::Artists,
+            View::Liked,
+            View::Settings,
+            View::NowPlaying,
+        ] {
+            let missing = unnamed(&mut app, view);
+            assert!(missing.is_empty(), "{:?} : {missing:#?}", app.view);
+        }
+    }
+
     #[test]
     fn leaving_now_playing_returns_to_the_page_below() {
         let (mut app, _rt) = app();

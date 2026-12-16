@@ -57,7 +57,7 @@ pub fn draw(ui: &mut Ui) {
             let rect = ui.max_rect();
             // La zone de glisser est posée avant les boutons : ceux-ci, ajoutés
             // après, passent devant pour le survol et le clic.
-            let bar = ui.interact(rect, Id::unique("title_bar_drag"), Sense::click_and_drag());
+            let bar = ui.interact(rect, Id::unique("title_bar_drag"), Sense::CLICK | Sense::DRAG);
             let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
             if bar.double_clicked() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
@@ -97,6 +97,7 @@ fn control_button(ui: &mut Ui, rect: Rect, control: Control) -> egui::Response {
         Control::Close => ("close", "Fermer"),
     };
     let response = ui.interact(rect, Id::unique("title_bar").with(id), Sense::click()).on_hover_text(tip);
+    super::kit::named(&response, tip);
     let t = hover_t(ui, &response);
     let (fill, glyph) = match control {
         Control::Close => (CLOSE_HOVER, mix(theme::ICON, Color32::WHITE, t)),
@@ -158,7 +159,7 @@ pub fn resize_edges(ctx: &egui::Context) {
             .movable(false)
             .constrain(false)
             .show(ctx, |ui| {
-                let (_, response) = ui.allocate_exact_size(rect.size(), Sense::drag());
+                let (_, response) = ui.allocate_exact_size(rect.size(), Sense::DRAG);
                 if response.hovered() || response.dragged() {
                     ui.ctx().set_cursor_icon(cursor(dir));
                 }

@@ -261,7 +261,7 @@ pub fn page_header(ui: &mut Ui, h: &Header, actions: &mut Vec<Action>) {
     }
     if let Some(on) = h.follow {
         let (ic, label) = if on { (icon::CHECK, "Abonné") } else { (icon::USER_PLUS, "Suivre") };
-        if kit::button(ui, Kind::Outline, Some(ic), label, true).clicked() {
+        if widgets::button(ui, Kind::Outline, Some(ic), label, true).clicked() {
             actions.push(Action::SetSubscribed(!on));
         }
     } else if kit::icon_btn(ui, icon::ARROW_CLOCKWISE, "Rafraîchir (F5)", Btn { d: 40.0, ..Btn::default() })

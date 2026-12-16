@@ -34,6 +34,11 @@ pub fn named(r: &Response, name: &str) {
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), name));
 }
 
+/// [`named`] pour ce qui est choisi ou non : interrupteur, puce, ligne de menu.
+pub fn named_choice(r: &Response, role: egui::Role, name: &str, on: bool) {
+    r.widget_info(|| egui::WidgetInfo::selected(role, r.enabled(), on, name));
+}
+
 #[derive(Clone, Copy)]
 pub struct Btn {
     pub active: bool,
@@ -96,14 +101,6 @@ pub fn play_btn(ui: &mut Ui, ic: &str, fill: Color32, d: f32, enabled: bool, tip
     r.on_hover_text(tip)
 }
 
-/// Bouton à texte du projet, avec le contour de focus.
-pub fn button(ui: &mut Ui, kind: widgets::Kind, ic: Option<&str>, label: &str, enabled: bool) -> Response {
-    let r = widgets::button(ui, kind, ic, label, enabled);
-    named(&r, label);
-    focus_ring(ui, &r, r.rect, 20);
-    r
-}
-
 /// État vide ou erreur. Dans une petite fenêtre, l'illustration disparaît
 /// pour que le bouton reste visible sans défiler.
 pub fn empty_state(ui: &mut Ui, ic: &str, title: &str, text: &str, action: Option<(&str, &str)>) -> bool {
@@ -128,18 +125,11 @@ pub fn empty_state(ui: &mut Ui, ic: &str, title: &str, text: &str, action: Optio
             ui.add_space(16.0);
             // Dans un bouton plein l'icône est remplie : pas pour la loupe.
             let ic = (ic != icon::MAGNIFYING_GLASS).then_some(ic);
-            clicked = button(ui, widgets::Kind::Primary, ic, label, true).clicked();
+            clicked = widgets::button(ui, widgets::Kind::Primary, ic, label, true).clicked();
         }
         ui.add_space(24.0);
     });
     clicked
-}
-
-pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
-    let r = widgets::chip(ui, label, on);
-    named(&r, label);
-    focus_ring(ui, &r, r.rect, 18);
-    r
 }
 
 /// Texte cliquable, souligné au survol ; posé à `pos` (coin haut gauche).
@@ -383,6 +373,7 @@ impl<'a> Rows<'a> {
         named(&r, &format!("{}, {}", t.title, t.artist));
         let more_rect = Rect::from_center_size(rect.right_center() - vec2(22.0, 0.0), Vec2::splat(34.0));
         let more = ui.interact(more_rect, id.with("more"), Sense::click());
+        named(&more, "Plus d'actions");
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
         let hot = ui.rect_contains_pointer(rect) || r.has_focus() || more.has_focus() || open;
         let current = self.current == Some(t.video_id.as_str());
