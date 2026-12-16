@@ -72,20 +72,23 @@ async fn remove_profile(profile: &Path) {
 
 /// Dans le processus de la fenêtre : la montre, puis renvoie `true` (il n'y a
 /// plus qu'à quitter). `false` pour un lancement normal de l'app.
+#[cfg(windows)]
 pub fn run_if_requested() -> bool {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_none_or(|a| a != FLAG) {
         return false;
     }
-    #[cfg(windows)]
-    {
-        let result = args.next().context("dossier manquant").and_then(|dir| window::run(dir.into()));
-        if let Err(e) = result {
-            log::error!("Fenêtre de connexion : {e:#}");
-            std::process::exit(1);
-        }
+    let result = args.next().context("dossier manquant").and_then(|dir| window::run(dir.into()));
+    if let Err(e) = result {
+        log::error!("Fenêtre de connexion : {e:#}");
+        std::process::exit(1);
     }
     true
+}
+
+#[cfg(not(windows))]
+pub fn run_if_requested() -> bool {
+    false
 }
 
 #[cfg(windows)]
