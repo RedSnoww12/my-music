@@ -48,9 +48,10 @@ pub fn start(updates: Receiver<MediaUpdate>, state: SharedState) {
             let wanted = current.as_ref().filter(|_| enabled).and_then(|(u, start)| activity(u, *start));
             let Some(wanted) = wanted else {
                 ipc = None;
+                sent = false;
                 continue;
             };
-            if sent && ipc.is_some() {
+            if sent {
                 continue;
             }
             if ipc.is_none() {
@@ -351,9 +352,10 @@ mod tests {
         assert_eq!(a["state"].as_str().unwrap().chars().count(), 128);
     }
 
-    /// Discord doit être lancé : la présence s'affiche jusqu'à la fin du test.
+    /// Vrai client Discord : la présence s'affiche jusqu'à la fin du test.
+    /// `cargo test real_discord -- --ignored`
     #[test]
-    #[ignore]
+    #[ignore = "Discord lancé"]
     fn real_discord_accepts_the_activity() {
         let mut ipc = connect().expect("Discord lancé et identifiant accepté");
         ipc.set_activity(activity(&update(), unix_ms()).unwrap()).unwrap();
