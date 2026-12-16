@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.2](https://github.com/RedSnoww12/my-music/compare/v1.10.1...v1.10.2) (2026-12-16)
+
+
+### 🐛 Corrections
+
+* **ui:** afficher les titres japonais, coréens, chinois ou arabes ([#160](https://github.com/RedSnoww12/my-music/issues/160)) ([5ebfc83](https://github.com/RedSnoww12/my-music/commit/5ebfc83d4bcc3b4ccfc69b04828b5421cc937254a794dfcb838496e84e5ff719)), closes [#107](https://github.com/RedSnoww12/my-music/issues/107)
+
 ## [1.10.1](https://github.com/RedSnoww12/my-music/compare/v1.10.0...v1.10.1) (2026-12-16)
 
 
