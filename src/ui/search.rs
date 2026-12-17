@@ -143,8 +143,12 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         .align(egui::Align2::LEFT_CENTER);
     let inner = Rect::from_min_max(rect.min + vec2(42.0, 2.0), rect.max - vec2(44.0, 2.0));
     let edit = ui.put(inner, edit);
+    // Une fenêtre au-dessus de la page garde le curseur.
+    let covered = app.new_playlist.is_some();
     let s = &mut app.search;
-    if std::mem::take(&mut s.focus_search) || (s.results.is_none() && s.query.is_empty() && !focused) {
+    if std::mem::take(&mut s.focus_search)
+        || (!covered && s.results.is_none() && s.query.is_empty() && !focused)
+    {
         edit.request_focus();
     }
     let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));

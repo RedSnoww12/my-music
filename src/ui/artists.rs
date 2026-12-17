@@ -33,7 +33,7 @@ pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>
     } else {
         Some(format!("{total} suivis"))
     };
-    pages::count_and_refresh(head, count.as_deref(), actions);
+    pages::count_and_refresh(head, count.as_deref(), actions, |_, _| {});
     ui.add_space(6.0);
 
     // Barre d'outils : la recherche à gauche ; le tri et l'affichage à droite.

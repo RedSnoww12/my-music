@@ -123,8 +123,8 @@ pub fn empty_state(ui: &mut Ui, ic: &str, title: &str, text: &str, action: Optio
         });
         if let Some((ic, label)) = action {
             ui.add_space(16.0);
-            // Dans un bouton plein l'icône est remplie : pas pour la loupe.
-            let ic = (ic != icon::MAGNIFYING_GLASS).then_some(ic);
+            // Dans un bouton plein l'icône est remplie : pas pour la loupe ni le +.
+            let ic = (![icon::MAGNIFYING_GLASS, icon::PLUS].contains(&ic)).then_some(ic);
             clicked = widgets::button(ui, widgets::Kind::Primary, ic, label, true).clicked();
         }
         ui.add_space(24.0);
@@ -486,14 +486,15 @@ pub fn track_menu(ui: &mut Ui, library: &[PlaylistInfo], liked: bool, t: &Track,
     ui.menu_button((theme::ic(icon::PLAYLIST, 17.0), "Ajouter à une playlist"), |ui| {
         egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
             ui.set_max_width(260.0);
+            if ui.button((theme::ic(icon::PLUS, 15.0), "Nouvelle playlist…")).clicked() {
+                actions.push(Action::NewPlaylist(Some(t.clone())));
+                ui.close();
+            }
             for p in editable(library) {
                 if ui.add(egui::Button::new(&p.title).truncate()).clicked() {
                     actions.push(Action::AddToPlaylist { playlist: p.clone(), track: t.clone() });
                     ui.close();
                 }
-            }
-            if editable(library).next().is_none() {
-                ui.label(egui::RichText::new("Aucune playlist").color(theme::MUTED));
             }
         });
     });

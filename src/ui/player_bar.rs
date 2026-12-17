@@ -318,6 +318,11 @@ fn add_to_playlist(ui: &mut Ui, library: &[PlaylistInfo], track: &Track, actions
         open = !open;
     }
     if open {
+        if row(ui, icon::PLUS, false, "Nouvelle playlist…", true, |_| {}).clicked() {
+            actions.push(Action::NewPlaylist(Some(track.clone())));
+            open = false;
+            ui.close();
+        }
         egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
             for p in kit::editable(library) {
                 let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
