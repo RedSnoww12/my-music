@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/RedSnoww12/my-music/compare/v1.14.0...v1.15.0) (2026-12-17)
+
+
+### ✨ Nouveautés
+
+* créer une playlist depuis la bibliothèque ou un titre ([#179](https://github.com/RedSnoww12/my-music/issues/179)) ([e7f2e5f](https://github.com/RedSnoww12/my-music/commit/e7f2e5fc6661a37d8c92557e015916a498afe5f807cebf6d42306bad7c3c71dc))
+
 ## [1.14.0](https://github.com/RedSnoww12/my-music/compare/v1.13.0...v1.14.0) (2026-12-17)
 
 
