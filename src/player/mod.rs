@@ -66,6 +66,8 @@ pub enum Command {
     SetRadio(bool),
     /// « En lecture » en hologramme, ou avec la pochette simple.
     SetHologram(bool),
+    /// Barre latérale repliée aux icônes (choix enregistré avec la config).
+    SetSidebarCollapsed(bool),
     SetConfig(Config),
     /// Session YouTube Music (API + cookies pour l'extraction audio).
     SetApi(Option<(Api, String)>),
@@ -514,6 +516,10 @@ impl Controller {
             }
             Command::SetHologram(on) => {
                 self.config.hologram = on;
+                self.mark_config_dirty();
+            }
+            Command::SetSidebarCollapsed(on) => {
+                self.config.sidebar_collapsed = on;
                 self.mark_config_dirty();
             }
             Command::SetConfig(cfg) => {

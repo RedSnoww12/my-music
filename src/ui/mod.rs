@@ -50,7 +50,8 @@ pub struct PlayerView {
 
 /// Hauteur d'une ligne de titre ou d'artiste.
 pub const ROW_HEIGHT: f32 = 54.0;
-/// En dessous, la barre latérale se réduit aux icônes.
+/// En dessous, la barre latérale se réduit aux icônes, sans bouton pour la
+/// déplier.
 const COMPACT: f32 = 920.0;
 /// En dessous, la file d'attente est une page et non un panneau.
 pub const SIDE_QUEUE: f32 = 1000.0;
@@ -109,9 +110,12 @@ fn shell(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>)
     let all = ui.available_rect_before_wrap();
     let area = Rect::from_min_max(all.min + vec2(gap, 0.0), all.max - vec2(gap, gap));
 
-    let compact = all.width() < COMPACT;
+    let narrow = all.width() < COMPACT;
+    let compact = narrow || pv.config.sidebar_collapsed;
     let side = area.with_max_x(area.left() + if compact { sidebar::COMPACT_W } else { sidebar::W });
-    sidebar::draw(app, ui, side, compact, actions);
+    // Dans une fenêtre étroite, la barre reste réduite : pas de bouton.
+    let toggle = (!narrow).then_some(pv.config.sidebar_collapsed);
+    sidebar::draw(app, ui, side, compact, toggle, actions);
 
     let mut content = area.with_min_x(side.right() + gap);
     if app.queue_open && all.width() >= SIDE_QUEUE {
