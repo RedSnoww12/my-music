@@ -1,11 +1,13 @@
 //! Barre latérale : les pages, puis les playlists de la bibliothèque. Les
 //! réglages sont à côté du logo. Dans une petite fenêtre, elle se réduit à
-//! une colonne d'icônes et de pochettes.
+//! une colonne d'icônes et de pochettes ; ailleurs, une flèche la replie ou
+//! la déplie.
 
 use super::kit::{self, Btn};
 use super::theme::{self, icon, size, weight};
 use super::{rounded_cover, widgets};
 use crate::app::{Action, App, View};
+use crate::player::Command;
 use crate::update::UpdateStatus;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
 
@@ -20,7 +22,16 @@ const NAV: [(View, &str, &str); 5] = [
     (View::Liked, icon::HEART, "Titres aimés"),
 ];
 
-pub fn draw(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec<Action>) {
+/// `toggle` : état replié de la flèche, `None` quand la fenêtre est trop
+/// étroite pour déplier la barre.
+pub fn draw(
+    app: &App,
+    ui: &mut Ui,
+    rect: Rect,
+    compact: bool,
+    toggle: Option<bool>,
+    actions: &mut Vec<Action>,
+) {
     let nav_h =
         if compact { 12.0 + NAV.len() as f32 * 42.0 + 10.0 } else { 58.0 + NAV.len() as f32 * 40.0 + 8.0 };
     let top = rect.with_max_y(rect.top() + nav_h);
@@ -55,7 +66,22 @@ pub fn draw(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec
         y += h;
     }
 
-    playlists(app, ui, lists, compact, actions);
+    playlists(app, ui, lists, compact, toggle, actions);
+}
+
+/// Flèche qui replie (gauche) ou déplie (droite) la barre latérale.
+fn collapse_btn(ui: &Ui, center: egui::Pos2, collapsed: bool, actions: &mut Vec<Action>) {
+    let rect = Rect::from_center_size(center, Vec2::splat(28.0));
+    let r = ui.interact(rect, egui::Id::unique("sidebar_toggle"), Sense::click());
+    let (ic, tip) = if collapsed {
+        (icon::CARET_RIGHT, "Déplier la barre latérale")
+    } else {
+        (icon::CARET_LEFT, "Replier la barre latérale")
+    };
+    let o = Btn { d: 28.0, ..Btn::default() };
+    if kit::icon_btn_at(ui, rect, r, ic, tip, o).clicked() {
+        actions.push(Action::Player(Command::SetSidebarCollapsed(!collapsed)));
+    }
 }
 
 fn logo(ui: &Ui, min: egui::Pos2) {
@@ -104,9 +130,20 @@ fn no_playlists(app: &App) -> bool {
     app.library.is_empty() && !app.library_loading
 }
 
-fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Vec<Action>) {
+fn playlists(
+    app: &App,
+    ui: &mut Ui,
+    rect: Rect,
+    compact: bool,
+    toggle: Option<bool>,
+    actions: &mut Vec<Action>,
+) {
     let mut inner = rect.shrink2(vec2(8.0, 10.0));
     if compact {
+        if let Some(collapsed) = toggle {
+            collapse_btn(ui, pos2(inner.center().x, inner.top() + 14.0), collapsed, actions);
+            inner.set_top(inner.top() + 34.0);
+        }
         // Pas de place à côté du logo : les réglages vont tout en bas.
         let gear = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 26.0), Vec2::splat(36.0));
         settings(app, ui, gear, actions);
@@ -132,6 +169,9 @@ fn playlists(app: &App, ui: &mut Ui, rect: Rect, compact: bool, actions: &mut Ve
         let g =
             kit::line(ui.painter(), "Playlists", size::SMALL, weight::SEMIBOLD, theme::MUTED, inner.width());
         ui.painter().galley(inner.min + vec2(10.0, 4.0), g, theme::MUTED);
+        if let Some(collapsed) = toggle {
+            collapse_btn(ui, pos2(inner.right() - 14.0, inner.top() + 11.0), collapsed, actions);
+        }
         inner.set_top(inner.top() + 30.0);
     }
     let h = if compact { 48.0 } else { 50.0 };

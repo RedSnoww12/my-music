@@ -172,6 +172,7 @@ fn to_save(mut draft: Config, saved: &Config) -> Config {
     draft.repeat = saved.repeat;
     draft.radio = saved.radio;
     draft.hologram = saved.hologram;
+    draft.sidebar_collapsed = saved.sidebar_collapsed;
     draft
 }
 
@@ -707,6 +708,18 @@ mod tests {
         let cfg = to_save(draft.clone(), &saved);
         assert_eq!(cfg.hologram, saved.hologram);
         assert_eq!(cfg.notify_track_change, draft.notify_track_change);
+    }
+
+    #[test]
+    fn old_draft_keeps_the_sidebar_folded_from_the_sidebar() {
+        let mut draft = Config::default();
+        // Flèche de la barre latérale, après l'ouverture des réglages.
+        let mut saved = draft.clone();
+        saved.sidebar_collapsed = !draft.sidebar_collapsed;
+        assert!(!changed(&draft, &saved), "rien à enregistrer sur cette page");
+        draft.notify_track_change = !draft.notify_track_change;
+        let cfg = to_save(draft, &saved);
+        assert_eq!(cfg.sidebar_collapsed, saved.sidebar_collapsed);
     }
 
     #[test]

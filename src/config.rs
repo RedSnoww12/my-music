@@ -38,6 +38,8 @@ pub struct Config {
     pub hologram: bool,
     /// Titre en cours sur le profil Discord (Rich Presence).
     pub discord_presence: bool,
+    /// Barre latérale repliée aux icônes, même dans une grande fenêtre.
+    pub sidebar_collapsed: bool,
 }
 
 impl Default for Config {
@@ -57,6 +59,7 @@ impl Default for Config {
             notify_track_change: false,
             hologram: false,
             discord_presence: false,
+            sidebar_collapsed: false,
         }
     }
 }
