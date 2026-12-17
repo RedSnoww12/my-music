@@ -116,7 +116,17 @@ fn library(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>)
         1 => Some("1 playlist".to_owned()),
         n => Some(format!("{n} playlists")),
     };
-    count_and_refresh(head, count.as_deref(), actions);
+    // Bibliothèque vide : le bouton est au milieu de la page.
+    let empty = app.library.is_empty() && !app.library_loading;
+    count_and_refresh(head, count.as_deref(), actions, |ui, actions| {
+        if empty {
+            return;
+        }
+        ui.add_space(6.0);
+        if widgets::button(ui, Kind::Outline, Some(icon::PLUS), "Nouvelle playlist", true).clicked() {
+            actions.push(Action::NewPlaylist(None));
+        }
+    });
     let items: Vec<_> = app.library.iter().cloned().map(Collection::Playlist).collect();
     let (loading, visit) = (app.library_loading, app.visit);
     scroll(ui, visit, |ui| {
@@ -126,18 +136,23 @@ fn library(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>)
         } else if loading {
             skeleton_cards(ui, false);
         } else {
-            let text = "Les playlists de ton compte YouTube Music apparaîtront ici.";
-            let go = Some((icon::MAGNIFYING_GLASS, "Rechercher"));
+            let text = "Crée ta première playlist : elle sera aussi dans ton compte YouTube Music.";
+            let go = Some((icon::PLUS, "Nouvelle playlist"));
             if kit::empty_state(ui, icon::PLAYLIST, "Aucune playlist", text, go) {
-                actions.push(Action::Navigate(View::Search));
+                actions.push(Action::NewPlaylist(None));
             }
         }
     });
 }
 
 /// Suite du bandeau des pages Bibliothèque et Artistes : pastille de compte,
-/// et « Actualiser » à droite.
-pub fn count_and_refresh(head: &mut Ui, count: Option<&str>, actions: &mut Vec<Action>) {
+/// et « Actualiser » à droite, précédé de ce que dessine `extra`.
+pub fn count_and_refresh(
+    head: &mut Ui,
+    count: Option<&str>,
+    actions: &mut Vec<Action>,
+    extra: impl FnOnce(&mut Ui, &mut Vec<Action>),
+) {
     if let Some(count) = count {
         head.add_space(12.0);
         widgets::pill(head, count);
@@ -146,6 +161,7 @@ pub fn count_and_refresh(head: &mut Ui, count: Option<&str>, actions: &mut Vec<A
         if kit::icon_btn(ui, icon::ARROW_CLOCKWISE, "Actualiser (F5)", Btn::default()).clicked() {
             actions.push(Action::Reload);
         }
+        extra(ui, actions);
     });
 }
 

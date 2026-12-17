@@ -3,6 +3,7 @@
 //! lecteur et lui envoyer des commandes.
 
 mod login;
+mod new_playlist;
 
 pub use login::{Busy, Login};
 
@@ -89,6 +90,12 @@ pub enum UiMsg {
         subscribed: bool,
         result: Result<(), Error>,
     },
+    /// Réponse à la création d'une playlist.
+    PlaylistCreated {
+        /// Numéro de la fenêtre « Nouvelle playlist » qui l'a demandée.
+        form: u64,
+        result: Result<PlaylistInfo, Error>,
+    },
     /// Titres d'une collection lancée depuis sa carte (bouton ▶).
     PlayTracks {
         /// Valeur de `App::play_request` à la demande.
@@ -159,6 +166,10 @@ pub enum Action {
         playlist: PlaylistInfo,
         track: Track,
     },
+    /// Ouvre la fenêtre « Nouvelle playlist », avec le titre à y mettre.
+    NewPlaylist(Option<Track>),
+    /// « Créer » dans cette fenêtre.
+    CreatePlaylist,
     Player(Command),
     Search(String),
     /// Demande les suggestions pour ce début de recherche.
@@ -281,6 +292,10 @@ pub struct App {
     pub login: Login,
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
+    /// Fenêtre « Nouvelle playlist », si elle est ouverte.
+    pub new_playlist: Option<new_playlist::NewPlaylist>,
+    /// Dernier numéro donné à cette fenêtre.
+    new_playlists: u64,
     /// Artistes suivis, tri, affichage et dernières écoutes de l'onglet Artistes.
     pub artists: Artists,
     /// Page d'artiste affichée.
@@ -393,6 +408,8 @@ impl App {
             login: Login::new(signin::AVAILABLE),
             library: Vec::new(),
             library_loading: false,
+            new_playlist: None,
+            new_playlists: 0,
             artists,
             artist: None,
             liked: Liked::default(),
@@ -872,6 +889,7 @@ impl App {
                 Err(e) => self.report_error(collection.title(), e),
             },
             UiMsg::Lyrics { load, result } => self.lyrics.finish_load(load, result),
+            UiMsg::PlaylistCreated { form, result } => self.finish_new_playlist(form, result),
             UiMsg::LikeChanged { change, result } => {
                 if self.liked.settle(change, result.is_ok())
                     && let Err(e) = result
@@ -1017,6 +1035,8 @@ impl App {
                     }
                 });
             }
+            Action::NewPlaylist(track) => self.open_new_playlist(track),
+            Action::CreatePlaylist => self.create_playlist(),
             Action::Player(cmd) => {
                 if matches!(cmd, Command::Jump(_)) {
                     self.play_request += 1;
@@ -1058,6 +1078,7 @@ impl App {
                 auth::delete_cookie(&self.data_dir);
                 self.api = None;
                 self.library.clear();
+                self.new_playlist = None;
                 self.artist = None;
                 self.liked.clear();
                 self.rest = None;
@@ -1188,14 +1209,14 @@ impl eframe::App for App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::search::SearchFilter;
     use crate::update::{CheckStatus, UpdateStatus};
 
     /// App sans fenêtre, sans compte et sans lecteur. Le runtime doit vivre
     /// aussi longtemps qu'elle.
-    pub(super) fn app() -> (App, tokio::runtime::Runtime) {
+    pub(crate) fn app() -> (App, tokio::runtime::Runtime) {
         let rt = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
         let (tx, _) = crossbeam_channel::unbounded();
         let player = PlayerHandle { tx, state: Default::default(), scope: Default::default() };
@@ -1474,6 +1495,10 @@ mod tests {
             let missing = unnamed(&mut app, view);
             assert!(missing.is_empty(), "{:?} : {missing:#?}", app.view);
         }
+        // Fenêtre « Nouvelle playlist ».
+        app.apply(Action::NewPlaylist(Some(track("a"))));
+        let missing = unnamed(&mut app, View::Library);
+        assert!(missing.is_empty(), "nouvelle playlist : {missing:#?}");
         // Import des cookies déplié (Windows) : d'autres champs et boutons.
         app.login.manual = true;
         let missing = unnamed(&mut app, View::Login);

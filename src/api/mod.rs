@@ -10,7 +10,8 @@ use std::sync::Arc;
 use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::common::{AlbumID, ArtistChannelID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
 use ytmapi_rs::parse::{AlbumResult, PlaylistItem, SearchResultVideo};
-use ytmapi_rs::query::{GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
+use ytmapi_rs::query::playlist::PrivacyStatus;
+use ytmapi_rs::query::{CreatePlaylistQuery, GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
 use ytmapi_rs::{YtMusic, YtMusicBuilder};
 
 pub use lyrics::Lyrics;
@@ -356,6 +357,20 @@ impl Api {
             )
             .await?;
         Ok(())
+    }
+
+    /// Crée une playlist privée, avec le titre `video_id` s'il est donné.
+    /// Renvoie son identifiant.
+    pub async fn create_playlist(&self, title: &str, video_id: Option<&str>) -> Result<String> {
+        let query = CreatePlaylistQuery::new(title, None, PrivacyStatus::Private);
+        let id = match video_id {
+            Some(id) => {
+                let first = VideoID::from_raw(id.to_string());
+                self.yt.create_playlist(query.with_video_ids([first])).await?
+            }
+            None => self.yt.create_playlist(query).await?,
+        };
+        Ok(id.get_raw().to_string())
     }
 
     /// Signale l'écoute à YouTube Music (historique et recommandations).
