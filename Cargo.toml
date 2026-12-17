@@ -1,6 +1,6 @@
 [package]
 name = "my-music"
-version = "1.13.0"
+version = "1.14.0"
 edition = "2024"
 # MSRV : imposée par egui/eframe 0.38 (le code lui-même demande 1.88 pour les let-chains).
 rust-version = "1.95"

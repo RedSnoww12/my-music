@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/RedSnoww12/my-music/compare/v1.13.0...v1.14.0) (2026-12-17)
+
+
+### ✨ Nouveautés
+
+* **ui:** replier et déplier la barre latérale avec une flèche ([#177](https://github.com/RedSnoww12/my-music/issues/177)) ([3284644](https://github.com/RedSnoww12/my-music/commit/3284644d1d4d9de32611aa643ab14c500333b4e6fec15827921883ae0455bf2a)), closes [#176](https://github.com/RedSnoww12/my-music/issues/176)
+
 ## [1.13.0](https://github.com/RedSnoww12/my-music/compare/v1.12.0...v1.13.0) (2026-12-16)
 
 
