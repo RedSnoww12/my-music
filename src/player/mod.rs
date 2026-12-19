@@ -1220,6 +1220,7 @@ mod tests {
             thumbnail: None,
             artist_id: None,
             album_id: None,
+            entry_id: None,
         }
     }
 

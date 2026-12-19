@@ -8,10 +8,14 @@ pub use crate::error::{Error, Result};
 use futures::StreamExt;
 use std::sync::Arc;
 use ytmapi_rs::auth::BrowserToken;
-use ytmapi_rs::common::{AlbumID, ArtistChannelID, LikeStatus, PlaylistID, Thumbnail, VideoID, YoutubeID};
+use ytmapi_rs::common::{
+    AlbumID, ApiOutcome, ArtistChannelID, LikeStatus, PlaylistID, SetVideoID, Thumbnail, VideoID, YoutubeID,
+};
 use ytmapi_rs::parse::{AlbumResult, PlaylistItem, SearchResultVideo};
-use ytmapi_rs::query::playlist::PrivacyStatus;
-use ytmapi_rs::query::{CreatePlaylistQuery, GetLibraryPlaylistsQuery, GetPlaylistTracksQuery};
+use ytmapi_rs::query::playlist::{GetPlaylistDetailsQuery, PrivacyStatus};
+use ytmapi_rs::query::{
+    CreatePlaylistQuery, EditPlaylistQuery, GetLibraryPlaylistsQuery, GetPlaylistTracksQuery,
+};
 use ytmapi_rs::{YtMusic, YtMusicBuilder};
 
 pub use lyrics::Lyrics;
@@ -86,10 +90,7 @@ impl Api {
 
     /// Titres d'une playlist. `on_page` reçoit chaque page dès son arrivée.
     pub async fn playlist_tracks(&self, playlist_id: &str, on_page: impl Fn(&[Track])) -> Result<Vec<Track>> {
-        // L'API « browse » attend l'identifiant préfixé par « VL » (ex. VLLM).
-        let browse_id =
-            if playlist_id.starts_with("VL") { playlist_id.to_string() } else { format!("VL{playlist_id}") };
-        let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw(browse_id));
+        let query = GetPlaylistTracksQuery::new(playlist_page(playlist_id));
         let mut out = Vec::new();
         let mut pages = self.yt.stream(&query).take(MAX_PAGES).boxed();
         while let Some(page) = pages.next().await {
@@ -101,6 +102,7 @@ impl Api {
                         title: s.title,
                         artist_id: first_artist(&s.artists),
                         album_id: Some(s.album.id.get_raw().to_string()),
+                        entry_id: s.set_video_id.map(|id| id.get_raw().to_string()),
                         artist: s.artists.into_iter().map(|a| a.name).collect::<Vec<_>>().join(", "),
                         album: Some(s.album.name),
                         duration: parse_duration(&s.duration),
@@ -112,6 +114,7 @@ impl Api {
                         artist: v.channel_name,
                         artist_id: v.channel_id.map(|id| id.get_raw().to_string()),
                         album_id: None,
+                        entry_id: v.set_video_id.map(|id| id.get_raw().to_string()),
                         album: None,
                         duration: parse_duration(&v.duration),
                         thumbnail: thumb(&v.thumbnails),
@@ -122,6 +125,12 @@ impl Api {
             on_page(&out[seen..]);
         }
         Ok(out)
+    }
+
+    /// Le compte peut renommer et supprimer cette playlist.
+    pub async fn owns_playlist(&self, playlist_id: &str) -> Result<bool> {
+        let page = self.yt.json_query(GetPlaylistDetailsQuery::new(playlist_page(playlist_id))).await?;
+        Ok(has_editable_header(&ytmapi_rs::json::from_json(page)?))
     }
 
     pub async fn liked_tracks(&self, on_page: impl Fn(&[Track])) -> Result<Vec<Track>> {
@@ -197,6 +206,7 @@ impl Api {
                 thumbnail: cover.clone(),
                 artist_id: artist_id.clone(),
                 album_id: Some(album_id.to_string()),
+                entry_id: None,
             })
             .collect();
         Ok((info, tracks))
@@ -240,6 +250,7 @@ impl Api {
                 artist: s.artist,
                 artist_id: None,
                 album_id: s.album.as_ref().map(|a| a.id.get_raw().to_string()),
+                entry_id: None,
                 album: s.album.map(|a| a.name),
                 duration: parse_duration(&s.duration),
                 thumbnail: thumb(&s.thumbnails),
@@ -289,6 +300,7 @@ impl Api {
                         artist_id: None,
                         album: None,
                         album_id: None,
+                        entry_id: None,
                         duration: parse_duration(&length),
                         thumbnail: thumb(&thumbnails),
                     })
@@ -326,6 +338,7 @@ impl Api {
                 artist_id: None,
                 album: None,
                 album_id: None,
+                entry_id: None,
                 duration: parse_duration(&t.duration),
                 thumbnail: thumb(&t.thumbnails),
             })
@@ -352,7 +365,7 @@ impl Api {
     pub async fn add_to_playlist(&self, playlist_id: &str, video_id: &str) -> Result<()> {
         self.yt
             .add_video_items_to_playlist(
-                PlaylistID::from_raw(playlist_id.to_string()),
+                editable_playlist(playlist_id),
                 [VideoID::from_raw(video_id.to_string())],
             )
             .await?;
@@ -373,11 +386,128 @@ impl Api {
         Ok(id.get_raw().to_string())
     }
 
+    pub async fn rename_playlist(&self, playlist_id: &str, title: &str) -> Result<()> {
+        let query = EditPlaylistQuery::new_title(editable_playlist(playlist_id), title);
+        match self.yt.edit_playlist(query).await? {
+            ApiOutcome::Success => Ok(()),
+            ApiOutcome::Failure => Err(Error::other("YouTube Music a refusé le nouveau nom")),
+        }
+    }
+
+    pub async fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
+        self.yt.delete_playlist(editable_playlist(playlist_id)).await?;
+        Ok(())
+    }
+
+    /// `entry_id` : celui du titre à retirer ([`Track::entry_id`]).
+    pub async fn remove_from_playlist(&self, playlist_id: &str, entry_id: &str) -> Result<()> {
+        let entry = SetVideoID::from_raw(entry_id.to_string());
+        self.yt.remove_playlist_items(editable_playlist(playlist_id), [entry]).await?;
+        Ok(())
+    }
+
     /// Signale l'écoute à YouTube Music (historique et recommandations).
     pub async fn add_history(&self, video_id: &str) -> Result<()> {
         let url = self.yt.get_song_tracking_url(VideoID::from_raw(video_id.to_string())).await?;
         self.yt.add_history_item(url).await?;
         Ok(())
+    }
+}
+
+/// Identifiant attendu pour lire une page : préfixé par « VL » (ex. VLLM).
+fn playlist_page(id: &str) -> PlaylistID<'static> {
+    PlaylistID::from_raw(format!("VL{}", bare_playlist_id(id)))
+}
+
+/// Identifiant attendu pour modifier une playlist.
+fn editable_playlist(id: &str) -> PlaylistID<'static> {
+    PlaylistID::from_raw(bare_playlist_id(id).to_string())
+}
+
+/// YouTube Music donne un en-tête modifiable aux seules playlists du compte.
+fn has_editable_header(page: &serde_json::Value) -> bool {
+    page.pointer(
+        "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0\
+         /musicEditablePlaylistDetailHeaderRenderer",
+    )
+    .is_some()
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    /// Page d'une playlist d'un titre, dont le menu contient `menu`.
+    fn page(menu: Value) -> Value {
+        let run = |text: &str, to: Value| json!({ "text": { "runs": [{ "text": text, "navigationEndpoint": to }] } });
+        let column = |c: Value| json!({ "musicResponsiveListItemFlexColumnRenderer": c });
+        let browse = |id: &str| json!({ "browseEndpoint": { "browseId": id } });
+        let music = json!({ "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" } });
+        let watch =
+            json!({ "watchEndpoint": { "videoId": "v", "watchEndpointMusicSupportedConfigs": music } });
+        let radio = json!({ "watchEndpoint": { "playlistId": "RDAMVMv" } });
+        let play = json!({ "musicPlayButtonRenderer": { "playNavigationEndpoint": watch } });
+        let row = json!({
+            "flexColumns": [column(run("Titre", json!({}))), column(run("Chaîne", browse("UC1")))],
+            "fixedColumns": [{ "musicResponsiveListItemFixedColumnRenderer": { "text": { "simpleText": "3:45" } } }],
+            "overlay": { "musicItemThumbnailOverlayRenderer": { "content": play } },
+            "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [] } } },
+            "menu": { "menuRenderer": {
+                "items": [{ "menuNavigationItemRenderer": { "navigationEndpoint": radio } }, menu],
+                "topLevelButtons": [{ "likeButtonRenderer": { "likeStatus": "INDIFFERENT" } }],
+            } },
+        });
+        let shelf = json!({ "musicPlaylistShelfRenderer": {
+            "contents": [{ "musicResponsiveListItemRenderer": row }]
+        } });
+        let secondary = json!({ "sectionListRenderer": { "contents": [shelf] } });
+        json!({ "contents": { "twoColumnBrowseResultsRenderer": { "secondaryContents": secondary } } })
+    }
+
+    fn entry_id(menu: Value) -> Option<String> {
+        let query = GetPlaylistTracksQuery::new(playlist_page("p"));
+        let items = ytmapi_rs::process_json::<_, BrowserToken>(page(menu).to_string(), query).unwrap();
+        let [PlaylistItem::Video(v)] = items.as_slice() else { panic!("{items:?}") };
+        v.set_video_id.as_ref().map(|id| id.get_raw().to_string())
+    }
+
+    #[test]
+    fn only_removable_tracks_have_an_entry() {
+        let action = json!([{ "action": "ACTION_REMOVE_VIDEO", "setVideoId": "s1", "removedVideoId": "v" }]);
+        let service = json!({ "playlistEditEndpoint": { "playlistId": "p", "actions": action } });
+        let remove = json!({ "menuServiceItemRenderer": { "serviceEndpoint": service } });
+        assert_eq!(entry_id(remove).as_deref(), Some("s1"));
+        assert_eq!(entry_id(json!({ "menuServiceItemRenderer": {} })), None);
+    }
+
+    #[test]
+    fn refused_removal_is_an_error() {
+        let remove = |status: &str| {
+            let query = ytmapi_rs::query::RemovePlaylistItemsQuery::new(editable_playlist("p"), []);
+            ytmapi_rs::process_json::<_, BrowserToken>(json!({ "status": status }).to_string(), query)
+        };
+        assert!(remove("STATUS_SUCCEEDED").is_ok());
+        assert!(remove("STATUS_FAILED").is_err());
+    }
+
+    #[test]
+    fn editable_header_marks_own_playlists() {
+        let page = |header: &str| {
+            let section = json!({ "sectionListRenderer": { "contents": [{ header: {} }] } });
+            let tabs = json!([{ "tabRenderer": { "content": section } }]);
+            json!({ "contents": { "twoColumnBrowseResultsRenderer": { "tabs": tabs } } })
+        };
+        assert!(has_editable_header(&page("musicEditablePlaylistDetailHeaderRenderer")));
+        assert!(!has_editable_header(&page("musicResponsiveHeaderRenderer")));
+    }
+
+    #[test]
+    fn prefix_follows_the_request() {
+        for id in ["PL1", "VLPL1"] {
+            assert_eq!(playlist_page(id).get_raw(), "VLPL1");
+            assert_eq!(editable_playlist(id).get_raw(), "PL1");
+        }
     }
 }
 

@@ -3,9 +3,10 @@
 //! lecteur et lui envoyer des commandes.
 
 mod login;
-mod new_playlist;
+mod playlists;
 
 pub use login::{Busy, Login};
+pub use playlists::Edit;
 
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::artists::{ArtistState, Artists};
@@ -90,11 +91,19 @@ pub enum UiMsg {
         subscribed: bool,
         result: Result<(), Error>,
     },
-    /// Réponse à la création d'une playlist.
-    PlaylistCreated {
-        /// Numéro de la fenêtre « Nouvelle playlist » qui l'a demandée.
+    /// Réponse à la création, au changement de nom ou à la suppression d'une playlist.
+    PlaylistSaved {
+        /// Numéro de la fenêtre qui l'a demandée.
         form: u64,
-        result: Result<PlaylistInfo, Error>,
+        failure: &'static str,
+        result: Result<playlists::Saved, Error>,
+    },
+    /// Réponse au retrait d'un titre : en cas d'erreur, il revient à sa place.
+    TrackRemoved {
+        playlist: PlaylistInfo,
+        track: Track,
+        index: usize,
+        result: Result<(), Error>,
     },
     /// Titres d'une collection lancée depuis sa carte (bouton ▶).
     PlayTracks {
@@ -133,6 +142,13 @@ pub enum View {
     NowPlaying,
 }
 
+impl View {
+    /// Page de cette playlist.
+    fn is_playlist(&self, id: &str) -> bool {
+        matches!(self, Self::Playlist(p) if api::same_playlist(p, id))
+    }
+}
+
 /// Une liste de titres affichée (playlist, album).
 #[derive(Debug, Clone, Default)]
 pub struct TrackList {
@@ -140,6 +156,8 @@ pub struct TrackList {
     pub subtitle: String,
     pub thumbnail: Option<String>,
     pub tracks: Vec<Track>,
+    /// Playlist du compte : il peut la renommer, la supprimer, en retirer un titre.
+    pub owned: bool,
 }
 
 pub use crate::api::Collection;
@@ -166,10 +184,15 @@ pub enum Action {
         playlist: PlaylistInfo,
         track: Track,
     },
-    /// Ouvre la fenêtre « Nouvelle playlist », avec le titre à y mettre.
-    NewPlaylist(Option<Track>),
-    /// « Créer » dans cette fenêtre.
-    CreatePlaylist,
+    /// Ouvre la fenêtre qui crée, renomme ou supprime une playlist.
+    EditPlaylist(Edit),
+    /// Bouton principal de cette fenêtre.
+    SubmitPlaylist,
+    /// Retire ce titre de la playlist ouverte.
+    RemoveFromPlaylist {
+        playlist: PlaylistInfo,
+        track: Track,
+    },
     Player(Command),
     Search(String),
     /// Demande les suggestions pour ce début de recherche.
@@ -294,10 +317,10 @@ pub struct App {
     pub login: Login,
     pub library: Vec<PlaylistInfo>,
     pub library_loading: bool,
-    /// Fenêtre « Nouvelle playlist », si elle est ouverte.
-    pub new_playlist: Option<new_playlist::NewPlaylist>,
+    /// Fenêtre qui modifie une playlist, si elle est ouverte.
+    pub playlist_dialog: Option<playlists::PlaylistDialog>,
     /// Dernier numéro donné à cette fenêtre.
-    new_playlists: u64,
+    playlist_dialogs: u64,
     /// Artistes suivis, tri, affichage et dernières écoutes de l'onglet Artistes.
     pub artists: Artists,
     /// Page d'artiste affichée.
@@ -410,8 +433,8 @@ impl App {
             login: Login::new(signin::AVAILABLE),
             library: Vec::new(),
             library_loading: false,
-            new_playlist: None,
-            new_playlists: 0,
+            playlist_dialog: None,
+            playlist_dialogs: 0,
             artists,
             artist: None,
             liked: Liked::default(),
@@ -499,10 +522,14 @@ impl App {
     }
 
     pub fn reload_library(&mut self) {
+        self.reload_playlists();
+        self.reload_artists();
+    }
+
+    fn reload_playlists(&mut self) {
         let Some(api) = self.api.clone() else { return };
         self.library_loading = true;
         self.spawn(async move { UiMsg::Library(api.library_playlists().await) });
-        self.reload_artists();
     }
 
     /// Recharge les artistes suivis.
@@ -546,7 +573,7 @@ impl App {
             return;
         }
         self.navigate(view.clone());
-        self.load_list(view, TrackList { title, subtitle, thumbnail, tracks: Vec::new() });
+        self.load_list(view, TrackList { title, subtitle, thumbnail, ..TrackList::default() });
     }
 
     /// Charge les titres d'une playlist ou d'un album, sans changer de vue. Si
@@ -559,13 +586,20 @@ impl App {
         self.spawn(async move {
             let result = match &view {
                 View::Playlist(id) => {
-                    api.playlist_tracks(id, on_page).await.map(|tracks| TrackList { tracks, ..header })
+                    let (tracks, owned) =
+                        futures::join!(api.playlist_tracks(id, on_page), api.owns_playlist(id));
+                    let owned = owned.unwrap_or_else(|e| {
+                        log::warn!("Propriétaire de la playlist : {e}");
+                        header.owned
+                    });
+                    tracks.map(|tracks| TrackList { tracks, owned, ..header })
                 }
                 View::Album(id) => api.album_tracks(id).await.map(|(info, tracks)| TrackList {
                     title: info.title,
                     subtitle: info.subtitle,
                     thumbnail: info.thumbnail.or(header.thumbnail),
                     tracks,
+                    owned: false,
                 }),
                 _ => Ok(header),
             };
@@ -852,7 +886,11 @@ impl App {
                 }
                 self.list.loading = false;
                 match result {
-                    Ok(list) => {
+                    Ok(mut list) => {
+                        // Elle a pu être renommée pendant le chargement.
+                        if matches!(self.list.view, View::Playlist(_)) {
+                            list.title = std::mem::take(&mut self.list.list.title);
+                        }
                         self.list.list = list;
                         self.list.complete = true;
                         if let Some(c) = self.current_source() {
@@ -891,7 +929,12 @@ impl App {
                 Err(e) => self.report_error(collection.title(), e),
             },
             UiMsg::Lyrics { load, result } => self.lyrics.finish_load(load, result),
-            UiMsg::PlaylistCreated { form, result } => self.finish_new_playlist(form, result),
+            // Déconnecté entre-temps : ces playlists ne sont pas celles du compte affiché.
+            UiMsg::PlaylistSaved { .. } | UiMsg::TrackRemoved { .. } if self.api.is_none() => {}
+            UiMsg::PlaylistSaved { form, failure, result } => self.playlist_saved(form, failure, result),
+            UiMsg::TrackRemoved { playlist, track, index, result } => {
+                self.track_removed(&playlist, &track, index, result);
+            }
             UiMsg::LikeChanged { change, result } => {
                 if self.liked.settle(change, result.is_ok())
                     && let Err(e) = result
@@ -1037,8 +1080,9 @@ impl App {
                     }
                 });
             }
-            Action::NewPlaylist(track) => self.open_new_playlist(track),
-            Action::CreatePlaylist => self.create_playlist(),
+            Action::EditPlaylist(edit) => self.open_playlist_dialog(edit),
+            Action::SubmitPlaylist => self.submit_playlist_dialog(),
+            Action::RemoveFromPlaylist { playlist, track } => self.remove_from_playlist(playlist, track),
             Action::Player(cmd) => {
                 if matches!(cmd, Command::Jump(_)) {
                     self.play_request += 1;
@@ -1080,7 +1124,7 @@ impl App {
                 auth::delete_cookie(&self.data_dir);
                 self.api = None;
                 self.library.clear();
-                self.new_playlist = None;
+                self.playlist_dialog = None;
                 self.artist = None;
                 self.liked.clear();
                 self.rest = None;
@@ -1283,7 +1327,7 @@ pub(crate) mod tests {
     }
 
     /// Ouvre une playlist déjà chargée, comme le ferait `open_list`.
-    fn open(app: &mut App, id: &str) {
+    pub(crate) fn open(app: &mut App, id: &str) {
         let view = View::Playlist(id.into());
         app.navigate(view.clone());
         app.stash_list();
@@ -1291,7 +1335,7 @@ pub(crate) mod tests {
         app.list = ListState { view, list, complete: true, ..ListState::empty() };
     }
 
-    fn track(id: &str) -> Track {
+    pub(crate) fn track(id: &str) -> Track {
         Track {
             video_id: id.into(),
             title: id.into(),
@@ -1301,6 +1345,7 @@ pub(crate) mod tests {
             thumbnail: None,
             artist_id: None,
             album_id: None,
+            entry_id: None,
         }
     }
 
@@ -1308,7 +1353,7 @@ pub(crate) mod tests {
         TrackList { tracks: ids.iter().map(|id| track(id)).collect(), ..TrackList::default() }
     }
 
-    fn shown(app: &App) -> Vec<&str> {
+    pub(crate) fn shown(app: &App) -> Vec<&str> {
         app.list.list.tracks.iter().map(|t| t.video_id.as_str()).collect()
     }
 
@@ -1469,6 +1514,7 @@ pub(crate) mod tests {
             thumbnail: None,
             artist_id: Some("UC1".into()),
             album_id: Some("MP1".into()),
+            entry_id: Some(id.into()),
         };
         let tracks: Vec<Track> = ["a", "b", "c"].map(track).into();
         let playlist = PlaylistInfo {
@@ -1479,7 +1525,7 @@ pub(crate) mod tests {
         };
         let artist =
             ArtistInfo { id: "UC1".into(), name: "Artiste".into(), subtitle: "12 K".into(), thumbnail: None };
-        app.library = vec![playlist];
+        app.library = vec![playlist.clone()];
         app.liked.tracks = tracks.clone();
         app.artists.followed = vec![artist];
         app.search.history.push("daft punk");
@@ -1502,10 +1548,16 @@ pub(crate) mod tests {
             let missing = unnamed(&mut app, view);
             assert!(missing.is_empty(), "{:?} : {missing:#?}", app.view);
         }
-        // Fenêtre « Nouvelle playlist ».
-        app.apply(Action::NewPlaylist(Some(track("a"))));
-        let missing = unnamed(&mut app, View::Library);
-        assert!(missing.is_empty(), "nouvelle playlist : {missing:#?}");
+        // Playlist du compte, avec son menu.
+        app.list.view = View::Playlist("p".into());
+        app.list.list = TrackList { tracks: vec![track("a")], owned: true, ..TrackList::default() };
+        let missing = unnamed(&mut app, View::Playlist("p".into()));
+        assert!(missing.is_empty(), "playlist du compte : {missing:#?}");
+        for edit in [Edit::Create(Some(track("a"))), Edit::Rename(playlist.clone()), Edit::Delete(playlist)] {
+            app.apply(Action::EditPlaylist(edit));
+            let missing = unnamed(&mut app, View::Library);
+            assert!(missing.is_empty(), "fenêtre de playlist : {missing:#?}");
+        }
         // Import des cookies déplié (Windows) : d'autres champs et boutons.
         app.login.manual = true;
         let missing = unnamed(&mut app, View::Login);

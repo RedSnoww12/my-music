@@ -1,7 +1,7 @@
 //! Historique local des playlists, albums et artistes ouverts ou lancés,
 //! pour la section « Écoutés récemment » de l'accueil (`recent.json`).
 
-use crate::api::Collection;
+use crate::api::{Collection, same_playlist};
 use std::path::{Path, PathBuf};
 
 /// Nombre d'éléments gardés.
@@ -31,6 +31,22 @@ impl History {
             return;
         }
         push_front(&mut self.items, c);
+        crate::paths::write_json(&self.path, &self.items);
+    }
+
+    pub fn rename_playlist(&mut self, id: &str, title: &str) {
+        for c in &mut self.items {
+            if let Collection::Playlist(p) = c
+                && same_playlist(&p.id, id)
+            {
+                title.clone_into(&mut p.title);
+            }
+        }
+        crate::paths::write_json(&self.path, &self.items);
+    }
+
+    pub fn remove_playlist(&mut self, id: &str) {
+        self.items.retain(|c| !matches!(c, Collection::Playlist(p) if same_playlist(&p.id, id)));
         crate::paths::write_json(&self.path, &self.items);
     }
 

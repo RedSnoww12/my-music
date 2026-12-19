@@ -10,10 +10,10 @@ pub mod home;
 pub mod kit;
 pub mod login;
 pub mod lyrics;
-pub mod new_playlist;
 pub mod now_playing;
 pub mod pages;
 pub mod player_bar;
+pub mod playlist_dialog;
 pub mod queue;
 pub mod search;
 pub mod settings;
@@ -82,8 +82,8 @@ fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
     app.player.scope.listen(app.view == View::NowPlaying && pv.config.hologram);
-    if app.new_playlist.is_some() {
-        new_playlist::draw(app, ui, actions);
+    if app.playlist_dialog.is_some() {
+        playlist_dialog::draw(app, ui, actions);
     } else {
         shortcuts(ui, app, &pv, actions);
     }
