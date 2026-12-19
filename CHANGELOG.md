@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.15.1](https://github.com/RedSnoww12/my-music/compare/v1.15.0...v1.15.1) (2026-12-19)
+
+
+### 🐛 Corrections
+
+* écrire les logs dans un fichier et ouvrir leur dossier ([#182](https://github.com/RedSnoww12/my-music/issues/182)) ([585145e](https://github.com/RedSnoww12/my-music/commit/585145e8faf65d8c1515bdea8735a63e6588f44a33f6fad5f066f7e9e1c51ac7))
+
+
+### ⚡ Performances
+
+* **player:** commencer la lecture pendant le téléchargement ([#184](https://github.com/RedSnoww12/my-music/issues/184)) ([bde611c](https://github.com/RedSnoww12/my-music/commit/bde611c2cb06f30aa3d2055710249e4eb0c32eec9dfcb1f7253076b024e524bc))
+
 ## [1.15.0](https://github.com/RedSnoww12/my-music/compare/v1.14.0...v1.15.0) (2026-12-17)
 
 
