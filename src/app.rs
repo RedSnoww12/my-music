@@ -196,6 +196,8 @@ pub enum Action {
     CancelUpdate,
     /// « Rechercher une mise à jour » (réglages).
     CheckUpdate,
+    /// « Ouvrir le dossier des logs » (réglages).
+    OpenLogDir,
     /// Demande les paroles du titre (son identifiant).
     LoadLyrics(String),
     /// F5 et « Réessayer » : recharge la page affichée.
@@ -1094,6 +1096,11 @@ impl App {
             Action::DismissUpdate => self.updates.dismiss(),
             Action::InstallUpdate => self.install_update(),
             Action::CheckUpdate => self.check_update(true),
+            Action::OpenLogDir => {
+                if let Err(e) = crate::platform::folder::open(&self.data_dir) {
+                    self.toast(ToastKind::Error, format!("Dossier impossible à ouvrir : {e}"));
+                }
+            }
             Action::CancelUpdate => self.updates.cancel(),
             Action::Reload => self.reload(),
             Action::Back => self.travel(true),

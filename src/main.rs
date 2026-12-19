@@ -18,6 +18,7 @@ mod config;
 mod error;
 mod history;
 mod liked;
+mod logs;
 mod lyrics;
 mod paths;
 mod platform;
@@ -33,12 +34,13 @@ mod update;
 use std::sync::Arc;
 
 fn main() -> eframe::Result {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,my_music=info")).init();
+    logs::init();
     if signin::run_if_requested() {
         return Ok(());
     }
 
     let data_dir = paths::data_dir();
+    logs::open_file(&data_dir);
     let config = config::Config::load(&data_dir);
 
     // Deux threads suffisent pour le réseau : on reste sobre en mémoire.
