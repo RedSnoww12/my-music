@@ -14,10 +14,14 @@
 //! absent ou désactivé. Elle est souvent bloquée par YouTube (403) fin 2026.
 //!
 //! Dans les deux cas on choisit un flux audio seul au format MP4/AAC,
-//! décodable par symphonia, et le titre entier est gardé en mémoire (3 à 8 Mo,
+//! décodable par symphonia. Le titre est jouable dès ses premières secondes
+//! (voir [`buffer`]), puis gardé entier en mémoire (3 à 8 Mo,
 //! environ deux fois moins en « Économie de données », voir [`AudioQuality`]).
 
+pub mod buffer;
+
 use anyhow::{Context, Result, anyhow, bail};
+use buffer::{AudioBuffer, AudioWriter};
 use rusty_ytdl::{
     DownloadOptions, RequestOptions, Video, VideoFormat, VideoOptions, VideoQuality, VideoSearchOptions,
 };
@@ -87,34 +91,45 @@ pub struct AudioFetcher {
     pub cookies: Option<String>,
 }
 
+/// Appelé quand un titre devient jouable avant la fin de son téléchargement,
+/// et de nouveau à l'essai suivant si celui-ci échoue en route.
+pub type OnPlayable = Arc<dyn Fn(Arc<AudioBuffer>) + Send + Sync>;
+
 impl AudioFetcher {
-    pub async fn fetch(&self, video_id: &str) -> Result<Vec<u8>> {
+    /// Télécharge un titre et rend son audio complet.
+    pub async fn fetch(&self, video_id: &str, on_playable: &OnPlayable) -> Result<Arc<AudioBuffer>> {
         let ytdlp = if self.use_ytdlp { ytdlp_path() } else { None };
         let Some(ytdlp) = ytdlp else {
-            return self.fetch_native(video_id).await;
+            return self.fetch_native(video_id, on_playable).await;
         };
-        match self.fetch_with_ytdlp(&ytdlp, video_id).await {
-            Ok(bytes) => Ok(bytes),
+        match self.fetch_with_ytdlp(&ytdlp, video_id, on_playable).await {
+            Ok(audio) => Ok(audio),
             Err(e) => {
                 log::warn!("yt-dlp a échoué ({e:#}), essai avec l'extracteur Rust");
-                self.fetch_native(video_id)
+                self.fetch_native(video_id, on_playable)
                     .await
                     .map_err(|native| anyhow!("{e:#} / extracteur Rust : {native:#}"))
             }
         }
     }
 
-    async fn fetch_with_ytdlp(&self, exe: &PathBuf, video_id: &str) -> Result<Vec<u8>> {
-        let mut err = match run_ytdlp(exe, video_id, self.quality, Some(FAST_CLIENT), None).await {
-            Ok(bytes) => return Ok(bytes),
+    async fn fetch_with_ytdlp(
+        &self,
+        exe: &PathBuf,
+        video_id: &str,
+        on_playable: &OnPlayable,
+    ) -> Result<Arc<AudioBuffer>> {
+        let run = |client, cookies| run_ytdlp(exe, video_id, self.quality, client, cookies, on_playable);
+        let mut err = match run(Some(FAST_CLIENT), None).await {
+            Ok(audio) => return Ok(audio),
             Err(e) => e,
         };
         // Si YouTube réclame une session, les clients par défaut la réclameront
         // aussi : on passe directement au compte.
         if !(needs_login(&err) && self.cookies.is_some()) {
             log::info!("client {FAST_CLIENT} refusé ({err:#}), essai avec les clients par défaut");
-            err = match run_ytdlp(exe, video_id, self.quality, None, None).await {
-                Ok(bytes) => return Ok(bytes),
+            err = match run(None, None).await {
+                Ok(audio) => return Ok(audio),
                 Err(e) => e,
             };
         }
@@ -122,13 +137,13 @@ impl AudioFetcher {
             Some(cookies) if needs_login(&err) => {
                 log::info!("YouTube exige une session, nouvel essai avec le compte");
                 let file = CookieFile::write(cookies)?;
-                run_ytdlp(exe, video_id, self.quality, None, Some(file)).await
+                run(None, Some(file)).await
             }
             _ => Err(err),
         }
     }
 
-    async fn fetch_native(&self, video_id: &str) -> Result<Vec<u8>> {
+    async fn fetch_native(&self, video_id: &str, on_playable: &OnPlayable) -> Result<Arc<AudioBuffer>> {
         let filter = |f: &VideoFormat| f.has_audio && !f.has_video && f.mime_type.container != "webm";
         let options = VideoOptions {
             quality: self.quality.native_quality(),
@@ -142,14 +157,17 @@ impl AudioFetcher {
         };
         let video = Video::new_with_options(video_id, &options).context("identifiant invalide")?;
         let stream = video.stream().await.context("flux audio introuvable")?;
-        let mut data = Vec::with_capacity(stream.content_length());
+        let writer = AudioWriter::new();
+        let audio = writer.audio();
         while let Some(chunk) = stream.chunk().await.context("téléchargement interrompu")? {
-            data.extend_from_slice(&chunk);
+            if audio.push(&chunk) {
+                on_playable(audio.clone());
+            }
         }
-        if data.is_empty() {
+        if audio.len() == 0 {
             bail!("flux audio vide");
         }
-        Ok(data)
+        Ok(writer.finish())
     }
 }
 
@@ -229,7 +247,8 @@ fn ytdlp_args(
     args
 }
 
-/// Lance yt-dlp et récupère l'audio sur sa sortie standard. Annuler la tâche
+/// Lance yt-dlp et récupère l'audio sur sa sortie standard, à mesure qu'il
+/// arrive. Annuler la tâche
 /// arrête yt-dlp et ses enfants, puis efface `cookies`.
 async fn run_ytdlp(
     exe: &PathBuf,
@@ -237,16 +256,27 @@ async fn run_ytdlp(
     quality: AudioQuality,
     client: Option<&str>,
     cookies: Option<CookieFile>,
-) -> Result<Vec<u8>> {
+    on_playable: &OnPlayable,
+) -> Result<Arc<AudioBuffer>> {
     let mut cmd = tokio::process::Command::new(exe);
     let cookie_path = cookies.as_ref().map(|f| &f.0);
     cmd.env("PATH", child_path()).args(ytdlp_args(video_id, quality, client, cookie_path));
-    let out =
-        crate::platform::process::output(&mut cmd, cookies).await.context("impossible de lancer yt-dlp")?;
-    if !out.status.success() || out.stdout.is_empty() {
-        bail!("yt-dlp : {}", String::from_utf8_lossy(&out.stderr).trim());
+    // Gardé ici et non dans `receive` : annuler la tâche interrompt l'audio tout
+    // de suite, sans attendre l'arrêt de yt-dlp.
+    let writer = AudioWriter::new();
+    let (audio, on_playable) = (writer.audio(), on_playable.clone());
+    let receive = move |bytes: &[u8]| {
+        if audio.push(bytes) {
+            on_playable(audio.clone());
+        }
+    };
+    let (status, stderr) = crate::platform::process::stream(&mut cmd, cookies, receive)
+        .await
+        .context("impossible de lancer yt-dlp")?;
+    if !status.success() || writer.audio().len() == 0 {
+        bail!("yt-dlp : {}", String::from_utf8_lossy(&stderr).trim());
     }
-    Ok(out.stdout)
+    Ok(writer.finish())
 }
 
 fn needs_login(e: &anyhow::Error) -> bool {
@@ -366,6 +396,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<AudioQuality>("\"high\"").unwrap(), AudioQuality::High);
     }
 
+    fn ignore_playable() -> OnPlayable {
+        Arc::new(|_| ())
+    }
+
     /// Économie de données sur un vrai titre : le flux est plus petit et
     /// reste décodable. `cargo test real_data_saver -- --ignored --nocapture`
     #[tokio::test]
@@ -374,9 +408,10 @@ mod tests {
         let exe = ytdlp_path().expect("yt-dlp absent");
         let mut sizes = Vec::new();
         for quality in AudioQuality::ALL {
-            let data =
-                run_ytdlp(&exe, "sOS9aOIXPEk", quality, Some(FAST_CLIENT), None).await.expect("yt-dlp");
-            let dec = rodio::Decoder::try_from(std::io::Cursor::new(data.clone())).expect("décodage");
+            let data = run_ytdlp(&exe, "sOS9aOIXPEk", quality, Some(FAST_CLIENT), None, &ignore_playable())
+                .await
+                .expect("yt-dlp");
+            let dec = buffer::open(&data).expect("décodage").0;
             let rate = rodio::Source::sample_rate(&dec);
             let samples = dec.count();
             println!("{quality:?} : {} octets, {rate} Hz, {samples} échantillons", data.len());
@@ -394,19 +429,20 @@ mod tests {
         let fetcher = AudioFetcher { use_ytdlp: true, ..Default::default() };
         println!("yt-dlp : {:?}", ytdlp_path());
         let t = std::time::Instant::now();
-        let data = fetcher.fetch("sOS9aOIXPEk").await.expect("téléchargement");
+        let on_playable: OnPlayable =
+            Arc::new(move |audio| println!("jouable : {} octets en {:?}", audio.len(), t.elapsed()));
+        let data = fetcher.fetch("sOS9aOIXPEk", &on_playable).await.expect("téléchargement");
         println!("{} octets en {:?}", data.len(), t.elapsed());
-        let dec = rodio::Decoder::try_from(std::io::Cursor::new(data)).expect("décodage");
+        let dec = buffer::open(&data).expect("décodage").0;
         println!("durée : {:?}", dec.total_duration());
 
         // Compare le client rapide aux clients par défaut de yt-dlp.
         let exe = ytdlp_path().expect("yt-dlp absent");
         for client in [Some(FAST_CLIENT), None] {
             let t = std::time::Instant::now();
-            let r = run_ytdlp(&exe, "sOS9aOIXPEk", AudioQuality::High, client, None).await;
-            let ok = r
-                .map(|d| rodio::Decoder::try_from(std::io::Cursor::new(d)).is_ok())
-                .map_err(|e| format!("{e:#}"));
+            let r =
+                run_ytdlp(&exe, "sOS9aOIXPEk", AudioQuality::High, client, None, &ignore_playable()).await;
+            let ok = r.map(|d| buffer::open(&d).is_ok()).map_err(|e| format!("{e:#}"));
             println!("client {:?} : décodable {ok:?} en {:?}", client.unwrap_or("par défaut"), t.elapsed());
         }
     }
@@ -470,9 +506,9 @@ mod tests {
         // Force le passage par les cookies pour vérifier ce chemin aussi.
         let exe = ytdlp_path().expect("yt-dlp absent");
         let file = CookieFile::write(&cookie).expect("fichier cookies");
-        match run_ytdlp(&exe, "sOS9aOIXPEk", AudioQuality::High, None, Some(file)).await {
+        match run_ytdlp(&exe, "sOS9aOIXPEk", AudioQuality::High, None, Some(file), &ignore_playable()).await {
             Ok(data) => {
-                let ok = rodio::Decoder::try_from(std::io::Cursor::new(data.clone())).is_ok();
+                let ok = buffer::open(&data).is_ok();
                 println!("AUDIO (compte) : {} octets, décodable : {ok}", data.len());
             }
             // Pas de `{e:#}` : la sortie d'erreur de yt-dlp ne contient pas les cookies,

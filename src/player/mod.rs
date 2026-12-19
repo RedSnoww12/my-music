@@ -14,26 +14,18 @@ use crate::api::{Api, Collection, Track};
 use crate::config::Config;
 use crate::error::Error;
 use crate::session::Session;
-use crate::stream::AudioFetcher;
+use crate::stream::buffer::{self, AudioBuffer, START_AHEAD};
+use crate::stream::{AudioFetcher, OnPlayable};
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
 use rodio::Source;
 use sleep::{SleepMode, SleepStatus, SleepStep, SleepTimer};
-use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::task::AbortHandle;
-
-/// Octets d'un titre téléchargé, partageables sans copie.
-#[derive(Clone)]
-struct AudioBytes(Arc<Vec<u8>>);
-impl AsRef<[u8]> for AudioBytes {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
 
 pub enum Command {
     /// Remplace la file et lance `start`.
@@ -81,14 +73,19 @@ pub enum Command {
     /// Comme [`Command::Quit`], puis lance la nouvelle version (ou son installateur).
     QuitAndRun(crate::update::Relaunch),
     // --- messages internes (résultats des tâches asynchrones)
+    /// Le titre, encore en téléchargement, peut commencer à jouer.
+    Playable {
+        video_id: String,
+        audio: Arc<AudioBuffer>,
+    },
     Loaded {
         generation: u64,
         video_id: String,
-        result: Result<Arc<Vec<u8>>, Error>,
+        result: Result<Arc<AudioBuffer>, Error>,
     },
     Prefetched {
         video_id: String,
-        result: Result<Arc<Vec<u8>>, Error>,
+        result: Result<Arc<AudioBuffer>, Error>,
     },
     RadioLoaded {
         queue_id: u64,
@@ -236,11 +233,6 @@ impl Playback {
         matches!(self, Self::Loading { .. })
     }
 
-    /// La réponse de chargement numéro `generation` est-elle attendue ?
-    fn awaits(self, generation: u64) -> bool {
-        matches!(self, Self::Loading { generation: g, .. } if g == generation)
-    }
-
     /// Le même état, avec l'intention de pause `paused`.
     fn with_paused(self, paused: bool) -> Self {
         match self {
@@ -250,6 +242,34 @@ impl Playback {
             Self::Playing | Self::Paused => Self::loaded(paused),
         }
     }
+}
+
+/// Titre joué pendant son téléchargement.
+struct Stream {
+    audio: Arc<AudioBuffer>,
+    /// Octets pris par le décodeur.
+    read: Arc<AtomicU64>,
+    wait: Wait,
+    /// Le résultat du téléchargement n'est pas encore arrivé.
+    downloading: bool,
+}
+
+/// Ce que la sortie audio, suspendue, attend du téléchargement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Nothing,
+    /// Assez d'avance pour reprendre.
+    Data,
+    /// La partie du titre où l'utilisateur s'est déplacé.
+    Position(Duration),
+}
+
+/// Téléchargement du titre suivant.
+struct Prefetch {
+    video_id: String,
+    task: AbortHandle,
+    /// Présent dès que le titre peut être joué.
+    playable: Option<Arc<AudioBuffer>>,
 }
 
 struct Controller {
@@ -269,12 +289,15 @@ struct Controller {
     last_media: Option<MediaUpdate>,
     api: Option<Api>,
     fetcher: AudioFetcher,
-    cache: Vec<(String, Arc<Vec<u8>>)>,
+    /// Titres complets seulement.
+    cache: Vec<(String, Arc<AudioBuffer>)>,
     /// Tâche qui télécharge le titre courant.
     load_task: Option<AbortHandle>,
-    /// Titre en cours de préchargement, et sa tâche. Si on passe à ce titre
-    /// entre-temps, ce téléchargement devient le sien (`load_task` reste vide).
-    prefetching: Option<(String, AbortHandle)>,
+    /// Titre en cours de préchargement. Si on passe à ce titre entre-temps, ce
+    /// téléchargement devient le sien (`load_task` reste vide).
+    prefetching: Option<Prefetch>,
+    /// Présent si le titre en cours a été lancé avant la fin de son téléchargement.
+    stream: Option<Stream>,
     /// Préchargements échoués depuis le début du titre en cours : pas réessayés.
     prefetch_failed: Vec<String>,
     /// Dernier numéro attribué à un chargement : invalide les réponses des
@@ -310,6 +333,9 @@ const SKIP_DELAY: Duration = Duration::from_millis(200);
 /// Intervalle d'enregistrement de la session.
 const SESSION_SAVE_EVERY: Duration = Duration::from_secs(15);
 const MAX_CONSECUTIVE_ERRORS: u32 = 3;
+/// Avance sous laquelle la lecture est suspendue : environ 1 s en qualité
+/// haute, bien plus que l'intervalle entre deux vérifications.
+const LOW_AHEAD: u64 = 16 * 1024;
 
 impl Controller {
     fn new(
@@ -367,6 +393,7 @@ impl Controller {
             cache: Vec::new(),
             load_task: None,
             prefetching: None,
+            stream: None,
             prefetch_failed: Vec::new(),
             generation: 0,
             playback: Playback::default(),
@@ -480,8 +507,8 @@ impl Controller {
                 self.advance(true);
             }
             Command::Prev => {
-                if self.player.get_pos() > Duration::from_secs(3) && self.playback.has_source() {
-                    let _ = self.player.try_seek(Duration::ZERO);
+                if self.playback.has_source() && self.position() > Duration::from_secs(3) {
+                    self.seek(Duration::ZERO);
                 } else if self.queue.prev().is_some() {
                     self.start_current(self.playback.paused());
                 }
@@ -539,10 +566,12 @@ impl Controller {
             // Traitées par `run`.
             Command::Quit | Command::QuitAndRun(_) => {}
             // Résultats des tâches asynchrones
+            Command::Playable { video_id, audio } => self.on_playable(video_id, audio),
             Command::Loaded { generation, video_id, result } => self.on_loaded(generation, video_id, result),
             Command::Prefetched { video_id, result } => self.on_prefetched(video_id, result),
             Command::RadioLoaded { queue_id, result } => self.on_radio_loaded(queue_id, result),
         }
+        self.step_stream();
         self.prefetch_next();
     }
 
@@ -590,7 +619,7 @@ impl Controller {
         match self.playback {
             p if p.has_source() => {
                 self.playback = Playback::Playing;
-                self.player.play();
+                self.apply_pause();
             }
             Playback::Idle { .. } | Playback::Ended { .. } if self.queue.current().is_some() => {
                 self.start_current(false);
@@ -601,11 +630,74 @@ impl Controller {
 
     fn pause(&mut self) {
         self.playback = self.playback.with_paused(true);
-        self.player.pause();
+        self.apply_pause();
+    }
+
+    /// Met la sortie audio en pause si l'utilisateur ou le téléchargement le demande.
+    fn apply_pause(&self) {
+        if self.playback.paused() || self.waiting() {
+            self.player.pause();
+        } else {
+            self.player.play();
+        }
+    }
+
+    /// Le titre est lancé, mais suspendu en attendant la suite du téléchargement.
+    fn waiting(&self) -> bool {
+        self.stream.as_ref().is_some_and(|s| s.wait != Wait::Nothing)
+    }
+
+    /// Suspend la lecture quand l'avance du téléchargement s'épuise, la reprend
+    /// quand elle est revenue, et termine un déplacement en attente.
+    fn step_stream(&mut self) {
+        let Some(stream) = &mut self.stream else { return };
+        let ahead = stream.audio.ahead(&stream.read);
+        match stream.wait {
+            Wait::Nothing if ahead.is_some_and(|n| n < LOW_AHEAD) => stream.wait = Wait::Data,
+            Wait::Data if ahead.is_none_or(|n| n >= START_AHEAD) => stream.wait = Wait::Nothing,
+            Wait::Position(pos) if stream.audio.covers(pos) => {
+                let audio = stream.audio.clone();
+                if let Err(e) = self.open(audio, pos) {
+                    self.fail(e);
+                }
+                return;
+            }
+            _ => return,
+        }
+        self.apply_pause();
+    }
+
+    /// Place `audio` à `pos` dans la sortie audio, à la place du son en cours.
+    /// Une partie pas encore reçue est attendue, sortie suspendue.
+    fn open(&mut self, audio: Arc<AudioBuffer>, pos: Duration) -> Result<(), String> {
+        let (decoder, read) =
+            buffer::open(&audio).map_err(|e| format!("Format audio non pris en charge : {e}"))?;
+        if let Some(d) = decoder.total_duration() {
+            self.duration = Some(d);
+        }
+        let downloading = self.receiving();
+        let covered = audio.covers(pos);
+        let wait = if covered { Wait::Nothing } else { Wait::Position(pos) };
+        self.stream = read.map(|read| Stream { audio, read, wait, downloading });
+        self.player.clear();
+        self.player.append(scope::Tap::new(decoder, self.scope.clone()));
+        if covered
+            && !pos.is_zero()
+            && let Err(e) = self.player.try_seek(pos)
+        {
+            log::warn!("Déplacement impossible à {pos:?} : {e}");
+        }
+        self.apply_pause();
+        Ok(())
     }
 
     fn seek(&mut self, pos: Duration) {
-        if self.playback.has_source() {
+        if let Some(stream) = &mut self.stream {
+            // Son décodeur ne sait qu'avancer : `step_stream` en ouvre un autre.
+            stream.wait = Wait::Position(pos);
+            self.apply_pause();
+            self.step_stream();
+        } else if self.playback.has_source() {
             if let Err(e) = self.player.try_seek(pos) {
                 log::warn!("Seek impossible : {e}");
             }
@@ -619,6 +711,9 @@ impl Controller {
 
     /// Position dans le titre courant, y compris un point de reprise.
     fn position(&self) -> Duration {
+        if let Some(Stream { wait: Wait::Position(pos), .. }) = self.stream {
+            return pos;
+        }
         if self.playback.has_source() {
             return self.player.get_pos();
         }
@@ -642,6 +737,11 @@ impl Controller {
 
     fn tick(&mut self) {
         self.step_sleep_timer();
+        let was_waiting = self.waiting();
+        self.step_stream();
+        if self.waiting() != was_waiting {
+            self.publish();
+        }
         if self.playback.has_source() && self.player.empty() {
             self.on_track_end();
             self.publish();
@@ -730,14 +830,15 @@ impl Controller {
         if let Some(task) = self.load_task.take() {
             task.abort();
         }
-        if let Some((_, task)) = self.prefetching.take() {
-            task.abort();
+        if let Some(prefetch) = self.prefetching.take() {
+            prefetch.task.abort();
         }
     }
 
     /// Vide la sortie audio et abandonne les téléchargements en cours.
     fn stop(&mut self) {
         self.cancel_downloads();
+        self.stream = None;
         self.player.clear();
         self.playback = Playback::Idle { paused: self.playback.paused() };
         self.duration = None;
@@ -747,9 +848,10 @@ impl Controller {
     fn start_current(&mut self, paused: bool) {
         let skipping = self.playback.is_loading();
         let current = self.queue.current().map(|t| t.video_id.as_str());
-        let prefetch = self.prefetching.take_if(|(id, _)| Some(id.as_str()) == current);
+        let prefetch = self.prefetching.take_if(|p| Some(p.video_id.as_str()) == current);
         self.cancel_downloads();
         self.prefetch_failed.clear();
+        self.stream = None;
         self.player.clear();
         self.playback = Playback::Idle { paused };
         self.error = None;
@@ -758,33 +860,77 @@ impl Controller {
         };
         self.duration = track.duration.map(Duration::from_secs);
         if let Some(data) = self.cache_get(&track.video_id) {
-            self.play_bytes(&track, data);
+            self.play_audio(&track, data);
             return;
         }
         self.playback = Playback::Loading { generation: self.generation, paused };
-        if prefetch.is_some() {
-            // Déjà en téléchargement : on attend `Prefetched`.
-            self.prefetching = prefetch;
+        if let Some(mut prefetch) = prefetch {
+            // Déjà en téléchargement : on le joue s'il est assez avancé, sinon
+            // on attend `Playable` ou `Prefetched`.
+            let playable = prefetch.playable.take();
+            self.prefetching = Some(prefetch);
+            if let Some(audio) = playable {
+                self.play_audio(&track, audio);
+            }
             return;
         }
         let (tx, fetcher, generation, notify_id) =
             (self.tx.clone(), self.fetcher.clone(), self.generation, track.video_id.clone());
+        let on_playable = self.on_playable_sender(&track.video_id);
         let task = self.rt.spawn(async move {
             if skipping {
                 tokio::time::sleep(SKIP_DELAY).await;
             }
-            let result = fetcher.fetch(&notify_id).await.map(Arc::new).map_err(Error::other);
+            let result = fetcher.fetch(&notify_id, &on_playable).await.map_err(Error::other);
             let _ = tx.send(Command::Loaded { generation, video_id: notify_id, result });
         });
         self.load_task = Some(task.abort_handle());
     }
 
-    fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<Vec<u8>>, Error>) {
-        if !self.playback.awaits(generation) {
+    fn on_playable_sender(&self, video_id: &str) -> OnPlayable {
+        let (tx, video_id) = (self.tx.clone(), video_id.to_owned());
+        Arc::new(move |audio| {
+            let _ = tx.send(Command::Playable { video_id: video_id.clone(), audio });
+        })
+    }
+
+    /// Le téléchargement du titre courant n'a pas encore donné son résultat.
+    /// Aucun préchargement ne démarre pendant ce temps.
+    fn receiving(&self) -> bool {
+        self.playback.is_loading() || self.stream.as_ref().is_some_and(|s| s.downloading)
+    }
+
+    fn on_playable(&mut self, video_id: String, audio: Arc<AudioBuffer>) {
+        if !self.receiving() {
+            if let Some(prefetch) = self.prefetching.as_mut().filter(|p| p.video_id == video_id) {
+                prefetch.playable = Some(audio);
+            }
+            return;
+        }
+        let Some(track) = self.queue.current().filter(|t| t.video_id == video_id).cloned() else { return };
+        if self.stream.is_none() {
+            self.play_audio(&track, audio);
+        } else if let Err(e) = self.open(audio, self.position()) {
+            // Le téléchargement précédent a échoué en route, celui-ci le remplace.
+            self.fail(e);
+        }
+    }
+
+    fn on_loaded(&mut self, generation: u64, video_id: String, result: Result<Arc<AudioBuffer>, Error>) {
+        if generation != self.generation || !self.receiving() {
             // Titre abandonné juste après la fin de son téléchargement : on le
             // garde quand même en cache.
             if let Ok(data) = result {
                 self.cache_insert(video_id, data);
+            }
+            return;
+        }
+        if let (Some(stream), Ok(audio)) = (&mut self.stream, &result) {
+            stream.downloading = false;
+            let replaced = !Arc::ptr_eq(&stream.audio, audio);
+            self.cache_insert(video_id, audio.clone());
+            if replaced && let Err(e) = self.open(audio.clone(), self.position()) {
+                self.fail(e);
             }
             return;
         }
@@ -793,7 +939,7 @@ impl Controller {
             Ok(data) => {
                 self.cache_insert(video_id, data.clone());
                 if let Some(track) = self.queue.current().cloned() {
-                    self.play_bytes(&track, data);
+                    self.play_audio(&track, data);
                 }
             }
             Err(e) => {
@@ -803,10 +949,10 @@ impl Controller {
         }
     }
 
-    fn on_prefetched(&mut self, video_id: String, result: Result<Arc<Vec<u8>>, Error>) {
-        let expected = self.prefetching.take_if(|(id, _)| *id == video_id).is_some();
+    fn on_prefetched(&mut self, video_id: String, result: Result<Arc<AudioBuffer>, Error>) {
+        let expected = self.prefetching.take_if(|p| p.video_id == video_id).is_some();
         // On est passé à ce titre pendant son préchargement.
-        if expected && self.playback.is_loading() {
+        if expected && self.receiving() {
             self.on_loaded(self.generation, video_id, result);
             return;
         }
@@ -859,33 +1005,15 @@ impl Controller {
         }
     }
 
-    /// Joue `data` (titre `track`) ; la sortie audio doit être vide.
-    fn play_bytes(&mut self, track: &Track, data: Arc<Vec<u8>>) {
-        let decoder = match rodio::Decoder::try_from(Cursor::new(AudioBytes(data))) {
-            Ok(d) => d,
-            Err(e) => {
-                self.fail(format!("Format audio non pris en charge : {e}"));
-                return;
-            }
-        };
-        if let Some(d) = decoder.total_duration() {
-            self.duration = Some(d);
-        }
-        self.player.append(scope::Tap::new(decoder, self.scope.clone()));
+    /// Commence le titre `track`, complet ou encore en téléchargement.
+    fn play_audio(&mut self, track: &Track, audio: Arc<AudioBuffer>) {
         // Reprise d'une session : on se replace là où elle s'était arrêtée.
-        if let Some((id, at)) = self.resume_at.take()
-            && id == track.video_id
-            && let Err(e) = self.player.try_seek(at)
-        {
-            log::warn!("Reprise impossible à {at:?} : {e}");
+        let resume = self.resume_at.take().filter(|(id, _)| *id == track.video_id);
+        if let Err(e) = self.open(audio, resume.map_or(Duration::ZERO, |(_, at)| at)) {
+            self.fail(e);
+            return;
         }
-        let paused = self.playback.paused();
-        if paused {
-            self.player.pause();
-        } else {
-            self.player.play();
-        }
-        self.playback = Playback::loaded(paused);
+        self.playback = Playback::loaded(self.playback.paused());
         self.consecutive_errors = 0;
         self.prefetch_next();
         self.maybe_load_radio();
@@ -906,7 +1034,7 @@ impl Controller {
     fn prefetch_next(&mut self) {
         // Le titre en cours passe d'abord, et une session restaurée ne
         // télécharge rien avant « Lecture ».
-        if self.prefetching.is_some() || self.playback.is_loading() || self.resume_at.is_some() {
+        if self.prefetching.is_some() || self.receiving() || self.resume_at.is_some() {
             return;
         }
         let Some(next) = self.queue.peek_next() else { return };
@@ -915,11 +1043,12 @@ impl Controller {
             return;
         }
         let (tx, fetcher, video_id) = (self.tx.clone(), self.fetcher.clone(), id.clone());
+        let on_playable = self.on_playable_sender(&id);
         let task = self.rt.spawn(async move {
-            let result = fetcher.fetch(&video_id).await.map(Arc::new).map_err(Error::other);
+            let result = fetcher.fetch(&video_id, &on_playable).await.map_err(Error::other);
             let _ = tx.send(Command::Prefetched { video_id, result });
         });
-        self.prefetching = Some((id, task.abort_handle()));
+        self.prefetching = Some(Prefetch { video_id: id, task: task.abort_handle(), playable: None });
     }
 
     fn maybe_load_radio(&mut self) {
@@ -937,11 +1066,11 @@ impl Controller {
         });
     }
 
-    fn cache_get(&mut self, id: &str) -> Option<Arc<Vec<u8>>> {
+    fn cache_get(&mut self, id: &str) -> Option<Arc<AudioBuffer>> {
         self.cache.iter().find(|(k, _)| k == id).map(|(_, v)| v.clone())
     }
 
-    fn cache_insert(&mut self, id: String, data: Arc<Vec<u8>>) {
+    fn cache_insert(&mut self, id: String, data: Arc<AudioBuffer>) {
         self.cache.retain(|(k, _)| *k != id);
         self.cache.push((id, data));
         while self.cache.len() > CACHE_SIZE {
@@ -968,7 +1097,7 @@ impl Controller {
             }
             s.current = self.queue.current_index();
             s.playing = playing;
-            s.loading = self.playback.is_loading();
+            s.loading = self.playback.is_loading() || self.waiting();
             s.position = position;
             s.duration = self.duration;
             s.config = self.config.clone();
@@ -1045,6 +1174,7 @@ fn fetcher_from(cfg: &Config, cookies: Option<String>) -> AudioFetcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream::buffer::{AudioWriter, sample};
 
     /// Contrôleur sans audio ni réseau : les tâches lancées sur `rt` ne
     /// s'exécutent jamais (le runtime n'est jamais piloté).
@@ -1102,7 +1232,7 @@ mod tests {
     }
 
     /// Simule la réponse du téléchargement en cours.
-    fn load_result(h: &mut Harness, result: Result<Arc<Vec<u8>>, Error>) {
+    fn load_result(h: &mut Harness, result: Result<Arc<AudioBuffer>, Error>) {
         let Playback::Loading { generation, .. } = h.playback else {
             panic!("aucun chargement en cours : {:?}", h.playback);
         };
@@ -1117,9 +1247,6 @@ mod tests {
     #[test]
     fn playback_helpers() {
         let loading = Playback::Loading { generation: 4, paused: false };
-        assert!(loading.awaits(4));
-        assert!(!loading.awaits(3));
-        assert!(!Playback::Playing.awaits(4));
         assert!(loading.is_loading());
         assert_eq!(loading.with_paused(true), Playback::Loading { generation: 4, paused: true });
         assert_eq!(Playback::Playing.with_paused(true), Playback::Paused);
@@ -1290,13 +1417,21 @@ mod tests {
         h.handle(Command::Next);
         let expected = Playback::Loading { generation: h.generation, paused: false };
         assert_eq!(h.playback, expected);
-        h.handle(Command::Loaded { generation: stale, video_id: "a".into(), result: Ok(Arc::new(vec![1])) });
+        h.handle(Command::Loaded {
+            generation: stale,
+            video_id: "a".into(),
+            result: Ok(AudioBuffer::complete(vec![1])),
+        });
         assert_eq!(h.playback, expected);
         assert!(h.cache.iter().any(|(k, _)| k == "a"));
         // Une erreur périmée ne compte pas non plus.
         h.handle(Command::Loaded { generation: stale, video_id: "a".into(), result: Err(Error::other("x")) });
         assert_eq!(h.playback, expected);
         assert_eq!(h.consecutive_errors, 0);
+    }
+
+    fn prefetch(video_id: &str, task: AbortHandle) -> Prefetch {
+        Prefetch { video_id: video_id.into(), task, playable: None }
     }
 
     /// Remplace les téléchargements en cours par deux tâches sans fin, lancées
@@ -1308,7 +1443,7 @@ mod tests {
     ) -> [tokio::task::JoinHandle<()>; 2] {
         let tasks = [rt.spawn(std::future::pending()), rt.spawn(std::future::pending())];
         h.load_task = Some(tasks[0].abort_handle());
-        h.prefetching = Some((prefetched.into(), tasks[1].abort_handle()));
+        h.prefetching = Some(prefetch(prefetched, tasks[1].abort_handle()));
         tasks
     }
 
@@ -1341,7 +1476,7 @@ mod tests {
     }
 
     fn prefetching(h: &Harness) -> Option<&str> {
-        h.prefetching.as_ref().map(|(id, _)| id.as_str())
+        h.prefetching.as_ref().map(|p| p.video_id.as_str())
     }
 
     /// Simule la lecture du premier titre de `ids`, le suivant en préchargement.
@@ -1349,12 +1484,12 @@ mod tests {
         play_list(h, ids);
         h.load_task = None;
         h.playback = Playback::Playing;
-        h.cache_insert(ids[0].into(), Arc::new(vec![]));
+        h.cache_insert(ids[0].into(), AudioBuffer::complete(vec![]));
         h.prefetch_next();
     }
 
     /// Simule la fin du préchargement en cours.
-    fn prefetched(h: &mut Harness, result: Result<Arc<Vec<u8>>, Error>) {
+    fn prefetched(h: &mut Harness, result: Result<Arc<AudioBuffer>, Error>) {
         let video_id = prefetching(h).expect("aucun préchargement en cours").to_owned();
         h.handle(Command::Prefetched { video_id, result });
     }
@@ -1373,7 +1508,7 @@ mod tests {
             // Préchargement de « b » terminé : le nouveau suivant part tout de suite.
             let mut h = harness();
             playing(&mut h, &["a", "b", "c"]);
-            prefetched(&mut h, Ok(Arc::new(vec![])));
+            prefetched(&mut h, Ok(AudioBuffer::complete(vec![])));
             assert_eq!(prefetching(&h), None);
             let cmd = command(h.queue_id);
             h.handle(cmd);
@@ -1385,7 +1520,7 @@ mod tests {
             let cmd = command(h.queue_id);
             h.handle(cmd);
             assert_eq!(prefetching(&h), Some("b"));
-            prefetched(&mut h, Ok(Arc::new(vec![])));
+            prefetched(&mut h, Ok(AudioBuffer::complete(vec![])));
             assert_eq!(prefetching(&h), Some(next).filter(|n| *n != "b"));
         }
     }
@@ -1424,7 +1559,7 @@ mod tests {
         playing(&mut h, &["a", "b", "c"]);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let task = rt.spawn(std::future::pending::<()>());
-        h.prefetching = Some(("b".into(), task.abort_handle()));
+        h.prefetching = Some(prefetch("b", task.abort_handle()));
         h.handle(Command::Next);
         assert_eq!(current_id(&h), Some("b"));
         assert!(h.playback.is_loading());
@@ -1434,7 +1569,7 @@ mod tests {
         rt.block_on(tokio::task::yield_now());
         assert!(!task.is_finished());
         // Son résultat est joué (ici illisible, donc compté comme une erreur).
-        prefetched(&mut h, Ok(Arc::new(vec![0; 64])));
+        prefetched(&mut h, Ok(AudioBuffer::complete(vec![0; 64])));
         assert!(h.cache.iter().any(|(k, _)| k == "b"));
         assert_eq!(h.consecutive_errors, 1);
         assert_eq!(current_id(&h), Some("c"));
@@ -1446,7 +1581,7 @@ mod tests {
         playing(&mut h, &["a", "b", "c"]);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let task = rt.spawn(std::future::pending::<()>());
-        h.prefetching = Some(("b".into(), task.abort_handle()));
+        h.prefetching = Some(prefetch("b", task.abort_handle()));
         h.handle(Command::Next);
         h.handle(Command::Next);
         assert_eq!(current_id(&h), Some("c"));
@@ -1517,7 +1652,7 @@ mod tests {
     fn undecodable_audio_counts_as_error() {
         let mut h = harness();
         play_list(&mut h, &["a", "b"]);
-        load_result(&mut h, Ok(Arc::new(vec![0; 64])));
+        load_result(&mut h, Ok(AudioBuffer::complete(vec![0; 64])));
         assert_eq!(current_id(&h), Some("b"));
         assert!(h.playback.is_loading());
         assert_eq!(h.consecutive_errors, 1);
@@ -1707,10 +1842,211 @@ mod tests {
     fn cache_keeps_the_most_recent_tracks() {
         let mut h = harness();
         for id in ["a", "b", "c", "d"] {
-            h.handle(Command::Prefetched { video_id: id.into(), result: Ok(Arc::new(vec![])) });
+            h.handle(Command::Prefetched { video_id: id.into(), result: Ok(AudioBuffer::complete(vec![])) });
         }
         let ids: Vec<&str> = h.cache.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(ids, ["b", "c", "d"]);
         assert_eq!(h.cache.len(), CACHE_SIZE);
+    }
+
+    /// Sortie audio simulée, environ dix fois plus rapide que le temps réel.
+    fn with_output(h: &mut Harness) {
+        let (player, mut out) = rodio::Player::new();
+        h.player = player;
+        std::thread::spawn(move || {
+            while out.by_ref().take(882).count() > 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+    }
+
+    fn tick_until(h: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
+        let start = Instant::now();
+        while !done(h) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            h.tick();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn secs(segments: f64) -> Duration {
+        Duration::from_secs_f64(segments * sample::SEGMENT_SECS)
+    }
+
+    /// Titre « a » lancé avec `received` octets reçus, « b » à la suite.
+    fn streaming(received: usize) -> (Harness, AudioWriter) {
+        let mut h = harness();
+        with_output(&mut h);
+        play_list(&mut h, &["a", "b"]);
+        let writer = AudioWriter::new();
+        assert!(writer.audio().push(&sample::file().0[..received]));
+        h.handle(Command::Playable { video_id: "a".into(), audio: writer.audio() });
+        (h, writer)
+    }
+
+    fn loaded(h: &mut Harness, result: Result<Arc<AudioBuffer>, Error>) {
+        let generation = h.generation;
+        h.handle(Command::Loaded { generation, video_id: "a".into(), result });
+    }
+
+    #[test]
+    fn plays_before_the_download_ends() {
+        let (data, ends) = sample::file();
+        let (mut h, writer) = streaming(ends[0]);
+        assert_eq!(h.playback, Playback::Playing);
+        tick_until(&mut h, "le son n'avance pas", |h| h.position() > Duration::from_secs(1));
+        // Le titre en cours garde la connexion pour lui.
+        assert_eq!(prefetching(&h), None);
+        assert!(h.cache.is_empty());
+        writer.audio().push(&data[ends[0]..]);
+        let before = h.position();
+        loaded(&mut h, Ok(writer.finish()));
+        assert!(h.position() >= before, "la lecture ne repart pas de zéro");
+        assert!(h.cache.iter().any(|(k, _)| k == "a"));
+        assert_eq!(prefetching(&h), Some("b"));
+        tick_until(&mut h, "le titre ne finit pas", |h| current_id(h) == Some("b"));
+    }
+
+    #[test]
+    fn slow_download_suspends_then_resumes_the_sound() {
+        let (data, _) = sample::file();
+        let start = START_AHEAD as usize;
+        let (mut h, writer) = streaming(start);
+        tick_until(&mut h, "jamais suspendu", |h| h.waiting());
+        h.publish();
+        assert!(h.state.lock().unwrap().loading && h.state.lock().unwrap().playing);
+        std::thread::sleep(Duration::from_millis(30));
+        let stopped = h.position();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(h.position(), stopped, "l'attente ne compte pas dans la position");
+        // Une pause demandée pendant l'attente est gardée.
+        h.handle(Command::Pause);
+        writer.audio().push(&data[start..]);
+        h.tick();
+        assert!(!h.waiting() && h.player.is_paused());
+        h.handle(Command::Play);
+        tick_until(&mut h, "le son ne reprend pas", |h| h.position() > stopped + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn seeking_waits_for_a_part_not_received_yet() {
+        let (data, ends) = sample::file();
+        let (mut h, writer) = streaming(ends[1]);
+        h.handle(Command::Pause);
+        h.handle(Command::Seek(secs(2.5)));
+        assert!(h.waiting());
+        assert_eq!(h.position(), secs(2.5));
+        writer.audio().push(&data[ends[1]..ends[2]]);
+        h.tick();
+        assert!(!h.waiting());
+        assert!(h.position().abs_diff(secs(2.5)) < Duration::from_millis(100));
+        // En arrière, dans une partie déjà lue.
+        h.handle(Command::Seek(secs(0.2)));
+        assert!(!h.waiting());
+        assert!(h.position().abs_diff(secs(0.2)) < Duration::from_millis(100));
+        // Tout reçu : le décodeur suivant va dans les deux sens.
+        writer.audio().push(&data[ends[2]..]);
+        loaded(&mut h, Ok(writer.finish()));
+        h.handle(Command::Seek(secs(3.5)));
+        assert!(h.stream.is_none());
+        h.handle(Command::Seek(secs(1.5)));
+        assert!(h.position().abs_diff(secs(1.5)) < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_new_attempt_replaces_an_interrupted_one_at_the_same_place() {
+        let (data, ends) = sample::file();
+        for signalled in [true, false] {
+            let (mut h, writer) = streaming(ends[1]);
+            h.handle(Command::Pause);
+            h.handle(Command::Seek(secs(1.5)));
+            drop(writer);
+            let retry = AudioWriter::new();
+            retry.audio().push(&data);
+            if signalled {
+                h.handle(Command::Playable { video_id: "a".into(), audio: retry.audio() });
+            }
+            loaded(&mut h, Ok(retry.finish()));
+            assert!(h.position().abs_diff(secs(1.5)) < Duration::from_millis(100));
+            h.handle(Command::Play);
+            tick_until(&mut h, "bloqué sur l'ancien essai", |h| current_id(h) == Some("b"));
+        }
+    }
+
+    #[test]
+    fn a_download_failing_midway_skips_to_the_next_track() {
+        let (mut h, writer) = streaming(sample::file().1[0]);
+        drop(writer);
+        loaded(&mut h, Err(Error::other("coupure")));
+        assert_eq!(current_id(&h), Some("b"));
+        assert!(h.playback.is_loading() && h.error.is_none());
+        assert_eq!(h.consecutive_errors, 1);
+    }
+
+    #[test]
+    fn next_plays_a_prefetch_still_downloading() {
+        let (data, ends) = sample::file();
+        let mut h = harness();
+        with_output(&mut h);
+        playing(&mut h, &["a", "b"]);
+        let writer = AudioWriter::new();
+        writer.audio().push(&data[..ends[0]]);
+        h.handle(Command::Playable { video_id: "b".into(), audio: writer.audio() });
+        assert_eq!(current_id(&h), Some("a"));
+        h.handle(Command::Next);
+        assert_eq!((current_id(&h), h.playback), (Some("b"), Playback::Playing));
+        // Son échec compte pour le titre en cours, pas comme un préchargement.
+        prefetched(&mut h, Err(Error::other("coupure")));
+        assert_eq!(h.consecutive_errors, 1);
+    }
+
+    #[test]
+    fn late_playable_of_another_track_is_ignored() {
+        let mut h = harness();
+        play_list(&mut h, &["a", "b"]);
+        let writer = AudioWriter::new();
+        writer.audio().push(&sample::file().0);
+        h.handle(Command::Playable { video_id: "z".into(), audio: writer.audio() });
+        assert!(h.playback.is_loading() && h.stream.is_none());
+    }
+
+    /// Vrai titre, vraie sortie audio (muette) : la lecture commence avant la
+    /// fin du téléchargement, et on peut se déplacer pendant celui-ci.
+    /// `cargo test real_progressive -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_progressive_playback() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut config = Config::default();
+        config.volume = 0.0;
+        let args = SpawnArgs {
+            rt: rt.handle().clone(),
+            config,
+            data_dir: std::env::temp_dir(),
+            notify: Box::new(|| {}),
+        };
+        let player = spawn(args, Vec::new());
+        let start = Instant::now();
+        let wait = |what: &str, done: &dyn Fn(&PlayerState) -> bool| {
+            let asked = Instant::now();
+            loop {
+                let s = player.state.lock().unwrap().clone();
+                assert_eq!(s.error, None);
+                if done(&s) {
+                    println!("{:6.2} s  {what} (position {:.1?})", start.elapsed().as_secs_f32(), s.position);
+                    return;
+                }
+                assert!(asked.elapsed() < Duration::from_secs(40), "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let secs = Duration::from_secs;
+        player.send(Command::PlayList { tracks: tracks(&["dQw4w9WgXcQ"]), start: 0 });
+        wait("premier son", &|s| s.playing && !s.loading && s.position > Duration::ZERO);
+        player.send(Command::Seek(secs(200)));
+        wait("déplacement demandé à 200 s", &|s| s.position >= secs(200));
+        wait("son à 200 s", &|s| !s.loading && s.position > secs(201));
+        player.send(Command::Seek(secs(5)));
+        wait("son à 5 s", &|s| !s.loading && s.position > secs(6) && s.position < secs(20));
     }
 }
