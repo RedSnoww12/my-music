@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/RedSnoww12/my-music/compare/v1.15.1...v1.16.0) (2026-12-19)
+
+
+### ✨ Nouveautés
+
+* renommer, supprimer une playlist et en retirer un titre ([#185](https://github.com/RedSnoww12/my-music/issues/185)) ([e8f681a](https://github.com/RedSnoww12/my-music/commit/e8f681a4bd5fff93a228b04760f3107d156055cd35ac8cbc2c8f2867b9d0f15b))
+
 ## [1.15.1](https://github.com/RedSnoww12/my-music/compare/v1.15.0...v1.15.1) (2026-12-19)
 
 
