@@ -5,3 +5,5 @@ cookie.enc
 key.bin
 cookie.txt
 /docs/private/
+/.claude/
+.client-google
