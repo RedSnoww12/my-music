@@ -194,7 +194,7 @@ src/
 ├── stream.rs        récupération de l'audio (yt-dlp, secours Rust)
 ├── player/          thread lecteur : rodio, file d'attente, radio, cache
 ├── platform/        touches média (souvlaki), icône système (tray-icon / ksni),
-│                    notifications, programmes externes
+│                    notifications, programmes externes, dossiers
 ├── liked.rs         titres aimés : cœur immédiat, retour arrière en cas d'erreur
 ├── artists.rs       artistes suivis : recherche, tri, dernière écoute
 ├── search.rs        recherche : texte, suggestions, résultats
@@ -206,6 +206,7 @@ src/
 ├── update.rs        mises à jour : vérification et installation (état dans update/)
 ├── auth.rs          import et chiffrement des cookies
 ├── signin.rs        fenêtre « Se connecter avec Google » (Windows, processus à part)
+├── logs.rs          journal : sortie d'erreur et fichier my-music.log
 ├── error.rs         erreur partagée par les tâches, le lecteur et l'interface
 └── paths.rs         dossier de données (standard ou portable)
 ```

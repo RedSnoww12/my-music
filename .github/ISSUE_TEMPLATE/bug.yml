@@ -101,8 +101,16 @@ body:
     attributes:
       label: Logs
       description: |
-        Lance l'app depuis un terminal avec `RUST_LOG=debug` pour obtenir des détails.
-        Relis-les avant de les coller : retire toute information personnelle.
+        Dans l'app : Réglages → À propos → **Ouvrir le dossier des logs**, puis colle la fin de `my-music.log`
+        (`my-music.old.log` contient les logs précédents).
+        Si l'app ne s'ouvre pas, le fichier est dans `%APPDATA%\my-music\config` (Windows), `~/.config/my-music` (Linux),
+        `~/Library/Application Support/io.github.my-music` (macOS), ou `data` à côté de l'exécutable (version portable).
+
+        Pour plus de détails, quitte l'app, relance-la depuis un terminal avec `RUST_LOG=debug`, puis refais le problème.
+        Sous Windows, dans PowerShell : `$env:RUST_LOG="debug"; & "C:\chemin\vers\my-music.exe"`.
+
+        Ne joins pas les autres fichiers du dossier : il contient aussi tes cookies.
+        Relis les logs avant de les coller : retire toute information personnelle.
       render: text
 
   - type: textarea

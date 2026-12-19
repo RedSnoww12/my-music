@@ -134,7 +134,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
             }
 
             section(ui, "À propos");
-            card(ui, |ui| about(ui, data_dir));
+            card(ui, |ui| about(ui, data_dir, actions));
         },
     );
 
@@ -590,7 +590,7 @@ const SHORTCUTS: [(&[&str], &str); 8] = [
     (&["Échap"], "Fermer « En lecture »"),
 ];
 
-fn about(ui: &mut Ui, data_dir: &std::path::Path) {
+fn about(ui: &mut Ui, data_dir: &std::path::Path, actions: &mut Vec<Action>) {
     egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 16)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
@@ -605,6 +605,12 @@ fn about(ui: &mut Ui, data_dir: &std::path::Path) {
                     .color(theme::MUTED),
             );
         });
+        ui.add_space(12.0);
+        if widgets::button(ui, Kind::Outline, Some(icon::FOLDER_OPEN), "Ouvrir le dossier des logs", true)
+            .clicked()
+        {
+            actions.push(Action::OpenLogDir);
+        }
         ui.add_space(14.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(20.0, 10.0);
