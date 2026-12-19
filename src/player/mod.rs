@@ -1860,10 +1860,14 @@ mod tests {
         });
     }
 
+    /// Échoue si la position n'avance plus, pas si la machine est lente.
     fn tick_until(h: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
-        let start = Instant::now();
+        let mut last = (h.position(), Instant::now());
         while !done(h) {
-            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            if h.position() != last.0 {
+                last = (h.position(), Instant::now());
+            }
+            assert!(last.1.elapsed() < Duration::from_secs(10), "{what}");
             h.tick();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1899,6 +1903,8 @@ mod tests {
         assert_eq!(prefetching(&h), None);
         assert!(h.cache.is_empty());
         writer.audio().push(&data[ends[0]..]);
+        // Près de la fin, pour ne pas écouter tout le titre.
+        h.handle(Command::Seek(secs(3.5)));
         let before = h.position();
         loaded(&mut h, Ok(writer.finish()));
         assert!(h.position() >= before, "la lecture ne repart pas de zéro");
@@ -1957,9 +1963,9 @@ mod tests {
     fn a_new_attempt_replaces_an_interrupted_one_at_the_same_place() {
         let (data, ends) = sample::file();
         for signalled in [true, false] {
-            let (mut h, writer) = streaming(ends[1]);
+            let (mut h, writer) = streaming(ends[2]);
             h.handle(Command::Pause);
-            h.handle(Command::Seek(secs(1.5)));
+            h.handle(Command::Seek(secs(3.5)));
             drop(writer);
             let retry = AudioWriter::new();
             retry.audio().push(&data);
@@ -1967,7 +1973,7 @@ mod tests {
                 h.handle(Command::Playable { video_id: "a".into(), audio: retry.audio() });
             }
             loaded(&mut h, Ok(retry.finish()));
-            assert!(h.position().abs_diff(secs(1.5)) < Duration::from_millis(100));
+            assert!(h.position().abs_diff(secs(3.5)) < Duration::from_millis(100));
             h.handle(Command::Play);
             tick_until(&mut h, "bloqué sur l'ancien essai", |h| current_id(h) == Some("b"));
         }
