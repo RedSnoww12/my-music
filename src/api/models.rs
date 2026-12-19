@@ -18,6 +18,10 @@ pub struct Track {
     pub artist_id: Option<String>,
     #[serde(default)]
     pub album_id: Option<String>,
+    /// Ligne de la playlist dont le compte peut retirer ce titre. Propre à la
+    /// page ouverte : jamais enregistrée.
+    #[serde(skip)]
+    pub entry_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +148,16 @@ pub fn small_thumbnail<'a>(thumbs: impl IntoIterator<Item = (&'a str, u64)>) -> 
     list.sort_by_key(|(_, w)| *w);
     let (url, _) = list.iter().find(|(_, w)| *w >= 100).copied().unwrap_or(*list.last()?);
     Some(resize_google_thumb(url, 120))
+}
+
+/// Identifiant de playlist sans le préfixe « VL » des pages : la bibliothèque le
+/// met, une playlist tout juste créée non, et les modifications ne l'attendent pas.
+pub fn bare_playlist_id(id: &str) -> &str {
+    id.strip_prefix("VL").unwrap_or(id)
+}
+
+pub fn same_playlist(a: &str, b: &str) -> bool {
+    bare_playlist_id(a) == bare_playlist_id(b)
 }
 
 /// Lien vers un titre sur YouTube Music.

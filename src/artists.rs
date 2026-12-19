@@ -410,6 +410,7 @@ mod tests {
             thumbnail: None,
             artist_id: None,
             album_id: None,
+            entry_id: None,
         };
         // En pause : ce n'est pas une écoute.
         artists.track_seen(Some(&track), false);

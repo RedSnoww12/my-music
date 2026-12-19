@@ -319,7 +319,7 @@ fn add_to_playlist(ui: &mut Ui, library: &[PlaylistInfo], track: &Track, actions
     }
     if open {
         if row(ui, icon::PLUS, false, "Nouvelle playlist…", true, |_| {}).clicked() {
-            actions.push(Action::NewPlaylist(Some(track.clone())));
+            actions.push(Action::EditPlaylist(crate::app::Edit::Create(Some(track.clone()))));
             open = false;
             ui.close();
         }

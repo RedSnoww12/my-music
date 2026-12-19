@@ -22,6 +22,7 @@ pub fn draw(app: &mut App, head: &mut Ui, ui: &mut Ui, pv: &PlayerView, actions:
         meta: super::artists::subscribers_label(&info.subtitle),
         tracks,
         partial: false,
+        owned: false,
         follow: (!state.page.channel_id.is_empty()).then_some(state.page.subscribed),
     };
     let stuck = sticky(head, app.visit, &header, actions);

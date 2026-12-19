@@ -12,6 +12,8 @@ Modifications pour my-youtube (marquées `[my-youtube]` dans le code) :
   de la page d'un artiste est lue comme les albums ; elle était ignorée.
 - `src/auth/browser.rs` : `SAPISID` lu par nom exact (la lecture échouait quand
   c'était le dernier cookie), avec `__Secure-3PAPISID` en secours.
+- `src/parse/playlist.rs` : `set_video_id` sur les titres et vidéos d'une playlist
+  (pour les retirer), et un retrait refusé par YouTube renvoie une erreur.
 
 À proposer en amont, puis supprimer cette copie quand une version officielle
 le gère.

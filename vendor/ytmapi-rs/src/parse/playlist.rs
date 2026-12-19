@@ -12,7 +12,7 @@ use crate::continuations::ParseFromContinuable;
 use crate::nav_consts::{
     APPEND_CONTINUATION_ITEMS, BADGE_LABEL, CONTENT, CONTINUATION_RENDERER_COMMAND,
     DELETION_ENTITY_ID, DISPLAY_POLICY, FACEPILE_AVATAR_URL, FACEPILE_TEXT, LIVE_BADGE_LABEL,
-    MENU_ITEMS, MENU_LIKE_STATUS, MRLIR, MUSIC_PLAYLIST_SHELF, NAVIGATION_BROWSE_ID,
+    MENU_ITEMS, MENU_LIKE_STATUS, MENU_SERVICE, MRLIR, MUSIC_PLAYLIST_SHELF, NAVIGATION_BROWSE_ID,
     NAVIGATION_PLAYLIST_ID, NAVIGATION_VIDEO_ID, NAVIGATION_VIDEO_TYPE, PLAY_BUTTON,
     PLAYLIST_PANEL_CONTINUATION, PPR, RADIO_CONTINUATION_PARAMS, RESPONSIVE_HEADER, RUN_TEXT,
     SECOND_SUBTITLE_RUNS, SECONDARY_SECTION_LIST_RENDERER, SECTION_LIST_ITEM, TAB_CONTENT,
@@ -88,6 +88,8 @@ pub struct PlaylistSong {
     pub is_available: bool,
     /// Id of the playlist that will get created when pressing 'Start Radio'.
     pub playlist_id: PlaylistID<'static>,
+    /// [my-youtube] Identifiant de cette ligne, si le compte peut la retirer.
+    pub set_video_id: Option<SetVideoID<'static>>,
 }
 
 #[derive(PartialEq, Debug, Clone, Deserialize, Serialize)]
@@ -114,6 +116,8 @@ pub struct PlaylistVideo {
     pub is_available: bool,
     /// Id of the playlist that will get created when pressing 'Start Radio'.
     pub playlist_id: PlaylistID<'static>,
+    /// [my-youtube] Identifiant de cette ligne, si le compte peut la retirer.
+    pub set_video_id: Option<SetVideoID<'static>>,
 }
 
 #[derive(PartialEq, Debug, Clone, Deserialize, Serialize)]
@@ -150,8 +154,13 @@ pub struct PlaylistUploadSong {
 }
 
 impl<'a> ParseFrom<RemovePlaylistItemsQuery<'a>> for () {
-    fn parse_from(_: ProcessedResult<RemovePlaylistItemsQuery<'a>>) -> crate::Result<Self> {
-        Ok(())
+    fn parse_from(p: ProcessedResult<RemovePlaylistItemsQuery<'a>>) -> crate::Result<Self> {
+        // [my-youtube] YouTube signale un refus dans la réponse, comme pour un ajout.
+        let json_crawler: JsonCrawlerOwned = p.into();
+        match json_crawler.navigate_pointer("/status")?.take_value()? {
+            ApiOutcome::Success => Ok(()),
+            ApiOutcome::Failure => Err(Error::status_failed()),
+        }
     }
 }
 impl<'a, C: CreatePlaylistType> ParseFrom<CreatePlaylistQuery<'a, C>> for PlaylistID<'static> {
@@ -295,11 +304,27 @@ fn parse_watch_playlist_track_from_video_renderer<C: JsonCrawler>(
     })
 }
 
+/// [my-youtube] `setVideoId` de l'entrée de menu « Retirer de la playlist »,
+/// présente seulement si le compte a le droit de modifier la playlist.
+fn parse_set_video_id(data: &mut impl JsonCrawler) -> Option<SetVideoID<'static>> {
+    data.borrow_pointer(MENU_ITEMS)
+        .ok()?
+        .try_iter_mut()
+        .ok()?
+        .find_path(concatcp!(
+            MENU_SERVICE,
+            "/playlistEditEndpoint/actions/0/setVideoId"
+        ))
+        .ok()?
+        .take_value()
+        .ok()
+}
 pub(crate) fn parse_playlist_song(
     title: String,
     track_no: usize,
     mut data: impl JsonCrawler,
 ) -> Result<PlaylistSong> {
+    let set_video_id = parse_set_video_id(&mut data);
     let video_id = data.take_value_pointer(concatcp!(
         PLAY_BUTTON,
         "/playNavigationEndpoint",
@@ -349,6 +374,7 @@ pub(crate) fn parse_playlist_song(
         thumbnails,
         explicit,
         album,
+        set_video_id,
         playlist_id,
         is_available,
     })
@@ -444,6 +470,7 @@ pub(crate) fn parse_playlist_video(
     track_no: usize,
     mut data: impl JsonCrawler,
 ) -> Result<PlaylistVideo> {
+    let set_video_id = parse_set_video_id(&mut data);
     let video_id = data.take_value_pointer(concatcp!(
         PLAY_BUTTON,
         "/playNavigationEndpoint",
@@ -476,6 +503,7 @@ pub(crate) fn parse_playlist_video(
         title,
         like_status,
         thumbnails,
+        set_video_id,
         playlist_id,
         is_available,
         channel_name,

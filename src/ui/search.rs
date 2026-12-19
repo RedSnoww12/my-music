@@ -144,7 +144,7 @@ fn search_field(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
     let inner = Rect::from_min_max(rect.min + vec2(42.0, 2.0), rect.max - vec2(44.0, 2.0));
     let edit = ui.put(inner, edit);
     // Une fenêtre au-dessus de la page garde le curseur.
-    let covered = app.new_playlist.is_some();
+    let covered = app.playlist_dialog.is_some();
     let s = &mut app.search;
     if std::mem::take(&mut s.focus_search)
         || (!covered && s.results.is_none() && s.query.is_empty() && !focused)
@@ -352,6 +352,7 @@ mod tests {
             thumbnail: None,
             artist_id: None,
             album_id: None,
+            entry_id: None,
         });
         r.playlists.push(PlaylistInfo { id: s(), title: s(), subtitle: s(), thumbnail: None });
         let tabs: Vec<_> = search_tabs(&r).into_iter().map(|(f, _)| f).collect();

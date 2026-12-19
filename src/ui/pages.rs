@@ -6,7 +6,7 @@ use super::kit::{self, Btn};
 use super::theme::{self, icon, size, weight};
 use super::{PlayerView, widgets};
 use crate::api::{Collection, Track};
-use crate::app::{Action, App, View};
+use crate::app::{Action, App, Edit, View};
 use crate::player::Command;
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use widgets::Kind;
@@ -124,7 +124,7 @@ fn library(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>)
         }
         ui.add_space(6.0);
         if widgets::button(ui, Kind::Outline, Some(icon::PLUS), "Nouvelle playlist", true).clicked() {
-            actions.push(Action::NewPlaylist(None));
+            actions.push(Action::EditPlaylist(Edit::Create(None)));
         }
     });
     let items: Vec<_> = app.library.iter().cloned().map(Collection::Playlist).collect();
@@ -139,7 +139,7 @@ fn library(app: &mut App, head: &mut Ui, ui: &mut Ui, actions: &mut Vec<Action>)
             let text = "Crée ta première playlist : elle sera aussi dans ton compte YouTube Music.";
             let go = Some((icon::PLUS, "Nouvelle playlist"));
             if kit::empty_state(ui, icon::PLAYLIST, "Aucune playlist", text, go) {
-                actions.push(Action::NewPlaylist(None));
+                actions.push(Action::EditPlaylist(Edit::Create(None)));
             }
         }
     });
@@ -191,6 +191,8 @@ pub struct Header<'a> {
     pub tracks: &'a [Track],
     /// D'autres titres arrivent encore.
     pub partial: bool,
+    /// Playlist du compte : menu pour la renommer ou la supprimer.
+    pub owned: bool,
     /// Page d'artiste : `Some(abonné)`.
     pub follow: Option<bool>,
 }
@@ -284,5 +286,24 @@ pub fn page_header(ui: &mut Ui, h: &Header, actions: &mut Vec<Action>) {
         .clicked()
     {
         actions.push(Action::Reload);
+    }
+    if let Collection::Playlist(p) = &h.item
+        && h.owned
+    {
+        let o = Btn { d: 40.0, ..Btn::default() };
+        let more = kit::icon_btn(ui, icon::DOTS_THREE, "Modifier la playlist", o);
+        egui::Popup::menu(&more).show(|ui| {
+            ui.set_min_width(180.0);
+            let edits = [
+                (icon::PENCIL_SIMPLE, "Renommer…", Edit::Rename(p.clone())),
+                (icon::TRASH, "Supprimer…", Edit::Delete(p.clone())),
+            ];
+            for (ic, label, edit) in edits {
+                if ui.button((theme::ic(ic, 17.0), label)).clicked() {
+                    actions.push(Action::EditPlaylist(edit));
+                    ui.close();
+                }
+            }
+        });
     }
 }

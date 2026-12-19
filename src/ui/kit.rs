@@ -5,7 +5,7 @@
 use super::theme::{self, icon, size, weight};
 use super::{PlayerView, rounded_cover, widgets};
 use crate::api::{Collection, LIKED_PLAYLIST_ID, PlaylistInfo, Track, format_duration, resize_google_thumb};
-use crate::app::{Action, App};
+use crate::app::{Action, App, Edit};
 use egui::{
     Align2, Color32, CornerRadius, FontFamily, FontId, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2, pos2, vec2,
@@ -301,6 +301,8 @@ pub struct Rows<'a> {
     pub number: bool,
     /// Artiste déjà écrit dans l'en-tête de la page : pas répété.
     pub hide_artist: Option<&'a str>,
+    /// Playlist du compte dont on montre les titres : on peut les en retirer.
+    pub playlist: Option<&'a PlaylistInfo>,
 }
 
 impl<'a> Rows<'a> {
@@ -313,6 +315,7 @@ impl<'a> Rows<'a> {
             album: true,
             number: true,
             hide_artist: None,
+            playlist: None,
         }
     }
 
@@ -444,8 +447,17 @@ impl<'a> Rows<'a> {
             let o = Btn { d: 34.0, ..Btn::default() };
             icon_btn_at(ui, more_rect, more.clone(), icon::DOTS_THREE, "Plus d'actions", o);
         }
-        egui::Popup::menu(&more).show(|ui| track_menu(ui, self.library, liked, t, actions));
-        r.context_menu(|ui| track_menu(ui, self.library, liked, t, actions));
+        let mut menu = |ui: &mut Ui| {
+            track_menu(ui, self.library, liked, t, actions);
+            let Some(playlist) = self.playlist.filter(|_| t.entry_id.is_some()) else { return };
+            ui.separator();
+            if ui.button((theme::ic(icon::TRASH, 17.0), "Retirer de la playlist")).clicked() {
+                actions.push(Action::RemoveFromPlaylist { playlist: playlist.clone(), track: t.clone() });
+                ui.close();
+            }
+        };
+        egui::Popup::menu(&more).show(&mut menu);
+        r.context_menu(&mut menu);
         let r = if cut && !open { r.on_hover_text(&t.title) } else { r };
         r.clicked()
     }
@@ -487,7 +499,7 @@ pub fn track_menu(ui: &mut Ui, library: &[PlaylistInfo], liked: bool, t: &Track,
         egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
             ui.set_max_width(260.0);
             if ui.button((theme::ic(icon::PLUS, 15.0), "Nouvelle playlist…")).clicked() {
-                actions.push(Action::NewPlaylist(Some(t.clone())));
+                actions.push(Action::EditPlaylist(Edit::Create(Some(t.clone()))));
                 ui.close();
             }
             for p in editable(library) {
