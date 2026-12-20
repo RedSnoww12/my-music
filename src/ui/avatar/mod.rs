@@ -615,11 +615,16 @@ mod tests {
     #[test]
     fn every_pose_is_drawable() {
         let (mut figure, mut tmp) = (Figure::new(Look::default()), render::Scratch::default());
-        for show in show::SHOWS.iter() {
-            for block in &show.blocks {
-                let seen = look_at(&mut figure, &show.pose(block.at + block.beats / 2.0, 0), &mut tmp);
-                assert!(seen > 0.04, "{} : {seen}", block.name);
+        for style in show::Style::ALL {
+            for step in steps::of(style) {
+                for b in [0.3, 2.7, 5.1] {
+                    let seen = look_at(&mut figure, &step.at(b), &mut tmp);
+                    assert!(seen > 0.04, "{} à {b} : {seen}", step.name);
+                }
             }
+        }
+        for pose in steps::holds::ALL {
+            assert!(look_at(&mut figure, &pose, &mut tmp) > 0.04);
         }
     }
 
@@ -637,7 +642,7 @@ mod tests {
                     look.hair = *hair;
                     let mut figure = Figure::new(look);
                     assert!(figure.shape.mats.len() * CREW < 256, "trop de matières");
-                    let seen = look_at(&mut figure, &show::SHOWS[0].pose(30.3, 0), &mut tmp);
+                    let seen = look_at(&mut figure, &steps::pop::DISCO.at(2.3), &mut tmp);
                     assert!(seen > 0.03, "{look:?} : {seen}");
                 }
             }

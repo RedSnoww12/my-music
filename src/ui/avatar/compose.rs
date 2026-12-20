@@ -1,8 +1,9 @@
 //! Compose une chorégraphie propre à chaque titre : intro, couplets, refrain
-//! repris, solo et final. Les pas viennent des chorégraphies écrites à la main
-//! (`show`) ; l'ordre, les bras, les tours et les places changent à chaque fois.
+//! repris, solo et final. Les pas viennent des styles de l'ambiance ; l'ordre,
+//! les bras, les tours et les places changent à chaque fois.
 
-use super::show::{Mood, SCORES, Show, Style};
+use super::show::{Block, Form, Mood, Show, Style};
+use super::steps::{self, Step, afro, electro, hiphop, latin, pop, rock, swing, world};
 
 /// Petit hasard, toujours le même pour un même titre.
 struct Dice(u64);
@@ -14,7 +15,7 @@ impl Dice {
         self.0 ^= self.0 << 17;
         ((self.0 >> 16) % n.max(1) as u64) as usize
     }
-    fn pick<'a>(&mut self, all: &[&'a str]) -> &'a str {
+    fn pick<T: Copy>(&mut self, all: &[T]) -> T {
         all[self.roll(all.len())]
     }
 }
@@ -24,132 +25,166 @@ pub fn seed(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// Pas au sol : réservés aux solos, jamais mélangés.
-const FLOOR: [&str; 7] = ["headspin", "windmill", "freeze", "backspin", "sixstep", "piedsol", "kazatchok"];
-const FORMS: [&str; 7] = ["ligne", "v", "inverse", "diag", "file", "serre", "large"];
-
 /// Bras qui vont sur presque tous les pas d'un style.
-fn arms(style: Style) -> &'static [&'static str] {
+fn arms(style: Style) -> &'static [&'static Step] {
     match style {
-        Style::Pop => &["claps", "snap", "disco", "lasso", "coeur", "vogue"],
-        Style::Electro => &["rave", "pompe", "tecktonik", "shapes"],
-        Style::HipHop => &["signe", "claps", "popping", "cabbage", "lasso"],
-        Style::Rock => &["cornes", "guitare", "batterie", "claps"],
-        Style::Latin => &["lasso", "claps", "flamenco", "salsa"],
-        Style::Afro => &["claps", "azonto", "signe", "shaku"],
-        Style::Swing => &["mainsfolles", "snap", "claps", "charleston"],
-        Style::World => &["bhangra", "claps", "bollywood", "orientale"],
+        Style::Pop => &[&pop::CLAPS, &pop::SNAP, &pop::DISCO, &pop::LASSO, &pop::COEUR, &pop::VOGUE],
+        Style::Electro => &[&electro::RAVE, &electro::POMPE, &electro::TECKTONIK, &electro::SHAPES],
+        Style::HipHop => &[&hiphop::SIGNE, &pop::CLAPS, &hiphop::POPPING, &hiphop::CABBAGE, &pop::LASSO],
+        Style::Rock => &[&rock::CORNES, &rock::GUITARE, &rock::BATTERIE, &pop::CLAPS],
+        Style::Latin => &[&pop::LASSO, &pop::CLAPS, &latin::FLAMENCO, &latin::SALSA],
+        Style::Afro => &[&pop::CLAPS, &afro::AZONTO, &hiphop::SIGNE, &afro::SHAKU],
+        Style::Swing => &[&swing::MAINSFOLLES, &pop::SNAP, &pop::CLAPS, &swing::CHARLESTON],
+        Style::World => &[&world::BHANGRA, &pop::CLAPS, &world::BOLLYWOOD, &world::ORIENTALE],
         Style::Classical | Style::Calm => &[],
     }
 }
 
-struct Word {
-    id: &'static str,
-    beats: u32,
-    energy: i32,
+/// Ce qui change d'une phrase à l'autre.
+#[derive(Clone, Copy)]
+enum Way {
+    Mirror,
+    Cascade,
+    Facing,
+    MirrorTurn,
 }
 
 struct Writer {
     dice: Dice,
-    words: Vec<Word>,
+    words: Vec<&'static Step>,
     used: Vec<&'static str>,
-    arms: Vec<&'static str>,
-    form: &'static str,
+    arms: Vec<&'static Step>,
+    form: Form,
 }
 
 impl Writer {
     /// Un pas pas encore dansé, le plus proche de l'énergie voulue.
-    fn step(&mut self, energy: i32, solo: bool) -> (&'static str, u32) {
-        let left = |w: &&Word, used: &[&str]| !used.contains(&w.id) && (solo || !FLOOR.contains(&w.id));
-        if !self.words.iter().any(|w| left(&w, &self.used)) {
+    fn step(&mut self, energy: i32, solo: bool) -> &'static Step {
+        let left = |w: &Step, used: &[&str]| !used.contains(&w.name) && (solo || !w.floor);
+        if !self.words.iter().any(|w| left(w, &self.used)) {
             self.used.clear();
         }
         let from = self.dice.roll(self.words.len());
         let around = self.words[from..].iter().chain(&self.words[..from]);
         let best = around.filter(|w| left(w, &self.used)).min_by_key(|w| (w.energy - energy).abs());
-        let (id, beats) = best.map_or(("groove", 8), |w| (w.id, w.beats));
-        self.used.push(id);
-        (id, beats)
+        let step = best.copied().unwrap_or(&pop::GROOVE);
+        self.used.push(step.name);
+        step
     }
 
     /// Une autre place que la précédente.
-    fn place(&mut self) -> &'static str {
-        let others: Vec<_> = FORMS.into_iter().filter(|f| *f != self.form).collect();
+    fn place(&mut self) -> Form {
+        let others: Vec<_> = Form::PLACES.into_iter().filter(|f| *f != self.form).collect();
         self.form = self.dice.pick(&others);
         self.form
     }
 
+    fn block(&self, step: &'static Step, arms: Option<&'static Step>, beats: u32) -> Block {
+        Block::steps(step, arms, beats, self.form)
+    }
+
     /// Seize temps sur un même pas, jamais deux fois à l'identique.
-    fn phrase(&mut self, energy: i32) -> String {
-        let (id, beats) = self.step(energy, false);
-        let form = self.place();
+    fn phrase(&mut self, energy: i32) -> Vec<Block> {
+        let id = self.step(energy, false);
+        let beats = id.beats;
+        self.place();
         // Pas à trois temps, ou longue phrase déjà écrite : on n'y touche pas.
-        if beats % 8 != 0 && beats < 12 {
-            return format!("{id} {beats} {form} | {id} {beats} m");
+        if !beats.is_multiple_of(8) && beats < 12 {
+            let back = Block { mirror: true, ..self.block(id, None, beats) };
+            return vec![self.block(id, None, beats), back];
         }
         if beats > 8 {
-            let way = self.dice.pick(&["", "m", "o"]);
-            return format!("{id} {beats} {way} {form}");
+            let way = self.dice.roll(3);
+            return vec![Block { mirror: way == 1, facing: way == 2, ..self.block(id, None, beats) }];
         }
-        let others: Vec<_> = self.arms.iter().copied().filter(|a| *a != id).collect();
+        let others: Vec<_> = self.arms.iter().copied().filter(|a| a.name != id.name).collect();
         if others.is_empty() {
-            let end = self.dice.pick(&["m", "c", "o", "m t"]);
-            return format!("{id} 8 {form} | {id} 8 {end}");
+            let way = self.dice.pick(&[Way::Mirror, Way::Cascade, Way::Facing, Way::MirrorTurn]);
+            let end = Block {
+                mirror: matches!(way, Way::Mirror | Way::MirrorTurn),
+                cascade: matches!(way, Way::Cascade),
+                facing: matches!(way, Way::Facing),
+                turn: matches!(way, Way::MirrorTurn),
+                ..self.block(id, None, 8)
+            };
+            return vec![self.block(id, None, 8), end];
         }
-        let (a, b) = (self.dice.pick(&others), self.place());
+        let a = self.dice.pick(&others);
+        let form = self.form;
+        let then = self.place();
+        let at =
+            |w: &Self, arms: Option<&'static Step>, beats, form| Block { form, ..w.block(id, arms, beats) };
         match self.dice.roll(6) {
-            0 => format!("{id} 4 {form} | {id} 4 m | {id}+{a} 8 {b}"),
-            1 => format!("{id} 8 c {form} | {id}+{a} 4 | {id} 4 m t"),
-            2 => format!("{id}+{a} 4 bas {form} | {id} 4 | {id} 8 o {b}"),
-            3 => format!("{id} 6 {form} | {id} 2 t | {id} 4 m {b} | {id}+{a} 4 bas"),
-            4 => format!("{id} 4 ½ {form} | {id} 4 | {id}+{a} 4 o {b} | {id} 4 t"),
-            _ => format!("{id} 8 {form} | {id}+{a} 8 m {b}"),
+            0 => vec![
+                at(self, None, 4, form),
+                Block { mirror: true, ..at(self, None, 4, form) },
+                at(self, Some(a), 8, then),
+            ],
+            1 => vec![
+                Block { cascade: true, ..at(self, None, 8, form) },
+                at(self, Some(a), 4, form),
+                Block { mirror: true, turn: true, ..at(self, None, 4, form) },
+            ],
+            2 => vec![
+                Block { low: true, ..at(self, Some(a), 4, form) },
+                at(self, None, 4, form),
+                Block { facing: true, ..at(self, None, 8, then) },
+            ],
+            3 => vec![
+                at(self, None, 6, form),
+                Block { turn: true, ..at(self, None, 2, form) },
+                Block { mirror: true, ..at(self, None, 4, then) },
+                Block { low: true, ..at(self, Some(a), 4, then) },
+            ],
+            4 => vec![
+                Block { slow: true, ..at(self, None, 4, form) },
+                at(self, None, 4, form),
+                Block { facing: true, ..at(self, Some(a), 4, then) },
+                Block { turn: true, ..at(self, None, 4, then) },
+            ],
+            _ => vec![at(self, None, 8, form), Block { mirror: true, ..at(self, Some(a), 8, then) }],
         }
     }
 
-    fn solo(&mut self) -> String {
-        let ((a, n), (b, m)) = (self.step(3, true), self.step(2, true));
-        format!("{a} {} s scene | {b} {} s", n.max(8), m.max(8))
+    fn solo(&mut self) -> Vec<Block> {
+        let (a, b) = (self.step(3, true), self.step(2, true));
+        self.form = Form::Stage;
+        let solo =
+            |s: &'static Step| Block { solo: true, ..Block::steps(s, None, s.beats.max(8), Form::Stage) };
+        vec![solo(a), solo(b)]
     }
 
     /// Arrêt sur une ou deux poses, en bloc ou l'un après l'autre.
-    fn stop(&mut self) -> String {
-        const HELD: [&str; 8] = ["etoile", "ciel", "croises", "hanche", "bras", "regard", "baisse", "coeur"];
-        let (a, b) = (self.dice.pick(&HELD), self.dice.pick(&HELD));
-        if self.dice.roll(2) == 0 { format!("!{a} 4 c") } else { format!("!{a} 2 | !{b} 2") }
+    fn stop(&mut self) -> Vec<Block> {
+        let (a, b) = (self.dice.pick(&steps::holds::ALL), self.dice.pick(&steps::holds::ALL));
+        if self.dice.roll(2) == 0 {
+            vec![Block { cascade: true, ..Block::hold(a, 4, self.form) }]
+        } else {
+            vec![Block::hold(a, 2, self.form), Block::hold(b, 2, self.form)]
+        }
     }
 }
 
-/// Chorégraphie pour une ambiance, ou pour un style choisi : toujours la même pour un même `seed`.
+/// Chorégraphie pour une ambiance, ou pour un style choisi : toujours la même
+/// pour un même `seed`.
 pub fn compose(seed: u64, mood: Mood, style: Option<Style>) -> Show {
     // Quelques tours à vide : deux nombres voisins donnent des suites différentes.
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     (0..4).for_each(|_| _ = dice.roll(2));
     let styles = style.as_ref().map_or(mood.styles(), std::slice::from_ref);
     let main = styles[dice.roll(styles.len())];
-    let guests: Vec<Style> = styles.iter().copied().filter(|s| *s != main && mood != Mood::Calm).collect();
+    let guests: Vec<Style> = styles.iter().copied().filter(|s| *s != main).collect();
     let guest = if guests.is_empty() { main } else { guests[dice.roll(guests.len())] };
 
-    let mut words: Vec<Word> = Vec::new();
-    let scores = SCORES.iter().filter(|s| s.1 == main || s.1 == guest);
-    for part in scores.flat_map(|s| s.2.split('|')) {
-        let mut parts = part.split_whitespace();
-        let id = parts.next().unwrap_or("!").split('+').next().unwrap_or("!");
-        let beats = parts.next().and_then(|n| n.parse().ok()).unwrap_or(8);
-        let energy = parts.find_map(|w| w.strip_prefix('e')?.parse().ok()).unwrap_or(1);
-        if id.starts_with('!') {
-            continue;
-        }
-        match words.iter_mut().find(|w| w.id == id) {
-            Some(w) => w.energy = w.energy.max(energy),
-            None => words.push(Word { id, beats: if beats == 4 { 8 } else { beats }, energy }),
-        }
+    let mut words: Vec<&'static Step> = steps::of(main).iter().collect();
+    if guest != main {
+        words.extend(steps::of(guest));
     }
     let arms = [arms(main), arms(guest)].concat();
-    let mut w = Writer { dice, words, used: Vec::new(), arms, form: "" };
+    let mut w = Writer { dice, words, used: Vec::new(), arms, form: Form::Line };
 
     let (hook, answer) = (w.phrase(3), w.phrase(3));
-    let score = [
+    let parts = [
         w.stop(),
         w.phrase(1),
         w.phrase(2),
@@ -167,15 +202,14 @@ pub fn compose(seed: u64, mood: Mood, style: Option<Style>) -> Show {
         w.phrase(2),
         hook,
         answer,
-        "!etoile 4".to_owned(),
-    ]
-    .join(" | ");
+        vec![Block::hold(steps::holds::STAR, 4, w.form)],
+    ];
     let name = if main == guest {
         main.name().to_owned()
     } else {
         format!("{} et {}", main.name(), guest.name().to_lowercase())
     };
-    Show::read(&name, main, &score).unwrap_or_else(|| super::show::SHOWS[0].clone())
+    Show::new(name, main, parts.concat())
 }
 
 #[cfg(test)]
@@ -199,6 +233,15 @@ mod tests {
                 steps.dedup();
                 assert!(steps.len() >= 10, "{mood:?} : {dance:?}");
             }
+        }
+    }
+
+    #[test]
+    fn every_style_has_steps_and_arms() {
+        for style in Style::ALL {
+            let all = steps::of(style);
+            assert!(all.iter().filter(|s| !s.floor).count() >= 6, "{style:?}");
+            assert!(arms(style).iter().all(|a| !a.floor), "{style:?}");
         }
     }
 }

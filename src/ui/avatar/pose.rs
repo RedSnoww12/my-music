@@ -224,6 +224,11 @@ impl Pose {
     }
 }
 
+/// Les deux bras à la même place : `x` vers l'extérieur, `y` le haut, `z` l'avant.
+pub const fn arms(x: f32, y: f32, z: f32) -> Pose {
+    Pose { lx: x, ly: y, lz: z, rx: x, ry: y, rz: z, ..REST }
+}
+
 pub fn s(b: f32) -> f32 {
     (PI * b).sin()
 }
