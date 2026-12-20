@@ -105,6 +105,13 @@ aucune bibliothèque Rust ne sait les passer aujourd'hui. L'app s'appuie donc
 sur [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) (avec [Deno](https://deno.com))
 pour récupérer l'audio ; tout le reste (interface, bibliothèque, lecteur) est en Rust.
 
+**Rien à préparer** : s'il en manque un, l'app propose de les installer (70 à 85 Mo). Elle télécharge
+les fichiers officiels depuis GitHub, vérifie leur empreinte SHA-256 et les range dans son propre
+dossier. Elle met ensuite son yt-dlp à jour toute seule au démarrage, sauf si « Mises à jour » est
+désactivé dans les réglages.
+
+Tu peux aussi les installer toi-même, l'app utilisera alors les tiens :
+
 ```sh
 # Windows
 winget install yt-dlp.yt-dlp DenoLand.Deno
@@ -114,7 +121,8 @@ brew install yt-dlp deno
 pipx install yt-dlp && curl -fsSL https://deno.land/install.sh | sh
 ```
 
-Si YouTube change ses protections, il suffit de lancer `yt-dlp -U`, sans mettre à jour l'app.
+Si YouTube change ses protections, mets alors yt-dlp à jour de la même façon, sans attendre une
+nouvelle version de l'app.
 Sans yt-dlp, l'app essaie un extracteur 100 % Rust, souvent bloqué par YouTube.
 
 ### 🏷️ Versions

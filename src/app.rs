@@ -11,6 +11,7 @@ pub use playlists::Edit;
 use crate::api::{self, AlbumInfo, Api, ArtistInfo, ArtistPage, PlaylistInfo, SearchResults, Track};
 use crate::artists::{ArtistState, Artists};
 use crate::config::Config;
+use crate::engine::Engine;
 use crate::error::Error;
 use crate::history::History;
 use crate::liked::Liked;
@@ -122,6 +123,11 @@ pub enum UiMsg {
         progress: Arc<crate::update::Progress>,
         result: Result<crate::update::Relaunch, String>,
     },
+    /// Fin de l'installation du moteur audio lancée avec `progress`.
+    EngineInstalled {
+        progress: Arc<crate::update::Progress>,
+        result: Result<(), String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,6 +223,10 @@ pub enum Action {
     /// « Mettre à jour et redémarrer ».
     InstallUpdate,
     CancelUpdate,
+    /// « Installer » le moteur audio (yt-dlp et Deno).
+    InstallEngine,
+    CancelEngine,
+    DismissEngine,
     /// « Rechercher une mise à jour » (réglages).
     CheckUpdate,
     /// « Ouvrir le dossier des logs » (réglages).
@@ -341,6 +351,8 @@ pub struct App {
     pub hologram: crate::ui::hologram::Hologram,
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub updates: Updates,
+    /// yt-dlp et Deno : ce qui manque, et son installation.
+    pub engine: Engine,
     /// Playlists, albums et artistes ouverts récemment (accueil).
     pub history: History,
     /// Couleur dominante des pochettes (haut des pages teinté).
@@ -401,9 +413,18 @@ impl App {
 
         let mut app = Self::build(ctx, rt, data_dir, player, (ui_tx, ui_rx), media, tray);
         app.reconnect();
-        let check_updates = app.player.state.lock().map(|s| s.config.check_updates).unwrap_or(true);
+        let (check_updates, use_ytdlp) = app
+            .player
+            .state
+            .lock()
+            .map(|s| (s.config.check_updates, s.config.use_ytdlp))
+            .unwrap_or((true, true));
+        app.engine = Engine::look(use_ytdlp);
         if check_updates {
             app.check_update(false);
+            if use_ytdlp {
+                app.rt.spawn(crate::engine::keep_current());
+            }
         }
         app
     }
@@ -449,6 +470,7 @@ impl App {
             queue_cache: (u64::MAX, Vec::new()),
             hologram: Default::default(),
             updates: Updates::default(),
+            engine: Engine::default(),
             history,
             cover_colors: Default::default(),
             list_filter: String::new(),
@@ -518,6 +540,18 @@ impl App {
                     e.to_string()
                 });
             UiMsg::UpdateInstalled { progress, result }
+        });
+    }
+
+    /// Télécharge et installe yt-dlp et Deno, sur clic seulement.
+    fn install_engine(&mut self) {
+        let Some((tools, progress)) = self.engine.start() else { return };
+        self.spawn(async move {
+            let result = crate::engine::install(tools, progress.clone()).await.map_err(|e| {
+                log::warn!("Installation du moteur audio impossible : {e:#}");
+                e.to_string()
+            });
+            UiMsg::EngineInstalled { progress, result }
         });
     }
 
@@ -919,6 +953,13 @@ impl App {
                     self.player.send(Command::QuitAndRun(relaunch));
                 }
             }
+            UiMsg::EngineInstalled { progress, result } => {
+                if self.engine.finish(&progress, result) {
+                    self.toast(ToastKind::Success, "Moteur audio installé, tu peux lancer ta musique");
+                } else {
+                    self.engine.look_again();
+                }
+            }
             // Autre chose a été lancé entre-temps : la dernière action gagne.
             UiMsg::PlayTracks { request, .. } if request != self.play_request => {}
             UiMsg::PlayTracks { collection, result, .. } => match result {
@@ -1146,6 +1187,9 @@ impl App {
                 }
             }
             Action::CancelUpdate => self.updates.cancel(),
+            Action::InstallEngine => self.install_engine(),
+            Action::CancelEngine => self.engine.cancel(),
+            Action::DismissEngine => self.engine.dismiss(),
             Action::Reload => self.reload(),
             Action::Back => self.travel(true),
             Action::Forward => self.travel(false),

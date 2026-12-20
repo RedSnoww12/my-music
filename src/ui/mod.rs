@@ -5,6 +5,7 @@ pub mod artist;
 pub mod artists;
 pub mod cover_color;
 pub mod covers;
+pub mod engine;
 pub mod hologram;
 pub mod home;
 pub mod kit;

@@ -27,7 +27,7 @@ use rusty_ytdl::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 const CHUNK_SIZE: u64 = 1024 * 1024;
 /// Format yt-dlp en qualité haute : meilleur flux m4a (AAC ≈ 128 kbit/s, itag 140).
@@ -173,18 +173,19 @@ impl AudioFetcher {
 
 // ---------------------------------------------------------------- yt-dlp
 
-fn exe_name(base: &str) -> String {
+pub fn exe_name(base: &str) -> String {
     if cfg!(windows) { format!("{base}.exe") } else { base.to_string() }
 }
 
 /// Dossiers où chercher yt-dlp et Deno en plus du PATH : à côté de l'app
-/// (version portable), et les emplacements d'installation habituels, car
+/// (version portable), là où l'app les installe, et les emplacements d'installation habituels, car
 /// une app lancée depuis le menu ne voit pas toujours le PATH à jour.
 fn extra_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
         dirs.push(dir);
     }
+    dirs.push(crate::paths::tools_dir());
     #[cfg(windows)]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(local).join("Microsoft").join("WinGet").join("Links"));
@@ -210,15 +211,24 @@ fn child_path() -> std::ffi::OsString {
     std::env::join_paths(all).unwrap_or_default()
 }
 
+/// Chemin d'un programme, tel que yt-dlp le chercherait.
+pub fn find_tool(base: &str) -> Option<PathBuf> {
+    let name = exe_name(base);
+    std::env::split_paths(&child_path()).map(|dir| dir.join(&name)).find(|p| p.is_file())
+}
+
+/// Résultat de la dernière recherche de yt-dlp, `None` si elle est à faire.
+static YTDLP: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
+
 /// Chemin de yt-dlp s'il est installé (résultat mis en cache).
 pub fn ytdlp_path() -> Option<PathBuf> {
-    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
-    FOUND
-        .get_or_init(|| {
-            let name = exe_name("yt-dlp");
-            std::env::split_paths(&child_path()).map(|dir| dir.join(&name)).find(|p| p.is_file())
-        })
-        .clone()
+    let mut found = YTDLP.lock().unwrap_or_else(PoisonError::into_inner);
+    found.get_or_insert_with(|| find_tool("yt-dlp")).clone()
+}
+
+/// À appeler après une installation : yt-dlp sera cherché à nouveau.
+pub fn forget_ytdlp_path() {
+    *YTDLP.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Arguments de yt-dlp. `quality` choisit le format ; `client` force le

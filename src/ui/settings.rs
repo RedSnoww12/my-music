@@ -22,7 +22,7 @@ const PAD: f32 = 18.0;
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let view = ui.max_rect();
     let ytdlp = crate::stream::ytdlp_path();
-    let App { settings_draft, settings_advanced, show_po_token, data_dir, updates, .. } = app;
+    let App { settings_draft, settings_advanced, show_po_token, data_dir, updates, engine, .. } = app;
     let draft = settings_draft.get_or_insert_with(|| pv.config.clone());
     let advanced_open = settings_advanced.unwrap_or(ytdlp.is_none());
 
@@ -127,7 +127,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                         &mut draft.use_ytdlp,
                     );
                     separator(ui);
-                    ytdlp_status(ui, ytdlp.as_deref());
+                    ytdlp_status(ui, ytdlp.as_deref(), engine, actions);
                     separator(ui);
                     po_token(ui, &mut draft.po_token, show_po_token);
                 });
@@ -467,7 +467,12 @@ fn advanced_header(ui: &mut Ui, open: bool) -> egui::Response {
     response
 }
 
-fn ytdlp_status(ui: &mut Ui, path: Option<&std::path::Path>) {
+fn ytdlp_status(
+    ui: &mut Ui,
+    path: Option<&std::path::Path>,
+    engine: &crate::engine::Engine,
+    actions: &mut Vec<Action>,
+) {
     egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD as i8, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let status = |ui: &mut Ui, glyph: &str, color: Color32| {
@@ -482,6 +487,17 @@ fn ytdlp_status(ui: &mut Ui, path: Option<&std::path::Path>) {
             );
         };
         match path {
+            // L'app sait installer ce qui manque : yt-dlp, Deno ou les deux.
+            _ if engine.installable() => {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    status(ui, icon::WARNING, theme::DANGER);
+                    let text = format!("Il manque {} pour lire la musique", engine.names());
+                    ui.label(theme::text(text, size::SMALL, weight::MEDIUM).color(theme::DANGER));
+                });
+                super::engine::install(ui, engine, ui.available_width().min(260.0), actions);
+            }
             Some(path) => {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
