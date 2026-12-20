@@ -14,6 +14,7 @@ mod api;
 mod app;
 mod artists;
 mod auth;
+mod avatar;
 mod config;
 mod engine;
 mod error;

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::avatar::{Dance, Look};
 use crate::player::queue::Repeat;
 use crate::stream::AudioQuality;
 
@@ -36,6 +37,12 @@ pub struct Config {
     pub notify_track_change: bool,
     /// « En lecture » : pochette projetée par un haut-parleur qui suit le son.
     pub hologram: bool,
+    /// Avatar danseur, au rythme du titre : seul au coin des pages, et en
+    /// scène dans « En lecture » (à la place de l'hologramme).
+    pub avatar: bool,
+    /// Son apparence, et sa façon de danser.
+    pub avatar_look: Look,
+    pub avatar_dance: Dance,
     /// Titre en cours sur le profil Discord (Rich Presence).
     pub discord_presence: bool,
     /// Barre latérale repliée aux icônes, même dans une grande fenêtre.
@@ -58,6 +65,9 @@ impl Default for Config {
             search_history: true,
             notify_track_change: false,
             hologram: false,
+            avatar: false,
+            avatar_look: Look::default(),
+            avatar_dance: Dance::default(),
             discord_presence: false,
             sidebar_collapsed: false,
         }
@@ -101,6 +111,8 @@ mod tests {
         assert!(!cfg.radio);
         assert!(!cfg.notify_track_change);
         assert!(!cfg.hologram);
+        assert!(!cfg.avatar);
+        assert_eq!(cfg.avatar_look, Look::default());
         assert!(!cfg.discord_presence);
     }
 

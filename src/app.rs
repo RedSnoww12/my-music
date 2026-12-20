@@ -349,6 +349,7 @@ pub struct App {
     pub lyrics: crate::lyrics::Lyrics,
     pub queue_cache: (u64, Vec<Track>),
     pub hologram: crate::ui::hologram::Hologram,
+    pub avatar: crate::ui::avatar::Avatar,
     /// Nouvelle version disponible (bandeau dans le menu de gauche).
     pub updates: Updates,
     /// yt-dlp et Deno : ce qui manque, et son installation.
@@ -469,6 +470,7 @@ impl App {
             lyrics: Default::default(),
             queue_cache: (u64::MAX, Vec::new()),
             hologram: Default::default(),
+            avatar: Default::default(),
             updates: Updates::default(),
             engine: Engine::default(),
             history,

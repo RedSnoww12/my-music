@@ -11,6 +11,7 @@ pub mod scope;
 pub mod sleep;
 
 use crate::api::{Api, Collection, Track};
+use crate::avatar::{Dance, Look};
 use crate::config::Config;
 use crate::error::Error;
 use crate::session::Session;
@@ -56,8 +57,14 @@ pub enum Command {
     SetShuffle(bool),
     CycleRepeat,
     SetRadio(bool),
-    /// « En lecture » en hologramme, ou avec la pochette simple.
+    /// « En lecture » en hologramme, ou avec la pochette simple. Éteint l'avatar.
     SetHologram(bool),
+    /// Avatar danseur au coin des pages et sur la scène d'« En lecture ».
+    /// Éteint l'hologramme.
+    SetAvatar(bool),
+    /// Apparence et réglages de danse choisis dans « Mon avatar ».
+    SetAvatarLook(Look),
+    SetAvatarDance(Dance),
     /// Barre latérale repliée aux icônes (choix enregistré avec la config).
     SetSidebarCollapsed(bool),
     SetConfig(Config),
@@ -541,8 +548,23 @@ impl Controller {
                 self.mark_config_dirty();
                 self.maybe_load_radio();
             }
+            // L'hologramme et l'avatar occupent la même scène : l'un éteint l'autre.
             Command::SetHologram(on) => {
                 self.config.hologram = on;
+                self.config.avatar &= !on;
+                self.mark_config_dirty();
+            }
+            Command::SetAvatar(on) => {
+                self.config.avatar = on;
+                self.config.hologram &= !on;
+                self.mark_config_dirty();
+            }
+            Command::SetAvatarLook(look) => {
+                self.config.avatar_look = look;
+                self.mark_config_dirty();
+            }
+            Command::SetAvatarDance(dance) => {
+                self.config.avatar_dance = dance;
                 self.mark_config_dirty();
             }
             Command::SetSidebarCollapsed(on) => {
@@ -1552,6 +1574,18 @@ mod tests {
         playing(&mut h, &["a"]);
         h.handle(Command::CycleRepeat);
         assert_eq!(prefetching(&h), None);
+    }
+
+    #[test]
+    fn hologram_and_avatar_take_turns() {
+        let mut h = harness();
+        h.handle(Command::SetAvatar(true));
+        h.handle(Command::SetHologram(true));
+        assert!(h.config.hologram && !h.config.avatar);
+        h.handle(Command::SetAvatar(true));
+        assert!(h.config.avatar && !h.config.hologram);
+        h.handle(Command::SetAvatar(false));
+        assert!(!h.config.avatar && !h.config.hologram);
     }
 
     #[test]

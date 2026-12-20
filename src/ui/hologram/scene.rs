@@ -5,10 +5,10 @@
 //! La scène a ses propres unités : l'origine est en haut au milieu, elle
 //! mesure 640 de haut, et tout est mis à l'échelle de la fenêtre.
 
-use super::sound::{LINE, RAYS, Sound, WAVE};
 use crate::api::{Track, resize_google_thumb};
 use crate::app::App;
 use crate::ui::cover_color::Pixels;
+use crate::ui::scene::sound::{LINE, RAYS, Sound, WAVE};
 use crate::ui::{animate_color, covers, square_crop, theme};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureId, Ui, Vec2, pos2, vec2};

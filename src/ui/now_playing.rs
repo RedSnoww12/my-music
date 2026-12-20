@@ -1,7 +1,7 @@
 //! « En lecture » : pochette au centre et file à droite dans une grande
-//! fenêtre ; pochette à gauche et commandes à droite dans une petite. Ou
-//! bien l'hologramme (`hologram`), au choix. Les paroles prennent la place de
-//! la file.
+//! fenêtre ; pochette à gauche et commandes à droite dans une petite. Ou bien,
+//! au choix, l'hologramme ou la scène des danseurs (`Scene`). Les paroles
+//! prennent la place de la file, et « Mon avatar » celle des deux (`Side`).
 
 use super::kit::{self, Btn, Link};
 use super::player_bar;
@@ -18,24 +18,78 @@ const SIDE_W: f32 = 340.0;
 /// Titre, artiste, curseur et commandes.
 const BLOCK_H: f32 = 190.0;
 
+/// Ce qui occupe le milieu de l'écran.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scene {
+    Cover,
+    Hologram,
+    Avatar,
+}
+
+impl Scene {
+    fn of(pv: &PlayerView) -> Self {
+        match (pv.config.avatar, pv.config.hologram) {
+            (true, _) => Self::Avatar,
+            (false, true) => Self::Hologram,
+            _ => Self::Cover,
+        }
+    }
+}
+
+/// Le panneau ouvert à droite, s'il y en a un. Un seul à la fois : le dernier ouvert.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Queue,
+    Lyrics,
+    Dressing,
+}
+
+impl Side {
+    fn of(app: &App, scene: Scene) -> Option<Self> {
+        if app.lyrics.open {
+            Some(Self::Lyrics)
+        } else if app.queue_open {
+            Some(Self::Queue)
+        } else if scene == Scene::Avatar && app.avatar.panel.open {
+            Some(Self::Dressing)
+        } else {
+            None
+        }
+    }
+}
+
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let rect = ui.max_rect();
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) {
         actions.push(Action::Back);
     }
-    if pv.config.hologram {
-        // La file ou les paroles réduisent la scène au lieu de la cacher.
+    let shown = Scene::of(pv);
+    let open = Side::of(app, shown);
+    if open != Some(Side::Dressing) {
+        app.avatar.panel.close();
+    }
+    if shown != Scene::Cover {
+        // Le panneau réduit la scène au lieu de la cacher.
         let mut scene = rect;
-        if app.queue_open || app.lyrics.open {
+        if let Some(open) = open {
+            let wide = if open == Side::Dressing { SIDE_W + 90.0 } else { SIDE_W };
             let side = Rect::from_min_max(
-                pos2(rect.right() - SIDE_W.min(rect.width() * 0.45), rect.top() + TOP_H),
+                pos2(rect.right() - wide.min(rect.width() * 0.45), rect.top() + TOP_H),
                 rect.max - Vec2::splat(24.0),
             );
             scene.set_right(side.left() - 24.0);
             ui.painter().rect_filled(rect, 0.0, theme::BG);
-            panel(app, ui, side, pv, actions);
+            if open == Side::Dressing {
+                super::avatar::panel::draw(app, ui, side, actions);
+            } else {
+                panel(app, ui, side, pv, actions);
+            }
         }
-        super::hologram::draw(app, ui, scene, pv, actions);
+        if shown == Scene::Avatar {
+            super::avatar::draw_stage(app, ui, scene, pv, actions);
+        } else {
+            super::hologram::draw(app, ui, scene, pv, actions);
+        }
         top_bar(app, ui, rect.with_max_y(rect.top() + TOP_H), pv, false, actions);
         return;
     }
@@ -63,7 +117,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         let y = body.top() + (body.height() - 24.0 - side) / 2.0;
         let cover = Rect::from_min_size(pos2(body.left(), y), Vec2::splat(side));
         paint_background(ui.painter(), rect, cover.center(), tint);
-        if app.queue_open || app.lyrics.open {
+        if open.is_some() {
             panel(app, ui, cover, pv, actions);
         } else {
             paint_cover(ui, cover, pv);
@@ -166,14 +220,32 @@ fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, a
     if kit::icon_btn(&mut right, icon::MICROPHONE, "Paroles", o).clicked() {
         app.lyrics.open = !on;
     }
-    let on = pv.config.hologram;
+    let on = pv.config.avatar;
+    let tip = if on { "Ranger l'avatar danseur" } else { "Avatar danseur" };
+    let o = Btn { active: on, ..Btn::default() };
+    if kit::icon_btn(&mut right, icon::PERSON_SIMPLE_TAI_CHI, tip, o).clicked() {
+        actions.push(Action::Player(Command::SetAvatar(!on)));
+    }
+    if on {
+        let o = Btn { active: app.avatar.panel.open, ..Btn::default() };
+        if kit::icon_btn(&mut right, icon::PENCIL_SIMPLE, "Personnaliser l'avatar", o).clicked() {
+            if app.avatar.panel.open {
+                app.avatar.panel.close();
+            } else {
+                app.avatar.panel.open = true;
+                app.queue_open = false;
+                app.lyrics.open = false;
+            }
+        }
+    }
+    let on = Scene::of(pv) == Scene::Hologram;
     let tip = if on { "Revenir à la vue simple" } else { "Mode hologramme" };
     if kit::icon_btn(&mut right, icon::SPEAKER_HIFI, tip, Btn { active: on, ..Btn::default() }).clicked() {
         actions.push(Action::Player(Command::SetHologram(!on)));
     }
     player_bar::volume(&mut right, pv, true, actions);
     // L'hologramme monte jusqu'en haut : pas de texte au milieu.
-    if let Some(source) = pv.source.as_ref().filter(|_| !pv.config.hologram) {
+    if let Some(source) = pv.source.as_ref().filter(|_| Scene::of(pv) == Scene::Cover) {
         let text = format!("Lecture depuis {source}");
         // Au milieu, sauf si les boutons de droite n'en laissent pas la place.
         let (from, to) = (left.min_rect().right() + 16.0, right.min_rect().left() - 16.0);
@@ -201,15 +273,10 @@ pub fn tint(app: &App, pv: &PlayerView) -> Option<Color32> {
 fn paint_background(painter: &egui::Painter, rect: Rect, center: egui::Pos2, tint: Color32) {
     painter.rect_filled(rect, 0.0, theme::BG);
     let radius = vec2(rect.width() * 0.7, rect.height() * 0.85);
-    painter.add(radial_mesh(center, radius, brighten(tint, 1.3), theme::BG));
+    painter.add(radial_mesh(center, radius, kit::brighten(tint, 1.3), theme::BG));
 }
 
 /// Couleur éclaircie (`factor` > 1), pour le cœur de la lueur.
-fn brighten(c: Color32, factor: f32) -> Color32 {
-    let ch = |v: u8| (f32::from(v) * factor).min(255.0) as u8;
-    Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
-}
-
 /// Dégradé radial (ellipse de rayons `radius`) de `inner` au centre vers
 /// `outer` au bord, adouci (smoothstep) pour éviter un anneau visible.
 fn radial_mesh(center: egui::Pos2, radius: Vec2, inner: Color32, outer: Color32) -> Mesh {

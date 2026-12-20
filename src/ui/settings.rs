@@ -70,6 +70,18 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
                 if hologram != pv.config.hologram {
                     actions.push(Action::Player(Command::SetHologram(hologram)));
                 }
+                separator(ui);
+                let mut avatar = pv.config.avatar;
+                toggle_row(
+                    ui,
+                    icon::PERSON_SIMPLE_TAI_CHI,
+                    "Avatar danseur",
+                    "Danse au coin des pages, et en groupe sur scène dans « En lecture »",
+                    &mut avatar,
+                );
+                if avatar != pv.config.avatar {
+                    actions.push(Action::Player(Command::SetAvatar(avatar)));
+                }
             });
 
             section(ui, "Application");
@@ -172,6 +184,9 @@ fn to_save(mut draft: Config, saved: &Config) -> Config {
     draft.repeat = saved.repeat;
     draft.radio = saved.radio;
     draft.hologram = saved.hologram;
+    draft.avatar = saved.avatar;
+    draft.avatar_look = saved.avatar_look;
+    draft.avatar_dance = saved.avatar_dance;
     draft.sidebar_collapsed = saved.sidebar_collapsed;
     draft
 }
