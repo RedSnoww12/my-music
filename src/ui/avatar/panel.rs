@@ -235,18 +235,15 @@ fn hairs(ui: &mut Ui, panel: &mut Panel, look: &mut Look) {
     const COLUMNS: usize = 4;
     let key = Look { hair: Hair::Short, body: Body::Cartoon, hat: Hat::None, ..*look };
     let key = Look { headphones: false, glasses: false, size: Size::Medium, ..key };
-    if panel.thumbs.as_ref().is_none_or(|(k, _)| *k != key) {
-        let image = thumbs(key);
-        let texture = match panel.thumbs.take() {
-            Some((_, mut t)) => {
-                t.set(image, egui::TextureOptions::LINEAR);
-                t
-            }
-            None => ui.ctx().load_texture("avatar_hair", image, egui::TextureOptions::LINEAR),
-        };
-        panel.thumbs = Some((key, texture));
-    }
-    let Some((_, texture)) = &panel.thumbs else { return };
+    let texture = match panel.thumbs.take() {
+        Some((k, t)) if k == key => t,
+        Some((_, mut t)) => {
+            t.set(thumbs(key), egui::TextureOptions::LINEAR);
+            t
+        }
+        None => ui.ctx().load_texture("avatar_hair", thumbs(key), egui::TextureOptions::LINEAR),
+    };
+    let texture = &panel.thumbs.insert((key, texture)).1;
     let w = ((ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
     let count = Hair::CHOICES.len() as f32;
     for (row, items) in Hair::CHOICES.chunks(COLUMNS).enumerate() {

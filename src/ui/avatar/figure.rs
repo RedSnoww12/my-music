@@ -4,7 +4,7 @@
 use super::head::{Around, HEAD, Head, SIDES, SPACES, Skin, darker};
 use super::look::{Body, Bottom, CLOTHES, Hair, Look, SKINS, Shoes, Size, Top, color, rgb};
 use super::pose::{Pose, up};
-use super::shape::{Limb, Loft, Shape, Space, bend, between_at_most, perpendicular};
+use super::shape::{CLOTH, Limb, Loft, Shape, Space, bend, between_at_most, perpendicular};
 use super::space::{M3, V3, between, ease, lerp, turn, v};
 use std::f32::consts::PI;
 
@@ -223,8 +223,8 @@ impl Figure {
         let milk = s.mat(rgb(0xfffaff), 18.0);
         let skin = s.mat(color(SKINS, look.skin), 23.0);
         let shoe = s.mat(color(CLOTHES, look.shoe_color), 42.0);
-        let (cloth, pants) = (s.mat(top, 0.0), s.mat(bottom, 0.0));
-        let trim = s.mat(darker(top, 0.75), 0.0);
+        let (cloth, pants) = (s.mat(top, CLOTH), s.mat(bottom, CLOTH));
+        let trim = s.mat(darker(top, 0.75), CLOTH);
 
         // Emmanchures laissées ouvertes.
         let body = s.loft_with((TORSO.len(), 24), cloth, 0, |i, j| {
@@ -246,7 +246,7 @@ impl Figure {
             ],
         );
         let (neck, hips) = (s.loft((7, 14), skin, 0), s.loft((4, 16), pants, 0));
-        let belt = s.mat(darker(bottom, 0.75), 0.0);
+        let belt = s.mat(darker(bottom, 0.75), CLOTH);
         let band = s.loft((6, 20), belt, 0);
         let jacket = (look.top == Top::Jacket).then(|| Jacket {
             front: s.loft_with((TORSO.len(), 7), milk, 0, |_, j| j == 6),
@@ -256,16 +256,10 @@ impl Figure {
             let hood = s.loft((16, 10), cloth, 0);
             s.rib(hood, &[(0, 0.73), (15, 0.73)]);
             let cords = [0, 1].map(|_| s.loft((7, 6), milk, 0));
-            let fabric = s.mat(darker(top, 0.804), 0.0);
+            let fabric = s.mat(darker(top, 0.804), CLOTH);
             Hoodie { hood, cords, pocket: s.loft_with((6, 9), fabric, 0, |_, j| j == 8) }
         });
-        let skirt = (look.bottom == Bottom::Skirt).then(|| {
-            let l = s.loft((10, 36), pants, 0);
-            if let Some(p) = s.parts.last_mut() {
-                p.both = true;
-            }
-            l
-        });
+        let skirt = (look.bottom == Bottom::Skirt).then(|| s.loft_both((10, 36), pants, 0));
         let arms = [0, 1].map(|i: u8| {
             let (profile, wide, mat, ribs): (Profile, f32, u8, &[(usize, f32)]) = match look.top {
                 Top::Tank => (BARE_ARM, 1.19, skin, &[]),
@@ -308,7 +302,7 @@ impl Figure {
         });
         let mut sole = Vec::new();
         for i in 0..2 {
-            sole = shoe_shape(&mut s, FOOT + i, shoe, if look.shoes == Shoes::Boots { ink } else { milk });
+            sole = shoe_shape(&mut s, FOOT + i, (shoe, look.shoes), (ink, milk));
         }
         let head = Head::new(&mut s, &look, &Skin { skin, trim, shoe, ink, white, lit });
         let size = 2.0 * dims.leg + ANKLE + dims.trunk + dims.neck + 2.0 * dims.head;
@@ -796,8 +790,10 @@ fn fingers(s: &mut Shape, all: &[Loft; 4], side: f32, open: f32) {
 }
 
 /// Chaussure posée dans le repère `space`. Rend les points de la semelle.
-fn shoe_shape(s: &mut Shape, space: u8, shoe: u8, sole: u8) -> Vec<V3> {
-    let boot = s.mats[usize::from(sole)].flat;
+/// Une chaussure : semelle sombre pour les bottes, blanche pour les baskets.
+fn shoe_shape(s: &mut Shape, space: u8, (shoe, kind): (u8, Shoes), (dark, white): (u8, u8)) -> Vec<V3> {
+    let boot = kind == Shoes::Boots;
+    let sole = if boot { dark } else { white };
     // Rangs : hauteur, demi-largeur, demi-longueur, avancée.
     let mut profile = |mat: u8, rows: &[[f32; 4]]| {
         let l = s.loft((rows.len(), 20), mat, space);

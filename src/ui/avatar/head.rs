@@ -3,7 +3,7 @@
 
 use super::look::{CLOTHES, HAIRS, Hair, Hat, Look, SKINS, color, rgb};
 use super::pose::{Pose, up};
-use super::shape::{Loft, ONE, Shape};
+use super::shape::{CLOTH, Loft, ONE, Shape};
 use super::space::{V3, ease, lerp, turn, v};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -119,7 +119,7 @@ impl Head {
             }
         }
         s.done(l);
-        let blush = s.mat(mix(skin, rgb(0xff5269), 0.36), 0.0);
+        let blush = s.mat(mix(skin, rgb(0xff5269), 0.36), CLOTH);
         for e in SIDES {
             s.ball(c.skin, HEAD, v(e * 0.99, -0.095, -0.025), v(0.14, 0.196, 0.129));
             s.ball(blush, HEAD, v(e * 1.03, -0.096, 0.039), v(0.078, 0.115, 0.071));
@@ -472,7 +472,7 @@ fn accessories(s: &mut Shape, look: &Look, c: &Skin) {
         }
         Hat::Beanie => {
             shell(s, c.shoe, |_, _| 0.29, plain(1.192, 0.02));
-            let band = s.mat(darker(color(CLOTHES, look.shoe_color), 0.77), 0.0);
+            let band = s.mat(darker(color(CLOTHES, look.shoe_color), 0.77), CLOTH);
             let at = (v(0.0, 0.35, 0.0), turn(FRAC_PI_2, 0.0, 0.0));
             s.torus(band, HEAD, at, (1.113, 0.139, 1.0), TAU);
             s.ball(c.white, HEAD, v(0.0, 1.29, 0.0), v(0.248, 0.248, 0.248));

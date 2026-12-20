@@ -5,6 +5,9 @@ use super::space::{M3, V3, between, v};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
+/// Reflet d'un tissu : mat, sans être plat.
+pub const CLOTH: f32 = 14.0;
+
 pub struct Mat {
     pub color: [f32; 3],
     /// Netteté du reflet.
@@ -93,7 +96,7 @@ impl Shape {
     }
 
     pub fn mat(&mut self, color: [f32; 3], gloss: f32) -> u8 {
-        self.mats.push(Mat { color, gloss: if gloss == 0.0 { 14.0 } else { gloss }, flat: false });
+        self.mats.push(Mat { color, gloss, flat: false });
         (self.mats.len() - 1) as u8
     }
     pub fn flat(&mut self, color: [f32; 3]) -> u8 {
@@ -110,6 +113,11 @@ impl Shape {
         self.loft_with((n, w), mat, space, |_, _| false)
     }
 
+    /// Comme `loft`, mais visible des deux côtés : une jupe montre son envers.
+    pub fn loft_both(&mut self, (n, w): (usize, usize), mat: u8, space: u8) -> Loft {
+        self.add_loft((n, w), mat, space, |_, _| false, true)
+    }
+
     /// `skip(i, j)` : carreaux laissés ouverts.
     pub fn loft_with(
         &mut self,
@@ -117,6 +125,17 @@ impl Shape {
         mat: u8,
         space: u8,
         skip: impl Fn(usize, usize) -> bool,
+    ) -> Loft {
+        self.add_loft((n, w), mat, space, skip, false)
+    }
+
+    fn add_loft(
+        &mut self,
+        (n, w): (usize, usize),
+        mat: u8,
+        space: u8,
+        skip: impl Fn(usize, usize) -> bool,
+        both: bool,
     ) -> Loft {
         let (at, from) = (self.loc.len(), self.tris.len());
         for j in 0..w {
@@ -131,7 +150,7 @@ impl Shape {
         self.nor.resize(end, V3::default());
         self.tone.resize(end, 1.0);
         let tris = (from, self.tris.len());
-        self.parts.push(Part { verts: at..end, tris: from..tris.1, mat, space, both: false });
+        self.parts.push(Part { verts: at..end, tris: from..tris.1, mat, space, both });
         Loft { at, n, w, tris }
     }
 
