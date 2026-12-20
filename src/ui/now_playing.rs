@@ -23,19 +23,33 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) {
         actions.push(Action::Back);
     }
-    if pv.config.hologram {
+    if pv.config.hologram || pv.config.avatar {
         // La file ou les paroles réduisent la scène au lieu de la cacher.
         let mut scene = rect;
-        if app.queue_open || app.lyrics.open {
+        // Un seul panneau à la fois : le dernier ouvert.
+        if app.queue_open || app.lyrics.open || !pv.config.avatar {
+            app.avatar.panel.close();
+        }
+        let dressing = app.avatar.panel.open;
+        if app.queue_open || app.lyrics.open || dressing {
+            let wide = if dressing { SIDE_W + 90.0 } else { SIDE_W };
             let side = Rect::from_min_max(
-                pos2(rect.right() - SIDE_W.min(rect.width() * 0.45), rect.top() + TOP_H),
+                pos2(rect.right() - wide.min(rect.width() * 0.45), rect.top() + TOP_H),
                 rect.max - Vec2::splat(24.0),
             );
             scene.set_right(side.left() - 24.0);
             ui.painter().rect_filled(rect, 0.0, theme::BG);
-            panel(app, ui, side, pv, actions);
+            if dressing {
+                super::avatar::panel::draw(app, ui, side, actions);
+            } else {
+                panel(app, ui, side, pv, actions);
+            }
         }
-        super::hologram::draw(app, ui, scene, pv, actions);
+        if pv.config.avatar {
+            super::avatar::draw_stage(app, ui, scene, pv, actions);
+        } else {
+            super::hologram::draw(app, ui, scene, pv, actions);
+        }
         top_bar(app, ui, rect.with_max_y(rect.top() + TOP_H), pv, false, actions);
         return;
     }
@@ -166,14 +180,36 @@ fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, a
     if kit::icon_btn(&mut right, icon::MICROPHONE, "Paroles", o).clicked() {
         app.lyrics.open = !on;
     }
-    let on = pv.config.hologram;
+    let on = pv.config.avatar;
+    let tip = if on { "Ranger l'avatar danseur" } else { "Avatar danseur" };
+    let o = Btn { active: on, ..Btn::default() };
+    if kit::icon_btn(&mut right, icon::PERSON_SIMPLE_TAI_CHI, tip, o).clicked() {
+        actions.push(Action::Player(Command::SetAvatar(!on)));
+    }
+    if on {
+        let o = Btn { active: app.avatar.panel.open, ..Btn::default() };
+        if kit::icon_btn(&mut right, icon::PENCIL_SIMPLE, "Personnaliser l'avatar", o).clicked() {
+            if app.avatar.panel.open {
+                app.avatar.panel.close();
+            } else {
+                app.avatar.panel.open = true;
+                app.queue_open = false;
+                app.lyrics.open = false;
+            }
+        }
+    }
+    let on = pv.config.hologram && !pv.config.avatar;
     let tip = if on { "Revenir à la vue simple" } else { "Mode hologramme" };
     if kit::icon_btn(&mut right, icon::SPEAKER_HIFI, tip, Btn { active: on, ..Btn::default() }).clicked() {
         actions.push(Action::Player(Command::SetHologram(!on)));
+        // L'un ou l'autre : la scène des danseurs prend la même place.
+        if pv.config.avatar {
+            actions.push(Action::Player(Command::SetAvatar(false)));
+        }
     }
     player_bar::volume(&mut right, pv, true, actions);
     // L'hologramme monte jusqu'en haut : pas de texte au milieu.
-    if let Some(source) = pv.source.as_ref().filter(|_| !pv.config.hologram) {
+    if let Some(source) = pv.source.as_ref().filter(|_| !pv.config.hologram && !pv.config.avatar) {
         let text = format!("Lecture depuis {source}");
         // Au milieu, sauf si les boutons de droite n'en laissent pas la place.
         let (from, to) = (left.min_rect().right() + 16.0, right.min_rect().left() - 16.0);

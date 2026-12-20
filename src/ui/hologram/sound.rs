@@ -103,6 +103,11 @@ impl Sound {
         (0.35 + 0.65 * (self.line_peak * 4.0).min(1.0)) / self.line_peak
     }
 
+    /// Un coup de grosse caisse vient d'être entendu.
+    pub fn kicked(&self) -> bool {
+        self.since_kick == 0.0
+    }
+
     /// Plus rien ne bouge : inutile de redessiner.
     pub fn at_rest(&self) -> bool {
         self.cone.abs() < 0.004

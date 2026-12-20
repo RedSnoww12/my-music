@@ -67,6 +67,7 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 - ▶️ **Lecture** : seek, volume, précédent / suivant, préchargement du titre suivant
 - 📜 **File d'attente** : aléatoire, répétition (tout / un titre), réordonnancement
 - 🔊 **Mode hologramme** au choix dans « En lecture » : la pochette suit le rythme du son
+- 🕺 **Avatar danseur** à personnaliser, au choix : il danse en rythme, seul ou à trois
 - 🎤 **Paroles** du titre en cours, dans « En lecture »
 - 📻 **Radio automatique** : la musique continue avec des titres similaires
 - ❤️ **J'aime**, **playlists** (créer, renommer, supprimer, ajouter ou retirer des titres), synchronisés avec ton compte
@@ -87,6 +88,10 @@ native : une fenêtre egui, un moteur audio Rust, et rien d'autre.
 **Mode hologramme** (bouton en haut à droite de « En lecture », ou dans les réglages) :
 
 ![Mode hologramme : la pochette projetée par un haut-parleur posé sur l'eau, les titres voisins de chaque côté](assets/screenshots/hologramme.jpg)
+
+**Avatar danseur** (bouton à côté, ou dans les réglages) :
+
+![Avatar danseur : trois personnages sur scène, et le panneau pour choisir corps, rendu, peau et coiffure](assets/screenshots/avatar.jpg)
 
 ## 📦 Installation
 

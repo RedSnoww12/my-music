@@ -3,6 +3,7 @@
 
 pub mod artist;
 pub mod artists;
+pub mod avatar;
 pub mod cover_color;
 pub mod covers;
 pub mod engine;
@@ -82,7 +83,11 @@ fn draw_view(app: &mut App, ui: &mut Ui, actions: &mut Vec<Action>) {
         // Avance de la barre de progression, sans redessiner en continu.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    app.player.scope.listen(app.view == View::NowPlaying && pv.config.hologram);
+    let hologram = app.view == View::NowPlaying && pv.config.hologram;
+    app.player.scope.listen(hologram || pv.config.avatar);
+    if !pv.config.avatar {
+        app.avatar.leave();
+    }
     if app.playlist_dialog.is_some() {
         playlist_dialog::draw(app, ui, actions);
     } else {
@@ -157,6 +162,9 @@ fn shell(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>)
         egui::epaint::Direction::TopDown,
         [egui::Color32::TRANSPARENT, theme::CONTENT],
     ));
+    if pv.config.avatar {
+        avatar::draw(app, ui, body, pv);
+    }
     draw_toasts(app, ui, pos2(content.center().x, body.bottom() - 8.0));
 }
 

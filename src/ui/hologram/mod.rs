@@ -3,7 +3,7 @@
 //! attendent de chaque côté ; on glisse pour passer de l'un à l'autre.
 
 pub mod scene;
-mod sound;
+pub mod sound;
 
 use super::kit::{self, Btn, Link};
 use super::theme::{self, icon, size, weight};
@@ -23,7 +23,7 @@ const FRAME: Duration = Duration::from_millis(33);
 /// mouvements dont la vitesse est un multiple de 0,05 ne sautent pas.
 const LOOP: f32 = 57.0 * 40.0 * std::f32::consts::PI;
 /// Titre, artiste, curseur et commandes sous la scène.
-const BLOCK_H: f32 = 146.0;
+pub const BLOCK_H: f32 = 146.0;
 /// Hauteur de la scène, dans ses unités.
 const SCENE_H: f32 = 640.0;
 
@@ -231,7 +231,7 @@ fn arrows(ui: &Ui, center: Pos2, dx: f32, current: usize, len: usize, actions: &
 }
 
 /// Titre, artiste, ♥, curseur et commandes, centrés sous la scène.
-fn info(app: &App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
+pub fn info(app: &App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
     let w = rect.width() - 100.0;
     let title = pv.current.as_ref().map_or("Rien en lecture", |t| t.title.as_str());
     let h = centered(ui, rect, rect.top(), title, size::TITLE, weight::SEMIBOLD, theme::TEXT);

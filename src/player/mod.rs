@@ -16,6 +16,7 @@ use crate::error::Error;
 use crate::session::Session;
 use crate::stream::buffer::{self, AudioBuffer, START_AHEAD};
 use crate::stream::{AudioFetcher, OnPlayable};
+use crate::ui::avatar::look::{Dance, Look};
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
 use rodio::Source;
@@ -58,6 +59,10 @@ pub enum Command {
     SetRadio(bool),
     /// « En lecture » en hologramme, ou avec la pochette simple.
     SetHologram(bool),
+    /// Avatar qui danse au coin des pages.
+    SetAvatar(bool),
+    SetAvatarLook(Look),
+    SetAvatarDance(Dance),
     /// Barre latérale repliée aux icônes (choix enregistré avec la config).
     SetSidebarCollapsed(bool),
     SetConfig(Config),
@@ -543,6 +548,18 @@ impl Controller {
             }
             Command::SetHologram(on) => {
                 self.config.hologram = on;
+                self.mark_config_dirty();
+            }
+            Command::SetAvatar(on) => {
+                self.config.avatar = on;
+                self.mark_config_dirty();
+            }
+            Command::SetAvatarLook(look) => {
+                self.config.avatar_look = look;
+                self.mark_config_dirty();
+            }
+            Command::SetAvatarDance(dance) => {
+                self.config.avatar_dance = dance;
                 self.mark_config_dirty();
             }
             Command::SetSidebarCollapsed(on) => {
