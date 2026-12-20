@@ -170,11 +170,14 @@ impl Head {
                 Hair::Long => side(f, 0.68 - 0.32 * ease(f)),
                 _ => side(f, 0.565),
             };
-            let (r, wave) = match () {
-                () if short => (1.066, 0.014),
-                () if hat => (1.055, 0.017),
-                () if bob => (1.115, 0.079),
-                () => (1.094, 0.082),
+            let (r, wave) = if short {
+                (1.066, 0.014)
+            } else if hat {
+                (1.055, 0.017)
+            } else if bob {
+                (1.115, 0.079)
+            } else {
+                (1.094, 0.082)
             };
             let flare = if bob { 0.075 } else { 0.0 };
             shell(s, dark, edge, Shell { r, wave, flare, wrap: !bob });
