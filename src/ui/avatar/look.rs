@@ -1,41 +1,23 @@
-//! L'apparence choisie dans « Mon avatar », et ce qu'on y propose.
+//! Ce que propose « Mon avatar » : noms affichés et couleurs des choix.
 
-use super::show::Style;
-use serde::{Deserialize, Serialize};
+pub use crate::avatar::{Body, Bottom, Dance, Hair, Hat, Look, Render, Shoes, Size, Top};
 
-/// Un choix parmi plusieurs, avec le nom affiché de chacun.
-macro_rules! choice {
-    ($(#[$doc:meta])* $name:ident { $($item:ident = $label:literal),* $(,)? }) => {
-        $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        pub enum $name { $($item),* }
+/// Nom affiché de chaque choix.
+macro_rules! labels {
+    ($name:ident { $($item:ident = $label:literal),* $(,)? }) => {
         impl $name {
-            pub const ALL: &[(Self, &str)] = &[$((Self::$item, $label)),*];
+            pub const CHOICES: &[(Self, &str)] = &[$((Self::$item, $label)),*];
         }
     };
 }
-choice!(Body { Bubble = "Bulle", Cartoon = "Cartoon", Slender = "Élancé" });
-choice!(Size { Slim = "Fine", Medium = "Moyenne", Large = "Large" });
-choice!(Render { Soft = "Doux", Toon = "Dessin animé", Hologram = "Hologramme", Pixel = "Pixel" });
-choice!(Hair {
-    Short = "Court",
-    Curls = "Bouclé",
-    Afro = "Afro",
-    Long = "Long",
-    Bob = "Carré",
-    Bun = "Chignon",
-    Ponytail = "Queue",
-    Braids = "Nattes",
-    Locks = "Locks",
-    Mohawk = "Crête",
-    Shaved = "Rasé",
-    Bald = "Sans",
-});
-choice!(Top { Tee = "Tee-shirt", Hoodie = "Sweat", Tank = "Débardeur", Jacket = "Veste" });
-choice!(Bottom { Trousers = "Pantalon", Baggy = "Baggy", Shorts = "Short", Skirt = "Jupe" });
-choice!(Shoes { Sneakers = "Baskets", Boots = "Bottes" });
-choice!(Hat { None = "Aucun", Cap = "Casquette", Beanie = "Bonnet" });
+labels!(Body { Bubble = "Bulle", Cartoon = "Cartoon", Slender = "Élancé" });
+labels!(Size { Slim = "Fine", Medium = "Moyenne", Large = "Large" });
+labels!(Render { Soft = "Doux", Toon = "Dessin animé", Hologram = "Hologramme", Pixel = "Pixel" });
+labels!(Hair { Short = "Court", Curls = "Bouclé", Afro = "Afro", Long = "Long", Bob = "Carré", Bun = "Chignon", Ponytail = "Queue", Braids = "Nattes", Locks = "Locks", Mohawk = "Crête", Shaved = "Rasé", Bald = "Sans" });
+labels!(Top { Tee = "Tee-shirt", Hoodie = "Sweat", Tank = "Débardeur", Jacket = "Veste" });
+labels!(Bottom { Trousers = "Pantalon", Baggy = "Baggy", Shorts = "Short", Skirt = "Jupe" });
+labels!(Shoes { Sneakers = "Baskets", Boots = "Bottes" });
+labels!(Hat { None = "Aucun", Cap = "Casquette", Beanie = "Bonnet" });
 
 impl Render {
     pub fn hint(self) -> &'static str {
@@ -88,49 +70,6 @@ pub fn color(palette: &Palette, i: u8) -> [f32; 3] {
     rgb(palette.get(usize::from(i)).unwrap_or(&palette[0]).0)
 }
 
-/// Apparence d'un danseur. Les couleurs sont des numéros dans les palettes.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Look {
-    pub body: Body,
-    pub size: Size,
-    pub render: Render,
-    pub skin: u8,
-    pub hair: Hair,
-    pub hair_color: u8,
-    pub top: Top,
-    pub top_color: u8,
-    pub bottom: Bottom,
-    pub bottom_color: u8,
-    pub shoes: Shoes,
-    pub shoe_color: u8,
-    pub hat: Hat,
-    pub headphones: bool,
-    pub glasses: bool,
-}
-
-impl Default for Look {
-    fn default() -> Self {
-        Self {
-            body: Body::Slender,
-            size: Size::Slim,
-            render: Render::Toon,
-            skin: 1,
-            hair: Hair::Short,
-            hair_color: 1,
-            top: Top::Hoodie,
-            top_color: 2,
-            bottom: Bottom::Baggy,
-            bottom_color: 1,
-            shoes: Shoes::Sneakers,
-            shoe_color: 3,
-            hat: Hat::None,
-            headphones: true,
-            glasses: false,
-        }
-    }
-}
-
 impl Look {
     /// L'équipe : toi au centre, et deux autres dans la même tenue.
     pub fn crew(self) -> [Self; 3] {
@@ -153,17 +92,17 @@ impl Look {
             };
         }
         let mut out = Self {
-            body: any!(Body::ALL),
-            size: any!(Size::ALL),
+            body: any!(Body::CHOICES),
+            size: any!(Size::CHOICES),
             render: self.render,
             skin: dice(SKINS.len()) as u8,
-            hair: any!(Hair::ALL),
+            hair: any!(Hair::CHOICES),
             hair_color: dice(HAIRS.len()) as u8,
-            top: any!(Top::ALL),
+            top: any!(Top::CHOICES),
             top_color: dice(CLOTHES.len()) as u8,
-            bottom: any!(Bottom::ALL),
+            bottom: any!(Bottom::CHOICES),
             bottom_color: dice(CLOTHES.len()) as u8,
-            shoes: any!(Shoes::ALL),
+            shoes: any!(Shoes::CHOICES),
             shoe_color: dice(CLOTHES.len()) as u8,
             hat: [Hat::None, Hat::None, Hat::None, Hat::Cap, Hat::Beanie][dice(5)],
             headphones: dice(10) < 3,
@@ -173,22 +112,5 @@ impl Look {
             out.bottom_color = (out.top_color + 1 + dice(CLOTHES.len() - 1) as u8) % CLOTHES.len() as u8;
         }
         out
-    }
-}
-
-/// Réglages de la danse.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Dance {
-    pub trio: bool,
-    /// De 0 (gestes nets) à 1 (gestes très souples).
-    pub soft: f32,
-    /// `None` : deviné au tempo et aux basses.
-    pub style: Option<Style>,
-}
-
-impl Default for Dance {
-    fn default() -> Self {
-        Self { trio: true, soft: 0.68, style: None }
     }
 }

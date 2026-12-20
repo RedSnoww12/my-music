@@ -9,20 +9,7 @@ use std::sync::LazyLock;
 
 pub const CREW: usize = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Style {
-    Pop,
-    Electro,
-    HipHop,
-    Rock,
-    Latin,
-    Afro,
-    Swing,
-    World,
-    Classical,
-    Calm,
-}
+pub use crate::avatar::Style;
 use Style::{Afro, Calm, Classical, Electro, HipHop, Latin, Pop, Rock, Swing, World};
 
 impl Style {

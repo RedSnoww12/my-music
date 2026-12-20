@@ -11,12 +11,12 @@ pub mod scope;
 pub mod sleep;
 
 use crate::api::{Api, Collection, Track};
+use crate::avatar::{Dance, Look};
 use crate::config::Config;
 use crate::error::Error;
 use crate::session::Session;
 use crate::stream::buffer::{self, AudioBuffer, START_AHEAD};
 use crate::stream::{AudioFetcher, OnPlayable};
-use crate::ui::avatar::look::{Dance, Look};
 use crossbeam_channel::{Receiver, Sender};
 use queue::Queue;
 use rodio::Source;

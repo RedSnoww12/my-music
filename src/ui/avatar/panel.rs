@@ -120,11 +120,11 @@ fn dressing(ui: &mut Ui, avatar: &mut Avatar) {
         undo = widgets::button(ui, widgets::Kind::Outline, None, "Annuler", some).clicked();
     });
     title(ui, "Corps");
-    choices(ui, Body::ALL, &mut look.body);
+    choices(ui, Body::CHOICES, &mut look.body);
     title(ui, "Silhouette");
-    choices(ui, Size::ALL, &mut look.size);
+    choices(ui, Size::CHOICES, &mut look.size);
     title(ui, "Rendu");
-    choices(ui, Render::ALL, &mut look.render);
+    choices(ui, Render::CHOICES, &mut look.render);
     hint(ui, look.render.hint());
     title(ui, "Peau");
     swatches(ui, "Peau", SKINS, &mut look.skin);
@@ -133,14 +133,14 @@ fn dressing(ui: &mut Ui, avatar: &mut Avatar) {
     title(ui, "Couleur des cheveux");
     swatches(ui, "Cheveux", HAIRS, &mut look.hair_color);
     title(ui, "Haut");
-    choices(ui, Top::ALL, &mut look.top);
+    choices(ui, Top::CHOICES, &mut look.top);
     swatches(ui, "Haut", CLOTHES, &mut look.top_color);
     title(ui, "Bas");
-    choices(ui, Bottom::ALL, &mut look.bottom);
+    choices(ui, Bottom::CHOICES, &mut look.bottom);
     swatches(ui, "Bas", CLOTHES, &mut look.bottom_color);
     title(ui, "Chaussures et couvre-chef");
-    choices(ui, Shoes::ALL, &mut look.shoes);
-    choices(ui, Hat::ALL, &mut look.hat);
+    choices(ui, Shoes::CHOICES, &mut look.shoes);
+    choices(ui, Hat::CHOICES, &mut look.hat);
     swatches(ui, "Chaussures et couvre-chef", CLOTHES, &mut look.shoe_color);
     title(ui, "Accessoires");
     ui.horizontal_wrapped(|ui| {
@@ -262,8 +262,8 @@ fn hairs(ui: &mut Ui, panel: &mut Panel, look: &mut Look) {
     }
     let Some((_, texture)) = &panel.thumbs else { return };
     let w = ((ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
-    let count = Hair::ALL.len() as f32;
-    for (row, items) in Hair::ALL.chunks(COLUMNS).enumerate() {
+    let count = Hair::CHOICES.len() as f32;
+    for (row, items) in Hair::CHOICES.chunks(COLUMNS).enumerate() {
         ui.horizontal(|ui| {
             for (i, (hair, label)) in items.iter().enumerate() {
                 let (rect, response) = ui.allocate_exact_size(vec2(w, w * 0.8 + 22.0), Sense::click());
@@ -298,9 +298,9 @@ fn hairs(ui: &mut Ui, panel: &mut Panel, look: &mut Look) {
 
 /// Toutes les têtes, l'une sous l'autre.
 fn thumbs(look: Look) -> ColorImage {
-    let mut sheet = ColorImage::filled([THUMB, THUMB * Hair::ALL.len()], Color32::TRANSPARENT);
+    let mut sheet = ColorImage::filled([THUMB, THUMB * Hair::CHOICES.len()], Color32::TRANSPARENT);
     let mut tmp = render::Scratch::default();
-    for (n, (hair, _)) in Hair::ALL.iter().enumerate() {
+    for (n, (hair, _)) in Hair::CHOICES.iter().enumerate() {
         let mut figure = Figure::new(Look { hair: *hair, ..look });
         for _ in 0..14 {
             figure.pose(&REST, &STILL, (1.0, 0.04), 1.0);

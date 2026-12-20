@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::avatar::{Dance, Look};
 use crate::player::queue::Repeat;
 use crate::stream::AudioQuality;
-use crate::ui::avatar::look::{Dance, Look};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

@@ -627,14 +627,14 @@ mod tests {
     fn every_look_is_drawable() {
         let (mut tmp, mut n) = (render::Scratch::default(), 1_usize);
         let (start, mut look) = (Look::default(), Look::default());
-        for render in Render::ALL {
-            for hair in look::Hair::ALL {
+        for (render, _) in Render::CHOICES {
+            for (hair, _) in look::Hair::CHOICES {
                 for _ in 0..4 {
-                    look = Look { hair: hair.0, render: render.0, ..start }.random(|max| {
+                    look = Look { hair: *hair, render: *render, ..start }.random(|max| {
                         n = n * 48_271 % 2_147_483_647;
                         n % max
                     });
-                    look.hair = hair.0;
+                    look.hair = *hair;
                     let mut figure = Figure::new(look);
                     assert!(figure.shape.mats.len() * CREW < 256, "trop de matières");
                     let seen = look_at(&mut figure, &show::SHOWS[0].pose(30.3, 0), &mut tmp);
