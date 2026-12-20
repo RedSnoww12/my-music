@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.0](https://github.com/RedSnoww12/my-music/compare/v1.16.0...v1.17.0) (2026-12-20)
+
+
+### ✨ Nouveautés
+
+* installer yt-dlp et Deno depuis l'app ([#187](https://github.com/RedSnoww12/my-music/issues/187)) ([1bb780a](https://github.com/RedSnoww12/my-music/commit/1bb780aa23013b215b858adc09777a769df22eb947c6bb5e857e2e9332e0ed04))
+
 ## [1.16.0](https://github.com/RedSnoww12/my-music/compare/v1.15.1...v1.16.0) (2026-12-19)
 
 
