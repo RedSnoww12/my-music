@@ -238,9 +238,9 @@ impl Dancer {
         self.pose.gy += TAU * ((goal.gy - self.pose.gy) / TAU).round();
         self.pose.gr += TAU * ((goal.gr - self.pose.gr) / TAU).round();
         let joints = self.pose.channels().into_iter().zip(self.speed.channels()).zip(goal.values());
-        for (((p, v), to), (quick, ground)) in joints.zip(pose::SPRINGS) {
-            let stiff = lerp(49.0, 15.0, soft) * quick;
-            let damp = if ground { 1.0 } else { 1.0 - soft * 0.437 };
+        for (((p, v), to), spring) in joints.zip(pose::SPRINGS) {
+            let stiff = lerp(49.0, 15.0, soft) * spring.quick;
+            let damp = if spring.ground { 1.0 } else { 1.0 - soft * 0.437 };
             for _ in 0..steps as usize {
                 *v += ((to - *p) * stiff * stiff - 2.0 * damp * stiff * *v) * e;
                 *p += *v * e;

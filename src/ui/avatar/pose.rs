@@ -3,8 +3,22 @@
 use super::space::{ease, lerp};
 use std::f32::consts::PI;
 
+/// Vitesse d'une articulation, et si c'est un appui, sans rebond : le bassin
+/// mène, le buste suit, la tête et les mains traînent derrière.
+#[derive(Clone, Copy)]
+pub struct Spring {
+    pub quick: f32,
+    pub ground: bool,
+}
+
+const HIPS: Spring = Spring { quick: 1.088, ground: false };
+const CHEST: Spring = Spring { quick: 0.91, ground: false };
+const HEAD: Spring = Spring { quick: 0.792, ground: false };
+const HAND: Spring = Spring { quick: 0.734, ground: false };
+const GROUND: Spring = Spring { quick: 1.27, ground: true };
+
 macro_rules! pose {
-    ($($name:ident = $rest:expr),* $(,)?) => {
+    ($($name:ident = $rest:expr, $spring:expr);* $(;)?) => {
         /// Position du corps. Bassin `x y z`, déplacement `gx gz`, tour `gy`,
         /// bascule `gp gr`, tête en bas `inv`, saut `j`, hanches `h*`, buste `c*`, tête `n*` (`p` penche, `y`
         /// tourne, `r` incline). Mains `l* r*` : vers l'extérieur, le haut,
@@ -12,7 +26,11 @@ macro_rules! pose {
         #[derive(Clone, Copy, Debug)]
         pub struct Pose { $(pub $name: f32),* }
         pub const REST: Pose = Pose { $($name: $rest),* };
+        /// Aucun mouvement.
+        pub const STILL: Pose = Pose { $($name: 0.0),* };
         pub const CHANNELS: usize = [$(stringify!($name)),*].len();
+        /// Le ressort de chaque articulation, dans l'ordre de [`Pose`].
+        pub const SPRINGS: [Spring; CHANNELS] = [$($spring),*];
         impl Pose {
             pub fn channels(&mut self) -> [&mut f32; CHANNELS] { [$(&mut self.$name),*] }
             pub fn values(&self) -> [f32; CHANNELS] { [$(self.$name),*] }
@@ -20,128 +38,44 @@ macro_rules! pose {
     };
 }
 pose!(
-    x = 0.0,
-    y = 0.06,
-    z = 0.0,
-    gx = 0.0,
-    gz = 0.0,
-    gy = 0.0,
-    gp = 0.0,
-    gr = 0.0,
-    inv = 0.0,
-    j = 0.0,
-    hy = 0.0,
-    hr = 0.0,
-    hp = 0.0,
-    cy = 0.0,
-    cp = 0.0,
-    cr = 0.0,
-    ny = 0.0,
-    np = 0.0,
-    nr = 0.0,
-    lx = 0.2,
-    ly = -0.88,
-    lz = 0.12,
-    lh = 0.35,
-    rx = 0.2,
-    ry = -0.88,
-    rz = 0.12,
-    rh = 0.35,
-    ax = 0.0,
-    ay = 0.0,
-    az = 0.0,
-    ap = 0.0,
-    at = 0.25,
-    bx = 0.0,
-    by = 0.0,
-    bz = 0.0,
-    bp = 0.0,
-    bt = 0.25,
+    x = 0.0, HIPS;
+    y = 0.06, HIPS;
+    z = 0.0, HIPS;
+    gx = 0.0, GROUND;
+    gz = 0.0, GROUND;
+    gy = 0.0, GROUND;
+    gp = 0.0, GROUND;
+    gr = 0.0, GROUND;
+    inv = 0.0, HIPS;
+    j = 0.0, GROUND;
+    hy = 0.0, HIPS;
+    hr = 0.0, HIPS;
+    hp = 0.0, HIPS;
+    cy = 0.0, CHEST;
+    cp = 0.0, CHEST;
+    cr = 0.0, CHEST;
+    ny = 0.0, HEAD;
+    np = 0.0, HEAD;
+    nr = 0.0, HEAD;
+    lx = 0.2, HAND;
+    ly = -0.88, HAND;
+    lz = 0.12, HAND;
+    lh = 0.35, HAND;
+    rx = 0.2, HAND;
+    ry = -0.88, HAND;
+    rz = 0.12, HAND;
+    rh = 0.35, HAND;
+    ax = 0.0, GROUND;
+    ay = 0.0, GROUND;
+    az = 0.0, GROUND;
+    ap = 0.0, GROUND;
+    at = 0.25, GROUND;
+    bx = 0.0, GROUND;
+    by = 0.0, GROUND;
+    bz = 0.0, GROUND;
+    bp = 0.0, GROUND;
+    bt = 0.25, GROUND;
 );
-
-/// Vitesse de chaque articulation, dans l'ordre de [`Pose`], et si c'est un
-/// appui, sans rebond : le bassin mène, le buste suit, la tête et les mains
-/// traînent derrière.
-pub const SPRINGS: [(f32, bool); CHANNELS] = [
-    (1.088, false),
-    (1.088, false),
-    (1.088, false),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.088, false),
-    (1.27, true),
-    (1.088, false),
-    (1.088, false),
-    (1.088, false),
-    (0.91, false),
-    (0.91, false),
-    (0.91, false),
-    (0.792, false),
-    (0.792, false),
-    (0.792, false),
-    (0.734, false),
-    (0.734, false),
-    (0.734, false),
-    (0.734, false),
-    (0.734, false),
-    (0.734, false),
-    (0.734, false),
-    (0.734, false),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-    (1.27, true),
-];
-
-/// Aucun mouvement.
-pub const STILL: Pose = Pose {
-    x: 0.0,
-    y: 0.0,
-    z: 0.0,
-    gx: 0.0,
-    gz: 0.0,
-    gy: 0.0,
-    gp: 0.0,
-    gr: 0.0,
-    inv: 0.0,
-    j: 0.0,
-    hy: 0.0,
-    hr: 0.0,
-    hp: 0.0,
-    cy: 0.0,
-    cp: 0.0,
-    cr: 0.0,
-    ny: 0.0,
-    np: 0.0,
-    nr: 0.0,
-    lx: 0.0,
-    ly: 0.0,
-    lz: 0.0,
-    lh: 0.0,
-    rx: 0.0,
-    ry: 0.0,
-    rz: 0.0,
-    rh: 0.0,
-    ax: 0.0,
-    ay: 0.0,
-    az: 0.0,
-    ap: 0.0,
-    at: 0.0,
-    bx: 0.0,
-    by: 0.0,
-    bz: 0.0,
-    bp: 0.0,
-    bt: 0.0,
-};
 
 impl Pose {
     pub fn mix(self, o: &Self, k: f32) -> Self {
