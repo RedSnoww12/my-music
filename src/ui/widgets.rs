@@ -25,6 +25,12 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_premultiplied(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()), ch(a.a(), b.a()))
 }
 
+/// Couleur plus claire (`factor` > 1) ou plus sombre, opaque.
+pub fn brighten(c: Color32, factor: f32) -> Color32 {
+    let ch = |v: u8| (f32::from(v) * factor).min(255.0) as u8;
+    Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
+}
+
 // ---------------------------------------------------------------------------
 // Boutons
 

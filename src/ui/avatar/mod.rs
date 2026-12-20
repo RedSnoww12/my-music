@@ -325,7 +325,7 @@ pub fn draw_stage(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actio
 
 /// Assombrit le bas de la scène, sous le titre et les commandes.
 fn fade(p: &egui::Painter, deck: Rect) {
-    let (mut mesh, dark) = (egui::epaint::Mesh::default(), Color32::from_rgb(5, 4, 10));
+    let (mut mesh, dark) = (egui::epaint::Mesh::default(), stage::NIGHT);
     for (y, k) in [(deck.top() - 30.0, 0.0), (deck.top() + 45.0, 0.8), (deck.bottom(), 1.0)] {
         for x in [deck.left(), deck.right()] {
             mesh.colored_vertex(pos2(x, y), dark.gamma_multiply(k));

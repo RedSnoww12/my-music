@@ -3,6 +3,7 @@
 
 use super::render::Camera;
 use super::space::{V3, v};
+use crate::ui::kit;
 use egui::epaint::Mesh;
 use egui::{Color32, Rect, vec2};
 use std::f32::consts::{PI, TAU};
@@ -38,11 +39,6 @@ fn glow(c: Color32, alpha: f32) -> Color32 {
     Color32::from_rgba_premultiplied(ch(c.r()), ch(c.g()), ch(c.b()), 0)
 }
 
-fn bright(c: Color32, k: f32) -> Color32 {
-    let ch = |v: u8| (f32::from(v) * k).min(255.0) as u8;
-    Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
-}
-
 /// Suite d'anneaux reliés, chacun avec sa couleur.
 fn rings(mesh: &mut Mesh, n: u32, rows: u32, at: impl Fn(u32, f32) -> (egui::Pos2, Color32)) {
     let from = mesh.vertices.len() as u32;
@@ -72,19 +68,20 @@ fn band(mesh: &mut Mesh, cam: &Camera, y: f32, (r0, r1): (f32, f32), color: Colo
     });
 }
 
+/// Le noir de la scène, au bord du fond et sous les commandes.
+pub const NIGHT: Color32 = Color32::from_rgb(5, 4, 10);
+
 /// Fond : une lueur de la couleur du titre, qui tombe vers le noir.
 pub fn backdrop(rect: Rect, color: Color32) -> Mesh {
-    let (mut mesh, edge) = (Mesh::default(), Color32::from_rgb(5, 4, 10));
+    let mut mesh = Mesh::default();
     let center = rect.min + rect.size() * vec2(0.5, 0.42);
     rings(&mut mesh, 64, 9, |i, a| {
         let t = i as f32 / 8.0;
         // Le dernier anneau déborde du cadre : il couvre aussi les coins.
         let r = if i == 8 { 3.0 } else { t * 0.86 };
         let k = 0.36 * (1.0 - (t * 1.14).min(1.0)).powf(1.15);
-        let mix = |a: u8, b: u8| (f32::from(b) + (f32::from(a) - f32::from(b)) * k) as u8;
-        let c =
-            Color32::from_rgb(mix(color.r(), edge.r()), mix(color.g(), edge.g()), mix(color.b(), edge.b()));
-        (center + vec2(a.cos() * rect.width() * 0.9, a.sin() * rect.height() * 0.78) * r, c)
+        let at = center + vec2(a.cos() * rect.width() * 0.9, a.sin() * rect.height() * 0.78) * r;
+        (at, kit::mix(NIGHT, color, k))
     });
     mesh
 }
@@ -106,10 +103,10 @@ pub fn floor(cam: &Camera, l: Lights) -> Mesh {
         let n = view * v(a.cos(), 0.0, a.sin());
         let shine = (0.8 + 0.75 * (n.z * 0.95 - n.x * 0.35).max(0.0).powi(10)) * (0.7 + 0.2 * i as f32);
         let p = cam.project(v(a.cos() * r * l.wide, y, a.sin() * r * l.wide));
-        (p, bright(Color32::from_rgb(34, 28, 48), shine))
+        (p, kit::brighten(Color32::from_rgb(34, 28, 48), shine))
     });
     band(&mut mesh, cam, -0.02, (0.0, 1.02 * l.wide), Color32::from_rgb(33, 28, 47));
-    let lit = bright(l.color, 0.75 + 0.45 * l.hop);
+    let lit = kit::brighten(l.color, 0.75 + 0.45 * l.hop);
     band(&mut mesh, cam, -0.03, (1.018 * l.wide, 1.038 * l.wide), lit);
     band(&mut mesh, cam, -0.005, (0.0, 0.95 * l.wide), Color32::from_rgb(58, 49, 80));
     let pool = 0.8 * (1.0 - 0.06 * l.hop) * l.wide;

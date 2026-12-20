@@ -12,7 +12,7 @@ use egui::{
 };
 use std::collections::HashSet;
 
-pub use widgets::{hover_t, line, mix};
+pub use widgets::{brighten, hover_t, line, mix};
 
 /// Icône centrée sur son dessin, pas sur sa case de police : plus de
 /// décalage entre l'icône et le texte voisin (#114).

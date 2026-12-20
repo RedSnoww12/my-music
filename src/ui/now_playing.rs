@@ -273,15 +273,10 @@ pub fn tint(app: &App, pv: &PlayerView) -> Option<Color32> {
 fn paint_background(painter: &egui::Painter, rect: Rect, center: egui::Pos2, tint: Color32) {
     painter.rect_filled(rect, 0.0, theme::BG);
     let radius = vec2(rect.width() * 0.7, rect.height() * 0.85);
-    painter.add(radial_mesh(center, radius, brighten(tint, 1.3), theme::BG));
+    painter.add(radial_mesh(center, radius, kit::brighten(tint, 1.3), theme::BG));
 }
 
 /// Couleur éclaircie (`factor` > 1), pour le cœur de la lueur.
-fn brighten(c: Color32, factor: f32) -> Color32 {
-    let ch = |v: u8| (f32::from(v) * factor).min(255.0) as u8;
-    Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
-}
-
 /// Dégradé radial (ellipse de rayons `radius`) de `inner` au centre vers
 /// `outer` au bord, adouci (smoothstep) pour éviter un anneau visible.
 fn radial_mesh(center: egui::Pos2, radius: Vec2, inner: Color32, outer: Color32) -> Mesh {
