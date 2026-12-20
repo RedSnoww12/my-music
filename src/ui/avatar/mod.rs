@@ -1,10 +1,12 @@
-//! Avatar 3D qui danse au rythme du titre (essai) : seul au coin des pages, à
+//! Avatar 3D qui danse au rythme du titre : seul au coin des pages, seul ou à
 //! trois sur une scène dans « En lecture ».
 //!
-//! Les corps sont recalculés à chaque image au processeur (`figure`, `head`),
-//! puis dessinés dans une image (`render`). L'apparence se choisit (`panel`) ;
-//! les chorégraphies sont des fonctions du temps (`show`, `steps`), calées sur
-//! le tempo entendu (`beat`). En pause, plus rien n'est redessiné.
+//! Le chorégraphe (`choreo`) suit le tempo entendu (`beat`) et compose une
+//! danse pour chaque titre (`compose`, `show`) avec les pas de chaque style
+//! (`steps`). Les corps sont recalculés à chaque image au processeur (`figure`,
+//! `head`), puis dessinés dans une image (`render`) sur la scène (`stage`).
+//! L'apparence se choisit dans « Mon avatar » (`panel`). En pause, plus rien
+//! n'est redessiné ; désactivé, l'avatar rend toute sa mémoire.
 
 mod beat;
 mod choreo;

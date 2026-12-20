@@ -37,7 +37,8 @@ pub struct Config {
     pub notify_track_change: bool,
     /// « En lecture » : pochette projetée par un haut-parleur qui suit le son.
     pub hologram: bool,
-    /// Avatar qui danse au coin des pages, au rythme du titre.
+    /// Avatar danseur, au rythme du titre : seul au coin des pages, et en
+    /// scène dans « En lecture » (à la place de l'hologramme).
     pub avatar: bool,
     /// Son apparence, et sa façon de danser.
     pub avatar_look: Look,

@@ -57,10 +57,12 @@ pub enum Command {
     SetShuffle(bool),
     CycleRepeat,
     SetRadio(bool),
-    /// « En lecture » en hologramme, ou avec la pochette simple.
+    /// « En lecture » en hologramme, ou avec la pochette simple. Éteint l'avatar.
     SetHologram(bool),
-    /// Avatar qui danse au coin des pages.
+    /// Avatar danseur au coin des pages et sur la scène d'« En lecture ».
+    /// Éteint l'hologramme.
     SetAvatar(bool),
+    /// Apparence et réglages de danse choisis dans « Mon avatar ».
     SetAvatarLook(Look),
     SetAvatarDance(Dance),
     /// Barre latérale repliée aux icônes (choix enregistré avec la config).
