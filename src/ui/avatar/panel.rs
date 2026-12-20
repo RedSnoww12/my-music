@@ -1,7 +1,6 @@
 //! Le panneau à côté de la scène : « Danse » et « Mon avatar ». Chaque choix se
 //! voit tout de suite et s'enregistre avec les réglages.
 
-use super::Avatar;
 use super::figure::Figure;
 use super::look::{
     Body, Bottom, CLOTHES, Dance, HAIRS, Hair, Hat, Look, Render, SKINS, Shoes, Size, Top, rgb,
@@ -29,7 +28,6 @@ pub struct Panel {
     past: Vec<Look>,
     /// Les coiffures, et l'apparence pour laquelle elles ont été dessinées.
     thumbs: Option<(Look, TextureHandle)>,
-    dice: u64,
 }
 
 impl Panel {
@@ -37,13 +35,6 @@ impl Panel {
         self.open = false;
         // Les vignettes ne servent plus : on rend leur mémoire.
         self.thumbs = None;
-    }
-
-    fn roll(&mut self, n: usize) -> usize {
-        self.dice ^= self.dice << 13;
-        self.dice ^= self.dice >> 7;
-        self.dice ^= self.dice << 17;
-        ((self.dice >> 16) % n.max(1) as u64) as usize
     }
 }
 
@@ -54,24 +45,23 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, actions: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing = vec2(GAP, GAP);
     tabs(&mut ui, &mut avatar.panel.dance);
     ui.add_space(6.0);
-    let (look, dance) = (avatar.look, avatar.dance);
+    let (mut look, mut dance) = (avatar.look(), avatar.dance());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut ui, |ui| {
         ui.set_max_width(ui.available_width() - 8.0);
         if avatar.panel.dance {
-            dancing(ui, &mut avatar.dance)
+            dancing(ui, &mut dance)
         } else {
-            dressing(ui, avatar)
+            dressing(ui, &mut avatar.panel, &mut look)
         }
         ui.add_space(12.0);
     });
-    if avatar.look != look {
-        avatar.dress();
-        actions.push(Action::Player(Command::SetAvatarLook(avatar.look)));
+    if look != avatar.look() {
+        actions.push(Action::Player(Command::SetAvatarLook(look)));
     }
-    if avatar.dance != dance {
-        avatar.restyle(dance.style != avatar.dance.style);
-        actions.push(Action::Player(Command::SetAvatarDance(avatar.dance)));
+    if dance != avatar.dance() {
+        actions.push(Action::Player(Command::SetAvatarDance(dance)));
     }
+    avatar.apply(look, dance);
 }
 
 fn tabs(ui: &mut Ui, dance: &mut bool) {
@@ -105,18 +95,14 @@ fn dancing(ui: &mut Ui, dance: &mut Dance) {
     hint(ui, "À gauche, des gestes nets. À droite, des gestes très souples.");
 }
 
-fn dressing(ui: &mut Ui, avatar: &mut Avatar) {
-    let before = avatar.look;
+fn dressing(ui: &mut Ui, panel: &mut Panel, chosen: &mut Look) {
+    let before = *chosen;
     let (mut undo, mut look) = (false, before);
     ui.horizontal(|ui| {
         if widgets::button(ui, widgets::Kind::Primary, None, "Au hasard", true).clicked() {
-            if avatar.panel.dice == 0 {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-                avatar.panel.dice = now.map_or(1, |t| t.as_nanos() as u64) | 1;
-            }
-            look = look.random(|n| avatar.panel.roll(n));
+            look = look.random(|n| rand::random_range(0..n));
         }
-        let some = !avatar.panel.past.is_empty();
+        let some = !panel.past.is_empty();
         undo = widgets::button(ui, widgets::Kind::Outline, None, "Annuler", some).clicked();
     });
     title(ui, "Corps");
@@ -129,7 +115,7 @@ fn dressing(ui: &mut Ui, avatar: &mut Avatar) {
     title(ui, "Peau");
     swatches(ui, "Peau", SKINS, &mut look.skin);
     title(ui, "Coiffure");
-    hairs(ui, &mut avatar.panel, &mut look);
+    hairs(ui, panel, &mut look);
     title(ui, "Couleur des cheveux");
     swatches(ui, "Cheveux", HAIRS, &mut look.hair_color);
     title(ui, "Haut");
@@ -151,14 +137,14 @@ fn dressing(ui: &mut Ui, avatar: &mut Avatar) {
         }
     });
     if undo {
-        look = avatar.panel.past.pop().unwrap_or(look);
+        look = panel.past.pop().unwrap_or(look);
     } else if look != before {
-        if avatar.panel.past.len() == 50 {
-            avatar.panel.past.remove(0);
+        if panel.past.len() == 50 {
+            panel.past.remove(0);
         }
-        avatar.panel.past.push(before);
+        panel.past.push(before);
     }
-    avatar.look = look;
+    *chosen = look;
 }
 
 fn title(ui: &mut Ui, text: &str) {

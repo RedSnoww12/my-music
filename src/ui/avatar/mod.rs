@@ -7,6 +7,7 @@
 //! le tempo entendu (`beat`). En pause, plus rien n'est redessiné.
 
 mod beat;
+mod choreo;
 mod compose;
 mod figure;
 mod head;
@@ -27,15 +28,17 @@ use super::now_playing;
 use super::theme::{self, size, weight};
 use crate::app::{Action, App};
 use crate::player::scope::Scope;
-use beat::Beat;
+use choreo::Choreographer;
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use figure::Figure;
 use look::{Dance, Look, Render};
 use panel::Panel;
 use pose::{Pose, REST, STILL};
 use render::{Camera, Shot};
-use show::{CREW, Mood, Show};
-use space::{V3, ease, lerp, v};
+use show::CREW;
+#[cfg(test)]
+use show::Mood;
+use space::{V3, lerp, v};
 use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
 
@@ -55,39 +58,19 @@ struct Dancer {
     figure: Option<Figure>,
 }
 
+/// Les danseurs, leur caméra et leur image. Ce qu'ils dansent vient du
+/// chorégraphe (`choreo`).
 pub struct Avatar {
     sound: Sound,
-    beat: Beat,
+    choreo: Choreographer,
     crew: [Dancer; CREW],
-    show: Show,
-    /// Titre en cours, et nombre de chorégraphies déjà dansées dessus.
-    seed: u64,
-    round: u64,
-    /// Secondes depuis le début du titre, tant que sa danse n'est pas choisie.
-    fresh: Option<f32>,
-    /// Volume du moment et volume habituel : l'ampleur des gestes en dépend.
-    loud: f32,
-    usual: f32,
-    /// Battement où la chorégraphie a commencé.
-    since: f32,
-    /// Poses quittées au dernier changement de chorégraphie.
-    from: Option<[Pose; CREW]>,
-    block: usize,
-    /// Tableaux de suite où la danse ne va pas avec ce qu'on entend.
-    odd: usize,
-    /// 0 à l'arrêt, 1 en pleine danse.
-    amount: f32,
-    spot: f32,
     yaw: f32,
-    clock: f32,
-    track: Option<String>,
     last: Option<Instant>,
     /// Durée de la dernière image, en secondes.
     dt: f32,
     /// Podium et cadrage, qui s'élargissent quand le trio arrive.
     wide: f32,
-    pub look: Look,
-    pub dance: Dance,
+    look: Look,
     /// Les choix enregistrés ont été lus.
     ready: bool,
     pub panel: Panel,
@@ -103,28 +86,13 @@ impl Default for Avatar {
         let dancer = |_| Dancer { pose: REST, speed: STILL, at: [0.0; 2], figure: None };
         Self {
             sound: Sound::default(),
-            beat: Beat::default(),
+            choreo: Choreographer::default(),
             crew: std::array::from_fn(dancer),
-            show: compose::compose(0, Mood::Steady, None),
-            seed: 0,
-            round: 0,
-            fresh: None,
-            loud: 0.0,
-            usual: 0.0,
-            since: 0.0,
-            from: None,
-            block: 0,
-            odd: 0,
-            amount: 0.0,
-            spot: 0.0,
             yaw: 0.25,
-            clock: 0.0,
-            track: None,
             last: None,
             dt: 0.0,
             wide: 1.0,
             look: Look::default(),
-            dance: Dance::default(),
             ready: false,
             panel: Panel::default(),
             cost: Duration::ZERO,
@@ -135,49 +103,28 @@ impl Default for Avatar {
 }
 
 impl Avatar {
-    fn mood(&self) -> Mood {
-        let bpm = self.beat.rate * 60.0;
-        match self.beat.heard() {
-            0..=4 => Mood::Calm,
-            _ if bpm < 98.0 => Mood::Slow,
-            _ if bpm < 126.0 => Mood::Steady,
-            _ => Mood::Fast,
-        }
+    pub fn look(&self) -> Look {
+        self.look
     }
 
-    fn show(&self) -> &Show {
-        &self.show
-    }
-
-    /// Temps écoulé dans la chorégraphie, en battements.
-    fn time(&self) -> f32 {
-        self.beat.count - self.since
+    pub fn dance(&self) -> Dance {
+        self.choreo.dance
     }
 
     /// Suit le son depuis l'image précédente, et demande la suivante tant que
     /// quelque chose bouge.
     fn listen(&mut self, ui: &Ui, scope: &Scope, pv: &PlayerView, every: Duration) {
         if !self.ready {
-            (self.look, self.dance, self.ready) = (pv.config.avatar_look, pv.config.avatar_dance, true);
+            (self.look, self.choreo.dance, self.ready) =
+                (pv.config.avatar_look, pv.config.avatar_dance, true);
         }
         let now = Instant::now();
         let dt = self.last.map_or(0.016, |t| (now - t).as_secs_f32()).min(0.1);
         self.last = Some(now);
         self.dt = dt.min(0.06);
         let playing = pv.playing && !pv.loading;
-        let id = pv.current.as_ref().map(|t| &t.video_id);
-        if self.track.as_ref() != id {
-            // Nouveau titre : on oublie le tempo du précédent.
-            self.track = id.cloned();
-            self.beat.forget();
-            self.odd = 0;
-            (self.seed, self.round) = (id.map_or(0, |id| compose::seed(id)), 0);
-            self.fresh = Some(0.0);
-        }
+        self.choreo.track(pv.current.as_ref().map(|t| &t.video_id));
         self.sound.update(scope, playing, dt);
-        let now = self.sound.rays.iter().sum::<f32>().sqrt();
-        self.loud += (now - self.loud) * (1.0 - (-dt * 1.5).exp());
-        self.usual += (now - self.usual) * (1.0 - (-dt * 0.08).exp());
         let moving = self.step(dt, playing, self.sound.kicked());
         let hidden =
             ui.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
@@ -188,133 +135,21 @@ impl Avatar {
 
     /// Avance de `dt` secondes. Renvoie `false` quand plus rien ne bouge.
     fn step(&mut self, dt: f32, playing: bool, kick: bool) -> bool {
-        self.amount = (self.amount + if playing { dt * 2.5 } else { -dt * 2.5 }).clamp(0.0, 1.0);
-        self.spot = (self.spot - dt * 1.6).max(0.0);
-        if playing {
-            self.clock = (self.clock + dt) % 3600.0;
-            self.beat.update(dt, kick);
-            self.fresh = self.fresh.map(|t| t + dt);
-            self.advance();
-        }
-        let wide = if self.dance.trio { 1.0 } else { 0.0 };
+        let level = self.sound.rays.iter().sum::<f32>().sqrt();
+        let mut moving = self.choreo.step(dt, playing, kick, level);
+        let wide = if self.choreo.dance.trio { 1.0 } else { 0.0 };
         self.wide += (wide - self.wide) * (1.0 - (-dt * 5.0).exp());
-        let mut moving = playing || self.amount > 0.0 || self.spot > 0.0 || (wide - self.wide).abs() > 0.004;
-        let soft = self.dance.soft;
-        for i in 0..CREW {
-            let goal = self.goal(i);
-            let spot = self.show().spot(self.time(), i);
-            let to = if self.dance.trio { spot.map(|p| p * 0.94) } else { [0.0; 2] };
-            let d = &mut self.crew[i];
-            d.follow(&goal, dt, soft);
-            for (p, to) in d.at.iter_mut().zip(to) {
+        moving |= (wide - self.wide).abs() > 0.004;
+        let soft = self.choreo.dance.soft;
+        for (i, d) in self.crew.iter_mut().enumerate() {
+            d.follow(&self.choreo.goal(i), dt, soft);
+            for (p, to) in d.at.iter_mut().zip(self.choreo.place(i)) {
                 *p += (to - *p) * (1.0 - (-dt * 9.0).exp());
                 moving |= (to - *p).abs() > 0.004;
             }
             moving |= d.speed.values().iter().any(|v| v.abs() > 0.01);
         }
         moving
-    }
-
-    /// Passe au tableau suivant, et change de chorégraphie à la fin, ou plus
-    /// tôt si elle ne va pas avec ce qu'on entend.
-    fn advance(&mut self) {
-        let mood = self.mood();
-        // Nouveau titre : sa danse commence dès que son tempo est connu.
-        let ready = self.fresh.is_some_and(|t| t > 7.0 || (t > 2.5 && self.beat.heard() > 6));
-        let show = &self.show;
-        if ready || self.time() >= show.beats {
-            self.next_show(mood);
-            return;
-        }
-        let block = show.block(self.time());
-        if block == self.block {
-            return;
-        }
-        self.block = block;
-        if show.blocks[block].held() {
-            self.spot = 1.0;
-        }
-        self.odd = if self.dance.style.is_some() || show.suits(mood) { 0 } else { self.odd + 1 };
-        if self.odd >= 2 {
-            self.next_show(mood);
-        }
-    }
-
-    fn next_show(&mut self, mood: Mood) {
-        self.from = Some(std::array::from_fn(|i| self.wanted(i)));
-        self.show = compose::compose(self.seed.wrapping_add(self.round), mood, self.dance.style);
-        self.round += 1;
-        self.fresh = None;
-        (self.since, self.block, self.odd) = (self.beat.count.floor(), 0, 0);
-        log::debug!("avatar : {} ({mood:?}, {:.0} bpm)", self.show.name, self.beat.rate * 60.0);
-    }
-
-    /// Pose demandée par la chorégraphie, un peu en avance pour compenser
-    /// l'élan des ressorts.
-    fn wanted(&self, i: usize) -> Pose {
-        let (show, b) = (self.show(), self.time());
-        let (p, q) = (show.spot(b + 0.15, i), show.spot(b - 0.15, i));
-        let lead = lerp(0.02, 0.11, self.dance.soft) * self.beat.rate;
-        let pose = show.pose(b + lead, i);
-        show::walk(pose, b, (p[0] - q[0]).hypot(p[1] - q[1]))
-            .bigger([1.0, 1.08, 0.94][i] * self.drive(), self.dance.soft)
-    }
-
-    /// Ampleur des gestes : retenue dans un passage doux, grande dans un fort.
-    fn drive(&self) -> f32 {
-        if self.usual < 1e-3 { 1.0 } else { (0.55 + 0.45 * self.loud / self.usual).clamp(0.72, 1.18) }
-    }
-
-    /// Ce qu'un vrai corps ajoute : souffle, regard, petites différences.
-    fn alive(&self, mut p: Pose, i: usize) -> Pose {
-        if p.inv != 0.0 {
-            return p;
-        }
-        let (t, k) = (self.clock, i as f32 * 2.1);
-        let drift = |speed: f32, at: f32| {
-            (0.6 * (t * speed + k + at).sin() + 0.4 * (t * speed * 1.7 + k * 1.3 + at).sin()) * self.amount
-        };
-        p.ny += 0.12 * drift(0.7, 0.0);
-        p.nr += 0.05 * drift(0.9, 1.0);
-        p.np += 0.03 * drift(0.6, 2.0);
-        p.cp += 0.015 * drift(1.9, 0.5);
-        p.cr += 0.025 * drift(0.8, 3.0);
-        p.x += 0.012 * drift(0.6, 4.0);
-        // Chacun a ses bras : plus haut, plus ouverts ou plus près du corps.
-        let (wide, high) = [(1.0, 1.0), (1.1, 1.06), (0.9, 0.94)][i];
-        let big = self.drive().min(1.0);
-        for (x, y, z, at) in [(&mut p.lx, &mut p.ly, &mut p.lz, 0.0), (&mut p.rx, &mut p.ry, &mut p.rz, 2.5)]
-        {
-            *x = *x * wide + 0.03 * drift(1.1, at);
-            *y = if *y > 0.0 { *y * high * big } else { *y } + 0.03 * drift(0.9, at + 1.0);
-            *z += 0.03 * drift(1.0, at + 2.0);
-        }
-        p
-    }
-
-    fn goal(&self, i: usize) -> Pose {
-        const BLEND: f32 = 1.5;
-        let mut goal = self.alive(self.wanted(i), i);
-        if let Some(from) = &self.from
-            && self.time() < BLEND
-        {
-            let mut from = from[i];
-            from.gy += TAU * ((goal.gy - from.gy) / TAU).round();
-            goal = from.mix(&goal, ease(self.time() / BLEND));
-        }
-        // À l'arrêt, chacun se tient un peu à sa façon.
-        let k = i as f32;
-        let idle = Pose {
-            gy: TAU * (goal.gy / TAU).round(),
-            ny: 0.1 * (k * 2.0).sin(),
-            nr: 0.05 * (k + 0.4).sin(),
-            ..REST
-        };
-        idle.mix(&goal, ease(self.amount))
-    }
-
-    fn hop(&self) -> f32 {
-        self.amount * (-self.beat.count.fract() * 4.0).exp()
     }
 
     /// L'avatar est désactivé : on rend toute sa mémoire.
@@ -324,17 +159,15 @@ impl Avatar {
         }
     }
 
-    /// Refait les corps après un changement d'apparence.
-    pub fn dress(&mut self) {
-        self.crew.iter_mut().for_each(|d| d.figure = None);
-    }
-
-    /// Prend en compte un réglage de danse.
-    pub fn restyle(&mut self, style: bool) {
-        if style {
-            self.next_show(self.mood());
+    /// Prend en compte des réglages changés dans le panneau : les corps sont
+    /// refaits si l'apparence change, la danse si le style change.
+    pub fn apply(&mut self, look: Look, dance: Dance) {
+        if look != self.look {
+            self.look = look;
+            self.crew.iter_mut().for_each(|d| d.figure = None);
         }
-        if !self.dance.trio {
+        self.choreo.apply(dance);
+        if !dance.trio {
             self.crew.iter_mut().skip(1).for_each(|d| d.figure = None);
         }
     }
@@ -342,11 +175,11 @@ impl Avatar {
     /// Met en place les `n` premiers danseurs, leurs ombres, puis les dessine.
     fn paint(&mut self, p: &egui::Painter, n: usize, places: &[V3], shot: &Shot) {
         let start = Instant::now();
-        let (hop, looks) = (self.amount * 0.45 + 0.55 * self.hop(), self.look.crew());
+        let (hop, looks) = (self.choreo.amount * 0.45 + 0.55 * self.choreo.hop(), self.look.crew());
         for (i, d) in self.crew.iter_mut().enumerate().take(n) {
             let figure = d.figure.get_or_insert_with(|| Figure::new(looks[i]));
             figure.light(shot.color);
-            figure.pose(&d.pose, &d.speed, (self.clock + i as f32 * 1.3, self.dt), hop);
+            figure.pose(&d.pose, &d.speed, (self.choreo.clock + i as f32 * 1.3, self.dt), hop);
             let pose = &d.pose;
             let r = (1.25 - pose.j * 1.2 + pose.gp.abs() * 0.6).clamp(0.6, 2.2) * 0.5;
             let under = places[i] + v(pose.gx + pose.x * 0.5, 0.0, pose.gz);
@@ -386,15 +219,15 @@ impl Avatar {
 
     /// La scène entière : fond, podium, projecteurs et danseurs.
     fn paint_stage(&mut self, p: &egui::Painter, rect: Rect, color: Color32, soft: f32) {
-        let n = if self.dance.trio { CREW } else { 1 };
+        let n = if self.choreo.dance.trio { CREW } else { 1 };
         let tall = self.crew[0].figure.get_or_insert_with(|| Figure::new(self.look)).size;
         let cam = camera(rect, (tall, self.wide), self.yaw, soft);
         let lights = stage::Lights {
             color,
-            beat: self.beat.count,
-            hop: self.hop(),
-            amount: self.amount,
-            spot: self.spot,
+            beat: self.choreo.count(),
+            hop: self.choreo.hop(),
+            amount: self.choreo.amount,
+            spot: self.choreo.spot,
             wide: 1.0 + 0.75 * self.wide,
         };
         p.add(stage::floor(&cam, lights));
@@ -516,7 +349,7 @@ fn fade(p: &egui::Painter, deck: Rect) {
 /// Nom du pas et de la chorégraphie, compte des temps et avancée.
 fn caption(p: &egui::Painter, rect: Rect, avatar: &Avatar, color: Color32) {
     const GAP: f32 = 3.0;
-    let (show, time) = (avatar.show(), avatar.time());
+    let (show, time) = (&avatar.choreo.show, avatar.choreo.time());
     let (n, top) = (show.block(time), rect.top() + now_playing::TOP_H);
     let block = &show.blocks[n];
     let (left, right) = (rect.left() + 26.0, rect.right() - 26.0);
@@ -594,8 +427,8 @@ mod tests {
         for (bpm, mood) in [(84.0, Mood::Slow), (112.0, Mood::Steady), (140.0, Mood::Fast)] {
             let mut avatar = Avatar::default();
             run(&mut avatar, 40.0, bpm, true);
-            assert_eq!(avatar.mood(), mood, "{bpm}");
-            assert!(avatar.show().suits(mood), "{bpm} : {}", avatar.show.name);
+            assert_eq!(avatar.choreo.mood(), mood, "{bpm}");
+            assert!(avatar.choreo.show.suits(mood), "{bpm} : {}", avatar.choreo.show.name);
         }
     }
 
