@@ -9,7 +9,7 @@ use super::{rounded_cover, widgets};
 use crate::app::{Action, App, View};
 use crate::player::Command;
 use crate::update::UpdateStatus;
-use egui::{Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 pub const W: f32 = 248.0;
 pub const COMPACT_W: f32 = 68.0;
@@ -36,9 +36,9 @@ pub fn draw(
         if compact { 12.0 + NAV.len() as f32 * 42.0 + 10.0 } else { 58.0 + NAV.len() as f32 * 40.0 + 8.0 };
     let top = rect.with_max_y(rect.top() + nav_h);
     let mut lists = rect.with_min_y(top.bottom() + theme::GAP);
-    if !compact && app.updates.available.is_some() {
+    if !compact && has_notices(app) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lists));
-        update(app, &mut child, actions);
+        notices(app, &mut child, actions);
         lists.set_top(child.min_rect().bottom() + theme::GAP);
     }
     if compact && no_playlists(app) {
@@ -148,17 +148,22 @@ fn playlists(
         let gear = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 26.0), Vec2::splat(36.0));
         settings(app, ui, gear, actions);
         inner.set_bottom(gear.top() - 6.0);
-        if app.updates.available.is_some() {
+        if has_notices(app) {
             let spot = gear.translate(vec2(0.0, -40.0));
             let r = ui.interact(spot, egui::Id::unique("update"), Sense::click());
             let o = Btn { active: true, ..Btn::default() };
-            let r = kit::icon_btn_at(ui, spot, r, icon::ARROW_CIRCLE_UP, "Nouvelle version disponible", o);
+            let (ic, tip) = if app.engine.banner() {
+                (icon::WAVEFORM, "Moteur audio manquant")
+            } else {
+                (icon::ARROW_CIRCLE_UP, "Nouvelle version disponible")
+            };
+            let r = kit::icon_btn_at(ui, spot, r, ic, tip, o);
             egui::Popup::menu(&r)
                 .align(egui::RectAlign::RIGHT_END)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     ui.set_width(W);
-                    update(app, ui, actions);
+                    notices(app, ui, actions);
                 });
             inner.set_bottom(spot.top() - 6.0);
         }
@@ -235,7 +240,15 @@ fn playlists(
     });
 }
 
-fn update(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
+fn has_notices(app: &App) -> bool {
+    app.engine.banner() || app.updates.available.is_some()
+}
+
+/// Moteur audio manquant, nouvelle version.
+fn notices(app: &App, ui: &mut Ui, actions: &mut Vec<Action>) {
+    if app.engine.banner() {
+        super::engine::banner(ui, &app.engine, actions);
+    }
     let Some(update) = &app.updates.available else { return };
     update_banner(ui, &update.version, &update.url, update.install.is_some(), &app.updates.status, actions);
 }
@@ -311,7 +324,7 @@ fn update_banner(
                         None => "Téléchargement…".into(),
                     };
                     ui.label(theme::text(label, size::CAPTION, weight::REGULAR).color(theme::MUTED));
-                    progress_bar(ui, fraction.unwrap_or(0.0));
+                    widgets::progress_bar(ui, fraction.unwrap_or(0.0));
                     if widgets::button_sized(ui, widgets::Kind::Outline, None, "Annuler", true, width)
                         .clicked()
                     {
@@ -343,15 +356,6 @@ fn update_banner(
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
         });
-}
-
-/// Barre de progression fine, aux couleurs du lecteur.
-fn progress_bar(ui: &mut Ui, fraction: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(2), theme::TRACK);
-    let mut done = rect;
-    done.set_right(egui::lerp(rect.left()..=rect.right(), fraction.clamp(0.0, 1.0)));
-    ui.painter().rect_filled(done, CornerRadius::same(2), theme::ACCENT);
 }
 
 #[cfg(test)]

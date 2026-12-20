@@ -15,6 +15,7 @@ mod app;
 mod artists;
 mod auth;
 mod config;
+mod engine;
 mod error;
 mod history;
 mod liked;

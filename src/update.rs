@@ -95,7 +95,7 @@ pub async fn check() -> Result<Option<Update>> {
     Ok(newer_release(release, env!("CARGO_PKG_VERSION"), detect(), std::env::consts::ARCH))
 }
 
-fn client(timeout: Option<Duration>) -> Result<reqwest::Client> {
+pub fn client(timeout: Option<Duration>) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         // L'API GitHub refuse les requêtes sans User-Agent.
         .user_agent(USER_AGENT)
@@ -212,11 +212,16 @@ impl Progress {
         (total > 0).then(|| (self.done.load(Ordering::Relaxed) as f64 / total as f64).min(1.0) as f32)
     }
 
+    /// Taille totale attendue, en octets.
+    pub fn set_total(&self, bytes: u64) {
+        self.total.store(bytes, Ordering::Relaxed);
+    }
+
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
-    fn cancelled(&self) -> bool {
+    pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
 }
@@ -270,14 +275,6 @@ async fn download(installer: &Installer, progress: &Progress) -> Result<PathBuf>
     let name = &installer.asset.name;
     let expected = parse_sums(&sums, name).with_context(|| format!("somme de contrôle de {name} absente"))?;
 
-    let mut response = client
-        .get(&installer.asset.browser_download_url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .context("téléchargement impossible")?;
-    progress.total.store(response.content_length().unwrap_or(0), Ordering::Relaxed);
-
     // Dans le dossier de la cible, pour que le renommage final reste sur le même disque.
     let dir = match installer.format {
         Format::Setup => std::env::temp_dir(),
@@ -285,7 +282,30 @@ async fn download(installer: &Installer, progress: &Progress) -> Result<PathBuf>
             installer.target.parent().context("dossier de l'exécutable introuvable")?.to_path_buf()
         }
     };
-    let part = PartFile::create(dir.join(format!(".{name}.part")))?;
+    let path = dir.join(format!(".{name}.part"));
+    fetch(&client, &installer.asset.browser_download_url, &expected, path, progress).await
+}
+
+/// Télécharge `url` dans `path` et vérifie sa somme SHA-256 (`expected`, en
+/// hexadécimal minuscule). Rien ne reste sur le disque en cas d'échec. La
+/// taille n'est notée dans `progress` que si elle n'y est pas déjà.
+pub async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    expected: &str,
+    path: PathBuf,
+    progress: &Progress,
+) -> Result<PathBuf> {
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .context("téléchargement impossible")?;
+    if progress.total.load(Ordering::Relaxed) == 0 {
+        progress.set_total(response.content_length().unwrap_or(0));
+    }
+    let part = PartFile::create(path)?;
     let mut out = std::io::BufWriter::new(part.file());
     let mut hasher = Sha256::new();
     while let Some(chunk) = response.chunk().await.context("téléchargement interrompu")? {
@@ -346,37 +366,46 @@ fn replace_running_exe(_new: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn make_executable(path: &Path) -> Result<()> {
+pub fn make_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).context("chmod impossible")
 }
 
 #[cfg(not(unix))]
-fn make_executable(_path: &Path) -> Result<()> {
+pub fn make_executable(_path: &Path) -> Result<()> {
     Ok(())
 }
 
 /// Fichier en cours de téléchargement, supprimé s'il n'est pas gardé.
-struct PartFile {
+pub struct PartFile {
     path: Option<PathBuf>,
     /// Fermé avant la suppression (Windows refuse de supprimer un fichier ouvert).
     file: Option<std::fs::File>,
 }
 
 impl PartFile {
-    fn create(path: PathBuf) -> Result<Self> {
+    /// Fichier déjà écrit et fermé.
+    pub fn closed(path: PathBuf) -> Self {
+        Self { path: Some(path), file: None }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.path.as_deref().expect("chemin présent")
+    }
+
+    pub fn create(path: PathBuf) -> Result<Self> {
         let file = std::fs::File::create(&path).with_context(|| {
             format!("pas de droits d'écriture dans {}", path.parent().unwrap_or(&path).display())
         })?;
         Ok(Self { path: Some(path), file: Some(file) })
     }
 
-    fn file(&self) -> &std::fs::File {
+    pub fn file(&self) -> &std::fs::File {
         self.file.as_ref().expect("fichier ouvert")
     }
 
     /// Ferme le fichier et le garde.
-    fn keep(mut self) -> PathBuf {
+    pub fn keep(mut self) -> PathBuf {
         self.file = None;
         self.path.take().expect("chemin présent")
     }

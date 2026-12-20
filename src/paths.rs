@@ -16,6 +16,17 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
+/// Programmes installés par l'app (yt-dlp, Deno). Hors mode portable, dans le
+/// dossier local du système : trop gros pour celui que Windows synchronise.
+/// - Windows : `%LOCALAPPDATA%\my-music\data\bin`
+/// - Linux   : `~/.local/share/my-music/bin`
+/// - macOS   : `~/Library/Application Support/io.github.my-music/bin`
+pub fn tools_dir() -> PathBuf {
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let local = directories::ProjectDirs::from("io.github", "", "my-music");
+    resolve(exe_dir.as_deref(), local.map(|d| d.data_local_dir().to_path_buf())).join("bin")
+}
+
 fn standard_dir() -> Option<PathBuf> {
     let dir = project_dir("my-music")?;
     // Données de l'ancienne version (« my-youtube ») : on déplace le dossier.

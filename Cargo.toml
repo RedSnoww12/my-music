@@ -45,6 +45,8 @@ log = "0.4"
 env_logger = "0.11"
 # Vérification des mises à jour téléchargées (fichier SHA256SUMS de la release).
 sha2 = "0.11"
+# Décompression de Deno (src/engine.rs). Déjà tirée par reqwest.
+flate2 = "1"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon = "0.28"

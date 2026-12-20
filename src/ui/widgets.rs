@@ -347,6 +347,15 @@ pub fn skeleton_rows(ui: &mut Ui, count: usize) {
     }
 }
 
+/// Barre de progression fine, aux couleurs du lecteur.
+pub fn progress_bar(ui: &mut Ui, fraction: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(2), theme::TRACK);
+    let mut done = rect;
+    done.set_right(egui::lerp(rect.left()..=rect.right(), fraction.clamp(0.0, 1.0)));
+    ui.painter().rect_filled(done, CornerRadius::same(2), theme::ACCENT);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
