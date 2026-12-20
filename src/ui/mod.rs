@@ -17,6 +17,7 @@ pub mod pages;
 pub mod player_bar;
 pub mod playlist_dialog;
 pub mod queue;
+pub mod scene;
 pub mod search;
 pub mod settings;
 pub mod sidebar;

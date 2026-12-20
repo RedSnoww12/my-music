@@ -3,16 +3,15 @@
 //! attendent de chaque côté ; on glisse pour passer de l'un à l'autre.
 
 pub mod scene;
-pub mod sound;
 
-use super::kit::{self, Btn, Link};
-use super::theme::{self, icon, size, weight};
-use super::{PlayerView, player_bar};
+use super::PlayerView;
+use super::kit::{self, Btn};
+use super::scene::{self as shared, BLOCK_H, Listener};
+use super::theme::icon;
 use crate::app::{Action, App};
 use crate::player::Command;
 use crate::player::scope::Scope;
-use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
-use sound::Sound;
+use egui::{Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use std::time::{Duration, Instant};
 
 /// Délai entre deux images pendant que la musique joue : environ 35 par
@@ -22,8 +21,6 @@ const FRAME: Duration = Duration::from_millis(33);
 /// sans fin perd sa précision et l'image saccade. Multiple de 40 π, pour que les
 /// mouvements dont la vitesse est un multiple de 0,05 ne sautent pas.
 const LOOP: f32 = 57.0 * 40.0 * std::f32::consts::PI;
-/// Titre, artiste, curseur et commandes sous la scène.
-pub const BLOCK_H: f32 = 146.0;
 /// Hauteur de la scène, dans ses unités.
 const SCENE_H: f32 = 640.0;
 
@@ -37,10 +34,9 @@ pub struct Hologram {
     drag: Option<Drag>,
     /// Titre demandé, en attendant que le lecteur y passe.
     goal: Option<(usize, Instant)>,
-    sound: Sound,
+    listener: Listener,
     /// Temps de musique écoulé à l'écran, pour les mouvements lents.
     clock: f32,
-    last: Option<Instant>,
 }
 
 /// Glissement en cours.
@@ -56,19 +52,13 @@ impl Hologram {
     /// Suit le son depuis l'image précédente, et demande la suivante tant que
     /// quelque chose bouge. Renvoie le temps écoulé, en secondes.
     pub fn listen(&mut self, ui: &Ui, scope: &Scope, pv: &PlayerView) -> f32 {
-        let now = Instant::now();
-        // Après une longue pause, on repart sans saut.
-        let dt = self.last.map_or(0.016, |t| (now - t).as_secs_f32()).min(0.1);
-        self.last = Some(now);
         let playing = pv.playing && !pv.loading;
-        self.sound.update(scope, playing, dt);
+        let dt = self.listener.hear(scope, playing);
         if playing {
             self.clock = tick(self.clock, dt);
         }
-        let hidden =
-            ui.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
-        if !hidden && (playing || !self.sound.at_rest()) {
-            ui.ctx().request_repaint_after(FRAME);
+        if playing || !self.listener.sound.at_rest() {
+            shared::again(ui, FRAME);
         }
         dt
     }
@@ -108,7 +98,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &m
         ui.ctx().request_repaint();
     }
 
-    scene::paint(app, ui, layout, app.hologram.at, &app.hologram.sound, app.hologram.clock);
+    scene::paint(app, ui, layout, app.hologram.at, &app.hologram.listener.sound, app.hologram.clock);
     // Pas de flèches sur les pochettes qui défilent.
     if let Some(i) = current.filter(|i| (app.hologram.at - *i as f32).abs() < 0.05) {
         let center = layout.origin + vec2(0.0, 278.0) * scale;
@@ -116,7 +106,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &m
     }
     let w = (rect.width() - 48.0).min(460.0);
     let block = Rect::from_min_size(pos2(rect.center().x - w / 2.0, stage.bottom()), vec2(w, BLOCK_H));
-    info(app, ui, block, pv, actions);
+    shared::info(app, ui, block, pv, actions);
 }
 
 /// Recale la scène sur le titre en cours quand la file change.
@@ -228,52 +218,6 @@ fn arrows(ui: &Ui, center: Pos2, dx: f32, current: usize, len: usize, actions: &
             actions.push(Action::Player(Command::Jump(to)));
         }
     }
-}
-
-/// Titre, artiste, ♥, curseur et commandes, centrés sous la scène.
-pub fn info(app: &App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actions: &mut Vec<Action>) {
-    let w = rect.width() - 100.0;
-    let title = pv.current.as_ref().map_or("Rien en lecture", |t| t.title.as_str());
-    let h = centered(ui, rect, rect.top(), title, size::TITLE, weight::SEMIBOLD, theme::TEXT);
-    let y = rect.top() + h + 1.0;
-    match (&pv.current, &pv.error) {
-        (Some(_), Some(err)) => {
-            centered(ui, rect, y, err, size::BODY, weight::REGULAR, theme::DANGER);
-        }
-        (Some(t), None) => {
-            let o = Link { size: size::LABEL, color: theme::MUTED, max_w: w, on: t.artist_id.is_some() };
-            let g = kit::line(ui.painter(), &t.artist, o.size, weight::REGULAR, o.color, w);
-            let at = pos2(rect.center().x - g.size().x / 2.0, y);
-            if kit::link_at(ui, ui.scope_id().with("holo_artist"), at, &t.artist, o).clicked() {
-                actions.push(Action::OpenArtistOf(t.clone()));
-            }
-        }
-        (None, _) => {
-            let text = "Lance un titre depuis l'accueil ou une playlist.";
-            centered(ui, rect, y, text, size::BODY, weight::REGULAR, theme::MUTED);
-        }
-    }
-    if let Some(t) = &pv.current {
-        let c = Rect::from_center_size(pos2(rect.right() - 22.0, rect.top() + 22.0), Vec2::splat(42.0));
-        let r = ui.interact(c, ui.scope_id().with("holo_like"), Sense::click());
-        player_bar::like(app, ui, c, r, t, actions);
-    }
-    let bar = Rect::from_min_size(pos2(rect.left(), rect.top() + 54.0), vec2(rect.width(), 18.0));
-    player_bar::progress(ui, bar, pv, Color32::WHITE, actions);
-    let row = Rect::from_min_size(pos2(rect.left(), bar.bottom() + 4.0), vec2(rect.width(), 58.0));
-    player_bar::controls(ui, row, pv, 54.0, 40.0, actions);
-}
-
-/// Ligne centrée, coupée avant le ♥ ; entière au survol. Renvoie sa hauteur.
-fn centered(ui: &Ui, rect: Rect, y: f32, text: &str, s: f32, wght: f32, color: Color32) -> f32 {
-    let g = kit::line(ui.painter(), text, s, wght, color, rect.width() - 100.0);
-    let r = Rect::from_min_size(pos2(rect.center().x - g.size().x / 2.0, y), g.size());
-    let cut = g.elided;
-    ui.painter().galley(r.min, g, color);
-    if cut {
-        ui.interact(r, ui.scope_id().with(("holo", y as i32)), Sense::hover()).on_hover_text(text);
-    }
-    r.height()
 }
 
 #[cfg(test)]

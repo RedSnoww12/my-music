@@ -22,9 +22,9 @@ mod stage;
 mod steps;
 
 use super::PlayerView;
-use super::hologram::{self, sound::Sound};
 use super::kit;
 use super::now_playing;
+use super::scene::{self, BLOCK_H, Listener};
 use super::theme::{self, size, weight};
 use crate::app::{Action, App};
 use crate::player::scope::Scope;
@@ -61,11 +61,10 @@ struct Dancer {
 /// Les danseurs, leur caméra et leur image. Ce qu'ils dansent vient du
 /// chorégraphe (`choreo`).
 pub struct Avatar {
-    sound: Sound,
+    listener: Listener,
     choreo: Choreographer,
     crew: [Dancer; CREW],
     yaw: f32,
-    last: Option<Instant>,
     /// Durée de la dernière image, en secondes.
     dt: f32,
     /// Podium et cadrage, qui s'élargissent quand le trio arrive.
@@ -85,11 +84,10 @@ impl Default for Avatar {
     fn default() -> Self {
         let dancer = |_| Dancer { pose: REST, speed: STILL, at: [0.0; 2], figure: None };
         Self {
-            sound: Sound::default(),
+            listener: Listener::default(),
             choreo: Choreographer::default(),
             crew: std::array::from_fn(dancer),
             yaw: 0.25,
-            last: None,
             dt: 0.0,
             wide: 1.0,
             look: Look::default(),
@@ -118,24 +116,18 @@ impl Avatar {
             (self.look, self.choreo.dance, self.ready) =
                 (pv.config.avatar_look, pv.config.avatar_dance, true);
         }
-        let now = Instant::now();
-        let dt = self.last.map_or(0.016, |t| (now - t).as_secs_f32()).min(0.1);
-        self.last = Some(now);
-        self.dt = dt.min(0.06);
         let playing = pv.playing && !pv.loading;
+        let dt = self.listener.hear(scope, playing);
+        self.dt = dt.min(0.06);
         self.choreo.track(pv.current.as_ref().map(|t| &t.video_id));
-        self.sound.update(scope, playing, dt);
-        let moving = self.step(dt, playing, self.sound.kicked());
-        let hidden =
-            ui.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
-        if moving && !hidden {
-            ui.ctx().request_repaint_after(every.max(self.cost * 2));
+        if self.step(dt, playing, self.listener.sound.kicked()) {
+            scene::again(ui, every.max(self.cost * 2));
         }
     }
 
     /// Avance de `dt` secondes. Renvoie `false` quand plus rien ne bouge.
     fn step(&mut self, dt: f32, playing: bool, kick: bool) -> bool {
-        let level = self.sound.rays.iter().sum::<f32>().sqrt();
+        let level = self.listener.sound.rays.iter().sum::<f32>().sqrt();
         let mut moving = self.choreo.step(dt, playing, kick, level);
         let wide = if self.choreo.dance.trio { 1.0 } else { 0.0 };
         self.wide += (wide - self.wide) * (1.0 - (-dt * 5.0).exp());
@@ -310,7 +302,7 @@ pub fn draw_stage(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actio
     app.avatar.listen(ui, &app.player.scope, pv, STAGE_FRAME);
     let target = now_playing::tint(app, pv).map_or(theme::ACCENT, vivid);
     let color = super::animate_color(ui.ctx(), egui::Id::unique("avatar_stage_color"), target);
-    let deck = rect.with_min_y(rect.bottom() - hologram::BLOCK_H - 8.0);
+    let deck = rect.with_min_y(rect.bottom() - BLOCK_H - 8.0);
     // Glisser tourne autour des danseurs.
     let area = rect.with_min_y(rect.top() + now_playing::TOP_H).with_max_y(deck.top());
     let r = ui.interact(area, ui.scope_id().with("avatar_stage"), Sense::DRAG);
@@ -327,8 +319,8 @@ pub fn draw_stage(app: &mut App, ui: &mut Ui, rect: Rect, pv: &PlayerView, actio
     fade(&painter, deck);
     caption(&painter, rect, &app.avatar, color);
     let w = (rect.width() - 48.0).min(460.0);
-    let block = Rect::from_min_size(pos2(rect.center().x - w / 2.0, deck.top()), vec2(w, hologram::BLOCK_H));
-    hologram::info(app, ui, block, pv, actions);
+    let block = Rect::from_min_size(pos2(rect.center().x - w / 2.0, deck.top()), vec2(w, BLOCK_H));
+    scene::info(app, ui, block, pv, actions);
 }
 
 /// Assombrit le bas de la scène, sous le titre et les commandes.
