@@ -1,7 +1,7 @@
 //! « En lecture » : pochette au centre et file à droite dans une grande
-//! fenêtre ; pochette à gauche et commandes à droite dans une petite. Ou
-//! bien l'hologramme (`hologram`), au choix. Les paroles prennent la place de
-//! la file.
+//! fenêtre ; pochette à gauche et commandes à droite dans une petite. Ou bien,
+//! au choix, l'hologramme ou la scène des danseurs (`Scene`). Les paroles
+//! prennent la place de la file, et « Mon avatar » celle des deux (`Side`).
 
 use super::kit::{self, Btn, Link};
 use super::player_bar;
@@ -18,34 +18,74 @@ const SIDE_W: f32 = 340.0;
 /// Titre, artiste, curseur et commandes.
 const BLOCK_H: f32 = 190.0;
 
+/// Ce qui occupe le milieu de l'écran.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scene {
+    Cover,
+    Hologram,
+    Avatar,
+}
+
+impl Scene {
+    fn of(pv: &PlayerView) -> Self {
+        match (pv.config.avatar, pv.config.hologram) {
+            (true, _) => Self::Avatar,
+            (false, true) => Self::Hologram,
+            _ => Self::Cover,
+        }
+    }
+}
+
+/// Le panneau ouvert à droite, s'il y en a un. Un seul à la fois : le dernier ouvert.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Queue,
+    Lyrics,
+    Dressing,
+}
+
+impl Side {
+    fn of(app: &App, scene: Scene) -> Option<Self> {
+        if app.lyrics.open {
+            Some(Self::Lyrics)
+        } else if app.queue_open {
+            Some(Self::Queue)
+        } else if scene == Scene::Avatar && app.avatar.panel.open {
+            Some(Self::Dressing)
+        } else {
+            None
+        }
+    }
+}
+
 pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Action>) {
     let rect = ui.max_rect();
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) {
         actions.push(Action::Back);
     }
-    if pv.config.hologram || pv.config.avatar {
-        // La file ou les paroles réduisent la scène au lieu de la cacher.
+    let shown = Scene::of(pv);
+    let open = Side::of(app, shown);
+    if open != Some(Side::Dressing) {
+        app.avatar.panel.close();
+    }
+    if shown != Scene::Cover {
+        // Le panneau réduit la scène au lieu de la cacher.
         let mut scene = rect;
-        // Un seul panneau à la fois : le dernier ouvert.
-        if app.queue_open || app.lyrics.open || !pv.config.avatar {
-            app.avatar.panel.close();
-        }
-        let dressing = app.avatar.panel.open;
-        if app.queue_open || app.lyrics.open || dressing {
-            let wide = if dressing { SIDE_W + 90.0 } else { SIDE_W };
+        if let Some(open) = open {
+            let wide = if open == Side::Dressing { SIDE_W + 90.0 } else { SIDE_W };
             let side = Rect::from_min_max(
                 pos2(rect.right() - wide.min(rect.width() * 0.45), rect.top() + TOP_H),
                 rect.max - Vec2::splat(24.0),
             );
             scene.set_right(side.left() - 24.0);
             ui.painter().rect_filled(rect, 0.0, theme::BG);
-            if dressing {
+            if open == Side::Dressing {
                 super::avatar::panel::draw(app, ui, side, actions);
             } else {
                 panel(app, ui, side, pv, actions);
             }
         }
-        if pv.config.avatar {
+        if shown == Scene::Avatar {
             super::avatar::draw_stage(app, ui, scene, pv, actions);
         } else {
             super::hologram::draw(app, ui, scene, pv, actions);
@@ -77,7 +117,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, pv: &PlayerView, actions: &mut Vec<Actio
         let y = body.top() + (body.height() - 24.0 - side) / 2.0;
         let cover = Rect::from_min_size(pos2(body.left(), y), Vec2::splat(side));
         paint_background(ui.painter(), rect, cover.center(), tint);
-        if app.queue_open || app.lyrics.open {
+        if open.is_some() {
             panel(app, ui, cover, pv, actions);
         } else {
             paint_cover(ui, cover, pv);
@@ -198,18 +238,14 @@ fn top_bar(app: &mut App, ui: &mut Ui, bar: Rect, pv: &PlayerView, wide: bool, a
             }
         }
     }
-    let on = pv.config.hologram && !pv.config.avatar;
+    let on = Scene::of(pv) == Scene::Hologram;
     let tip = if on { "Revenir à la vue simple" } else { "Mode hologramme" };
     if kit::icon_btn(&mut right, icon::SPEAKER_HIFI, tip, Btn { active: on, ..Btn::default() }).clicked() {
         actions.push(Action::Player(Command::SetHologram(!on)));
-        // L'un ou l'autre : la scène des danseurs prend la même place.
-        if pv.config.avatar {
-            actions.push(Action::Player(Command::SetAvatar(false)));
-        }
     }
     player_bar::volume(&mut right, pv, true, actions);
     // L'hologramme monte jusqu'en haut : pas de texte au milieu.
-    if let Some(source) = pv.source.as_ref().filter(|_| !pv.config.hologram && !pv.config.avatar) {
+    if let Some(source) = pv.source.as_ref().filter(|_| Scene::of(pv) == Scene::Cover) {
         let text = format!("Lecture depuis {source}");
         // Au milieu, sauf si les boutons de droite n'en laissent pas la place.
         let (from, to) = (left.min_rect().right() + 16.0, right.min_rect().left() - 16.0);

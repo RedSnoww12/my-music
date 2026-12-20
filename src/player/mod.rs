@@ -546,12 +546,15 @@ impl Controller {
                 self.mark_config_dirty();
                 self.maybe_load_radio();
             }
+            // L'hologramme et l'avatar occupent la même scène : l'un éteint l'autre.
             Command::SetHologram(on) => {
                 self.config.hologram = on;
+                self.config.avatar &= !on;
                 self.mark_config_dirty();
             }
             Command::SetAvatar(on) => {
                 self.config.avatar = on;
+                self.config.hologram &= !on;
                 self.mark_config_dirty();
             }
             Command::SetAvatarLook(look) => {
@@ -1569,6 +1572,18 @@ mod tests {
         playing(&mut h, &["a"]);
         h.handle(Command::CycleRepeat);
         assert_eq!(prefetching(&h), None);
+    }
+
+    #[test]
+    fn hologram_and_avatar_take_turns() {
+        let mut h = harness();
+        h.handle(Command::SetAvatar(true));
+        h.handle(Command::SetHologram(true));
+        assert!(h.config.hologram && !h.config.avatar);
+        h.handle(Command::SetAvatar(true));
+        assert!(h.config.avatar && !h.config.hologram);
+        h.handle(Command::SetAvatar(false));
+        assert!(!h.config.avatar && !h.config.hologram);
     }
 
     #[test]
