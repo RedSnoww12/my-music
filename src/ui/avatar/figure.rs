@@ -4,8 +4,8 @@
 use super::head::{Around, HEAD, Head, SIDES, SPACES, Skin, darker};
 use super::look::{Body, Bottom, CLOTHES, Hair, Look, SKINS, Shoes, Size, Top, color, rgb};
 use super::pose::{Pose, up};
-use super::shape::{Limb, Loft, Shape, Space, bend, between_at_most, perpendicular, tilt};
-use super::space::{M3, V3, between, ease, lerp, v};
+use super::shape::{Limb, Loft, Shape, Space, bend, between_at_most, perpendicular};
+use super::space::{M3, V3, between, ease, lerp, turn, v};
 use std::f32::consts::PI;
 
 const HAND: u8 = 10;
@@ -350,14 +350,14 @@ impl Figure {
         self.impact = lerp(self.impact, load, 1.0 - (-dt * quick).exp());
         let (b, impact) = (self.dims, self.impact);
         let long = 2.0 * b.leg;
-        let root = tilt(p.gp, p.gy, p.gr);
+        let root = turn(p.gp, p.gy, p.gr);
         // Tête en bas : on tourne autour du crâne posé au sol.
         let upside = p.inv.clamp(0.0, 1.0);
         let high = lerp((long + ANKLE) * (1.0 + p.j), b.trunk + b.neck + 2.0 * b.head - 0.022, upside);
         let pivot = v(p.gx, high, p.gz);
-        let hips = root * tilt(p.hp, p.hy, p.hr);
-        let chest = root * tilt(p.cp, p.cy + p.hy * 0.25, p.cr);
-        let skull = root * tilt(p.np + p.cp * 0.35, p.ny + p.cy * 0.45, p.nr + p.cr * 0.35);
+        let hips = root * turn(p.hp, p.hy, p.hr);
+        let chest = root * turn(p.cp, p.cy + p.hy * 0.25, p.cr);
+        let skull = root * turn(p.np + p.cp * 0.35, p.ny + p.cy * 0.45, p.nr + p.cr * 0.35);
         let mut base = root * (v(p.x, -(p.y + 0.054 * impact), p.z) * long) + pivot;
         let upright = p.gp.abs() + (p.gr * 0.5).sin().abs() < 0.39;
         let feet = [0, 1].map(|i| {
@@ -365,7 +365,7 @@ impl Figure {
                 if i == 0 { [p.ax, p.ay, p.az, p.ap, p.at] } else { [p.bx, p.by, p.bz, p.bp, p.bt] };
             let side = SIDES[i];
             let mut f = root * v(side * (b.hip * 0.84 + x * long), -long + y * long, z * long) + pivot;
-            let q = root * tilt(lift, side * toe, 0.0);
+            let q = root * turn(lift, side * toe, 0.0);
             // La semelle ne passe pas sous le sol.
             let low = self.sole.iter().map(|o| (q * *o).y).fold(0.0, f32::min);
             f.y = f.y.max(-low * b.foot);
@@ -847,14 +847,14 @@ fn shoe_shape(s: &mut Shape, space: u8, shoe: u8, sole: u8) -> Vec<V3> {
         );
     }
     let mut ball = |mat: u8, o: V3, q: M3, r: V3| s.ball_at(mat, space, (o, q), r, (8, 10));
-    ball(shoe, v(0.0, 0.034, 0.092), tilt(0.552, 0.0, 0.0), v(0.051, 0.021, 0.088));
+    ball(shoe, v(0.0, 0.034, 0.092), turn(0.552, 0.0, 0.0), v(0.051, 0.021, 0.088));
     for j in 0..3 {
         let k = j as f32;
-        let q = tilt(0.0, if j % 2 == 0 { -0.13 } else { 0.13 }, 0.0);
+        let q = turn(0.0, if j % 2 == 0 { -0.13 } else { 0.13 }, 0.0);
         ball(sole, v(0.0, 0.057 - 0.013 * k, 0.101 + 0.025 * k), q, v(0.064, 0.009, 0.011));
     }
     for e in SIDES {
-        ball(sole, v(e * 0.092, -0.005, 0.046), tilt(0.39, 0.0, 0.0), v(0.008, 0.012, 0.056));
+        ball(sole, v(e * 0.092, -0.005, 0.046), turn(0.39, 0.0, 0.0), v(0.008, 0.012, 0.056));
     }
     s.loc[base.id(0, 0)..base.id(6, 0)].to_vec()
 }

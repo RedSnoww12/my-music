@@ -17,15 +17,17 @@ pub const SLOW: Step = Step::new("Slow", 8, 1, slow);
 pub const FLOTTE: Step = Step::new("Bras au vent", 8, 2, flotte);
 
 fn respire(b: f32) -> Pose {
+    // 0 bras en bas, poumons vides ; 1 bras levés, poumons pleins.
+    let k = 0.5 - 0.5 * c(b / 4.0);
     Pose {
-        y: 0.1 * (0.5 + 0.5 * c(b / 4.0)),
-        cp: -0.1 * (0.5 - 0.5 * c(b / 4.0)),
-        np: -0.2 * (0.5 - 0.5 * c(b / 4.0)),
-        ap: 0.4 * (0.5 - 0.5 * c(b / 4.0)),
-        bp: 0.4 * (0.5 - 0.5 * c(b / 4.0)),
+        y: 0.1 * (1.0 - k),
+        cp: -0.1 * k,
+        np: -0.2 * k,
+        ap: 0.4 * k,
+        bp: 0.4 * k,
         lh: 0.9,
         rh: 0.9,
-        ..arms(lerp(0.2, 0.45, 0.5 - 0.5 * c(b / 4.0)), lerp(-0.75, 0.8, 0.5 - 0.5 * c(b / 4.0)), 0.25)
+        ..arms(lerp(0.2, 0.45, k), lerp(-0.75, 0.8, k), 0.25)
     }
 }
 
@@ -34,13 +36,13 @@ fn balancier(b: f32) -> Pose {
         x: 0.2 * s(b / 2.0),
         cr: 0.2 * s(b / 2.0),
         lx: 0.35 + 0.35 * s(b / 2.0),
-        ly: -0.5 + 0.3 * (s(b / 2.0)).abs(),
+        ly: -0.5 + 0.3 * s(b / 2.0).abs(),
         lz: 0.2,
         rx: 0.35 - 0.35 * s(b / 2.0),
-        ry: -0.5 + 0.3 * (s(b / 2.0)).abs(),
+        ry: -0.5 + 0.3 * s(b / 2.0).abs(),
         rz: 0.2,
         nr: 0.2 * s(b / 2.0 - 0.3),
-        y: 0.12 - 0.05 * (s(b / 2.0)).abs(),
+        y: 0.12 - 0.05 * s(b / 2.0).abs(),
         ax: 0.15,
         bx: 0.15,
         ap: 0.4 * up(s(b / 2.0)),

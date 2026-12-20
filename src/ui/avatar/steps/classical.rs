@@ -175,6 +175,7 @@ fn jete(b: f32) -> Pose {
 }
 
 fn tournejete(b: f32) -> Pose {
+    let k = 0.5 + 0.5 * s(b * 2.0 / 3.0);
     Pose {
         gy: b * PI * 2.0 / 3.0,
         gx: 0.36 * s(b / 6.0),
@@ -184,11 +185,7 @@ fn tournejete(b: f32) -> Pose {
         j: 0.02,
         lh: 0.7,
         rh: 0.7,
-        ..arms(
-            lerp(0.75, 0.05, 0.5 + 0.5 * s(b * 2.0 / 3.0)),
-            0.02,
-            lerp(0.2, 0.62, 0.5 + 0.5 * s(b * 2.0 / 3.0)),
-        )
+        ..arms(lerp(0.75, 0.05, k), 0.02, lerp(0.2, 0.62, k))
     }
 }
 

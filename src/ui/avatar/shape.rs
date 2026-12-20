@@ -1,7 +1,7 @@
 //! Des surfaces tendues entre des anneaux : la forme est recalculée à chaque
 //! image, les triangles restent les mêmes.
 
-use super::space::{M3, V3, between, turn, v};
+use super::space::{M3, V3, between, v};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
@@ -314,8 +314,4 @@ pub fn between_at_most(a: V3, b: V3, most: f32) -> M3 {
     }
     let side = perpendicular(b, a);
     between(a, a * most.cos() + side * most.sin())
-}
-
-pub fn tilt(x: f32, y: f32, z: f32) -> M3 {
-    turn(x, y, z)
 }

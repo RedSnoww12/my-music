@@ -3,8 +3,8 @@
 
 use super::look::{CLOTHES, HAIRS, Hair, Hat, Look, SKINS, color, rgb};
 use super::pose::{Pose, up};
-use super::shape::{Loft, ONE, Shape, tilt};
-use super::space::{V3, ease, lerp, v};
+use super::shape::{Loft, ONE, Shape};
+use super::space::{V3, ease, lerp, turn, v};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const HEAD: u8 = 1;
@@ -123,7 +123,7 @@ impl Head {
         for e in SIDES {
             s.ball(c.skin, HEAD, v(e * 0.99, -0.095, -0.025), v(0.14, 0.196, 0.129));
             s.ball(blush, HEAD, v(e * 1.03, -0.096, 0.039), v(0.078, 0.115, 0.071));
-            let cheek = (v(e * 0.59, -0.267, 0.832), tilt(0.28, e * 0.62, 0.0));
+            let cheek = (v(e * 0.59, -0.267, 0.832), turn(0.28, e * 0.62, 0.0));
             s.ball_at(blush, HEAD, cheek, v(0.138, 0.066, 0.028), (8, 10));
         }
         s.ball(c.skin, HEAD, v(0.0, -0.17, 1.0), v(0.077, 0.061, 0.071));
@@ -193,7 +193,7 @@ impl Head {
                     * (1.0 + 0.18 * (i as f32 * 7.9).sin())
                     * if hat { 0.74 } else { 1.0 };
                 let o = v(far * x, far * y + if big { 0.11 } else { 0.026 }, far * z);
-                s.ball_at(tint(i, 4), HEAD, (o, tilt(0.0, 0.0, a)), v(k, k * 1.09, k), (6, 8));
+                s.ball_at(tint(i, 4), HEAD, (o, turn(0.0, 0.0, a)), v(k, k * 1.09, k), (6, 8));
             }
         }
         let parted = !curly && !short && h != Hair::Bald;
@@ -217,7 +217,7 @@ impl Head {
             for i in 0..7 {
                 let (sin, cos) = (i as f32 * TAU / 7.0).sin_cos();
                 let o = v(0.255 * sin, 1.16, -0.31 + 0.255 * cos);
-                let q = tilt(0.0, 0.0, 0.22 * cos);
+                let q = turn(0.0, 0.0, 0.22 * cos);
                 s.ball_at(tint(i, 3), HEAD, (o, q), v(0.188, 0.345, 0.19), (8, 10));
             }
         }
@@ -309,7 +309,7 @@ impl Head {
         let one = v(1.0, 1.0, 1.0);
         for (i, e) in SIDES.into_iter().enumerate() {
             let head = s.spaces[usize::from(HEAD)];
-            let pivot = head.child(tilt(0.0, e * 0.35, 0.0), one, v(e * 0.357, -0.041, 0.905));
+            let pivot = head.child(turn(0.0, e * 0.35, 0.0), one, v(e * 0.357, -0.041, 0.905));
             let mut eye = pivot.child(ONE, v(1.0, blink.max(0.015), 1.0), V3::default());
             eye.on = blink > 0.08;
             let look = v(gaze - e * 0.012, (-vel.np * 0.011).clamp(-0.028, 0.024), 0.0);
@@ -318,7 +318,7 @@ impl Head {
             s.spaces[usize::from(EYE) + i] = eye;
             s.spaces[usize::from(GAZE) + i] = eye.child(ONE, one, look);
             s.spaces[usize::from(BROW) + i] =
-                pivot.child(tilt(0.0, 0.0, -e * 0.087), one, v(0.0, lift, -0.031));
+                pivot.child(turn(0.0, 0.0, -e * 0.087), one, v(0.0, lift, -0.031));
             for j in 0..11 {
                 let x = j as f32 * 0.2 - 1.0;
                 let k = (1.0 - x * x).max(0.0).sqrt();
@@ -452,9 +452,9 @@ fn outside(p: V3, o: V3, r: f32, else_: V3) -> V3 {
 fn accessories(s: &mut Shape, look: &Look, c: &Skin) {
     if look.glasses {
         for e in SIDES {
-            let at = (v(e * 0.358, -0.035, 1.026), tilt(0.0, e * 0.33, 0.0));
+            let at = (v(e * 0.358, -0.035, 1.026), turn(0.0, e * 0.33, 0.0));
             s.torus(c.ink, HEAD, at, (0.266, 0.033, 1.07), TAU);
-            let arm = (v(e * 0.799, 0.018, 0.485), tilt(0.0, -e * 0.39, 0.0));
+            let arm = (v(e * 0.799, 0.018, 0.485), turn(0.0, -e * 0.39, 0.0));
             s.ball_at(c.ink, HEAD, arm, v(0.031, 0.033, 0.513), (8, 10));
         }
         s.ball(c.ink, HEAD, v(0.0, 0.018, 1.115), v(0.11, 0.031, 0.03));
@@ -464,16 +464,16 @@ fn accessories(s: &mut Shape, look: &Look, c: &Skin) {
         Hat::None => {}
         Hat::Cap => {
             shell(s, c.shoe, |_, _| 0.255, plain(1.181, 0.012));
-            let peak = (v(0.0, 0.335, 1.115), tilt(0.092, 0.0, 0.0));
+            let peak = (v(0.0, 0.335, 1.115), turn(0.092, 0.0, 0.0));
             s.ball_at(c.shoe, HEAD, peak, v(0.847, 0.066, 0.681), (10, 20));
             s.ball(c.shoe, HEAD, v(0.0, 1.165, 0.0), v(0.097, 0.063, 0.097));
-            let badge = (v(0.0, 0.668, 0.972), tilt(-0.57, 0.0, 0.0));
+            let badge = (v(0.0, 0.668, 0.972), turn(-0.57, 0.0, 0.0));
             s.ball_at(c.lit, HEAD, badge, v(0.139, 0.138, 0.04), (8, 10));
         }
         Hat::Beanie => {
             shell(s, c.shoe, |_, _| 0.29, plain(1.192, 0.02));
             let band = s.mat(darker(color(CLOTHES, look.shoe_color), 0.77), 0.0);
-            let at = (v(0.0, 0.35, 0.0), tilt(FRAC_PI_2, 0.0, 0.0));
+            let at = (v(0.0, 0.35, 0.0), turn(FRAC_PI_2, 0.0, 0.0));
             s.torus(band, HEAD, at, (1.113, 0.139, 1.0), TAU);
             s.ball(c.white, HEAD, v(0.0, 1.29, 0.0), v(0.248, 0.248, 0.248));
         }

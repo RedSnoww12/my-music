@@ -201,19 +201,19 @@ fn sixstep(b: f32) -> Pose {
         y: 0.55,
         cp: 0.5,
         gy: 0.35 * s(k / 6.0),
-        lx: 0.35 + 0.2 * (w).cos(),
+        lx: 0.35 + 0.2 * w.cos(),
         ly: -0.95,
         lz: 0.35,
-        rx: 0.35 - 0.2 * (w).cos(),
+        rx: 0.35 - 0.2 * w.cos(),
         ry: -0.95,
         rz: 0.35,
-        ax: 0.35 * up((w).cos()),
-        az: 0.5 * (w).sin(),
+        ax: 0.35 * up(w.cos()),
+        az: 0.5 * w.sin(),
         ay: 0.04,
-        bx: 0.35 * up(-(w).cos()),
+        bx: 0.35 * up(-w.cos()),
         bz: 0.5 * (w + PI).sin(),
         by: 0.04,
-        x: 0.12 * (w).cos(),
+        x: 0.12 * w.cos(),
         np: -0.35,
         lh: 1.0,
         rh: 1.0,
@@ -410,7 +410,7 @@ fn krump(b: f32) -> Pose {
 
 fn windmill(b: f32) -> Pose {
     Pose {
-        gp: -1.35 + 0.25 * s(b / 1.0),
+        gp: -1.35 + 0.25 * s(b),
         gr: 0.5 * s(b + 0.5),
         j: -0.7,
         y: 0.0,
@@ -429,22 +429,7 @@ fn windmill(b: f32) -> Pose {
 
 fn freeze(b: f32) -> Pose {
     let k = ease(wrap(b, 8.0) * 1.2) * (1.0 - ease((wrap(b, 8.0) - 7.0) * 1.4));
-    Pose {
-        inv: 0.0,
-        gr: 0.0,
-        y: 0.5,
-        ax: 0.0,
-        ay: 0.0,
-        az: 0.0,
-        bx: 0.0,
-        by: 0.0,
-        bz: 0.0,
-        gy: 0.0,
-        cp: 0.6,
-        np: -0.3,
-        ..arms(0.3, -0.9, 0.45)
-    }
-    .mix(
+    Pose { y: 0.5, cp: 0.6, np: -0.3, ..arms(0.3, -0.9, 0.45) }.mix(
         &Pose {
             inv: 1.0,
             gr: PI - 0.18,
@@ -462,9 +447,7 @@ fn freeze(b: f32) -> Pose {
             by: 0.6,
             bz: 0.25,
             gy: 0.3 + 0.04 * s(b),
-            cp: 0.0,
-            np: 0.0,
-            ..arms(0.3, -0.9, 0.45)
+            ..REST
         },
         k,
     )
