@@ -67,12 +67,17 @@ struct Hoodie {
 }
 struct Arm {
     sleeve: Loft,
+    /// Forme de la manche le long du bras, et sa largeur à l'épaule.
+    profile: Profile,
+    wide: f32,
     /// Bras nu, sous une manche courte.
     skin: Option<Loft>,
     fingers: [Loft; 4],
 }
 struct Leg {
     cloth: Loft,
+    /// Forme du tissu le long de la jambe.
+    profile: Profile,
     shin: Option<Loft>,
     boot: Option<Loft>,
 }
@@ -262,11 +267,12 @@ impl Figure {
             l
         });
         let arms = [0, 1].map(|i: u8| {
-            let (profile, mat, ribs): (Profile, u8, &[(usize, f32)]) = match look.top {
-                Top::Tank => (BARE_ARM, skin, &[]),
-                Top::Tee => (SHORT_SLEEVE, cloth, &[(6, 0.809), (7, 0.874), (8, 0.717), (9, 0.545)]),
+            let (profile, wide, mat, ribs): (Profile, f32, u8, &[(usize, f32)]) = match look.top {
+                Top::Tank => (BARE_ARM, 1.19, skin, &[]),
+                Top::Tee => (SHORT_SLEEVE, 1.415, cloth, &[(6, 0.809), (7, 0.874), (8, 0.717), (9, 0.545)]),
                 _ => (
                     SLEEVE,
+                    1.415,
                     cloth,
                     &[
                         (9, 0.843),
@@ -285,7 +291,7 @@ impl Figure {
             let bare = (look.top == Top::Tee).then(|| s.loft((BARE_ARM.len() - 2, 16), skin, 0));
             s.ball(skin, HAND + i, v(0.0, 0.14, 0.0), v(0.979, 1.068, 0.616));
             let fingers = [0; 4].map(|_| s.loft((10, 7), skin, HAND + i));
-            Arm { sleeve, skin: bare, fingers }
+            Arm { sleeve, profile, wide, skin: bare, fingers }
         });
         let legs = [0, 1].map(|_| {
             let (profile, bare) = match look.bottom {
@@ -295,6 +301,7 @@ impl Figure {
             };
             Leg {
                 cloth: s.loft((2 + profile.len(), 16), pants, 0),
+                profile,
                 shin: bare.then(|| s.loft((BARE_LEG.len(), 16), skin, 0)),
                 boot: (look.shoes == Shoes::Boots).then(|| s.loft((8, 16), shoe, 0)),
             }
@@ -595,11 +602,7 @@ impl Figure {
     /// Manche cousue au buste, puis bras nu s'il dépasse.
     fn sleeve(&mut self, i: usize, limb: &Limb, shoulder: V3, chest: M3, skull: V3) {
         let (b, body) = (self.dims, self.body);
-        let (profile, wide) = match self.look.top {
-            Top::Tank => (BARE_ARM, 1.19),
-            Top::Tee => (SHORT_SLEEVE, 1.415),
-            _ => (SLEEVE, 1.415),
-        };
+        let (profile, wide) = (self.arms[i].profile, self.arms[i].wide);
         let (s, side, l) = (&mut self.shape, SIDES[i], self.arms[i].sleeve);
         let (r, out) = (b.arm_w * wide, chest.0 * side);
         let half = between(out, (out + limb.d).unit());
@@ -658,11 +661,6 @@ impl Figure {
     fn lower(&mut self, base: V3, feet: [V3; 2], (root, q): (M3, M3), (p, vel): (&Pose, &Pose)) {
         let (s, b, hips) = (&mut self.shape, self.dims, self.hips);
         let bag = self.look.bottom == Bottom::Baggy;
-        let profile = match self.look.bottom {
-            Bottom::Shorts => SHORTS,
-            Bottom::Skirt => LINING,
-            _ => TROUSERS,
-        };
         let r = b.leg_w * if bag { 1.12 } else { 1.0 };
         for (i, (y, k)) in
             [(-0.106, 1.045), (-0.065, 1.055), (-0.028, 1.035), (0.018, 0.99)].into_iter().enumerate()
@@ -673,6 +671,7 @@ impl Figure {
         s.done(hips);
         let limbs = [0, 1].map(|i| {
             let (side, leg) = (SIDES[i], &self.legs[i]);
+            let profile = leg.profile;
             let hip = base + q.0 * (side * b.hip * 0.623) - q.1 * 0.012;
             let toe = if i == 0 { p.at } else { p.bt };
             let knee = bend(hip, feet[i], b.leg, root * v(side * (0.19 + 0.45 * toe), 0.13, 1.0));
